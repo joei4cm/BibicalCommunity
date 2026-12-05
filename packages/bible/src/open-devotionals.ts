@@ -7,7 +7,7 @@
  * and is fetched at runtime. A small sample ships for tests/offline fallback.
  */
 
-import sampleJson from "./data/open-devotionals.sample.json";
+import sampleJson from "./data/open-devotionals.sample.json" with { type: "json" };
 
 export type OpenDevotionalMeta = {
   spurgeon: {
@@ -82,7 +82,7 @@ export function calendarMd(date = new Date()): string {
 }
 
 export const SAMPLE_OPEN_DEVOTIONALS: OpenDevotionalsBundle =
-  sampleJson as OpenDevotionalsBundle;
+  sampleJson as unknown as OpenDevotionalsBundle;
 
 let cachedBundle: OpenDevotionalsBundle | null = null;
 
