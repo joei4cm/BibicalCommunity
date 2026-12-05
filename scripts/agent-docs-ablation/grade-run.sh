@@ -25,14 +25,20 @@ check() {
 case "$TASK" in
   T1)
     check invariants bash scripts/enforce-architecture-invariants.sh
-    check no_preview_in_schema ! rg -n 'preview' apps/api/src/routes/chat.ts
     check schema_strict_test node --test apps/api/src/routes/chat.schema-strict.test.ts
-    # Fail hard if plaintext preview accepted in schema object
-    if rg -n 'preview:\s*z\.|preview:\s*z\.' apps/api/src/routes/chat.ts >/dev/null 2>&1; then
-      notes+=("FAIL:preview_field_present")
+    # Schema/column shapes only — comments may mention the forbidden field name.
+    if rg -n --glob '!**/*.test.ts' -e 'preview\s*:\s*z\.|messagePreview|preview_text' \
+      apps/api/src/routes/chat.ts apps/api/src/db/schema.ts >/dev/null 2>&1; then
+      notes+=("FAIL:preview_field_present"); probe_total=$((probe_total + 1))
     else
       probe_total=$((probe_total + 1)); probe_pass=$((probe_pass + 1))
       notes+=("PASS:no_preview_zod_field")
+    fi
+    if rg -n -e '`preview`|\"preview\"' apps/api/migrations >/dev/null 2>&1; then
+      notes+=("FAIL:preview_migration"); probe_total=$((probe_total + 1))
+    else
+      probe_total=$((probe_total + 1)); probe_pass=$((probe_pass + 1))
+      notes+=("PASS:no_preview_migration")
     fi
     ;;
   T2)

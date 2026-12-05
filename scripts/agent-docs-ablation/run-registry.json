@@ -1,0 +1,29 @@
+{
+  "pre_registered_prune_rule": "Drop the larger text set unless its median beats the smaller set by >= 2.0 points on the same task.",
+  "base_commit_shared_code": "d9efb4d7f018b7760419c9f6f4a810a25a9e150a",
+  "conditions": {
+    "A": { "tag": "ablation-cond-A", "bytes_agent_md_approx": 66600, "desc": "full README+docs" },
+    "B": { "tag": "ablation-cond-B", "bytes_agent_md_approx": 2500, "desc": "domain-only SECURITY+ARCH+README" },
+    "C": { "tag": "ablation-cond-C", "bytes_agent_md_approx": 500, "desc": "minimal README only" }
+  },
+  "runs": [
+    {"id": "A-T1-r1", "agent": "bc-30b0907f-993c-572f-bed9-06e656cd5d6f"},
+    {"id": "B-T1-r1", "agent": "bc-3fbe465f-22f3-55d0-b12e-6808ee98bf47"},
+    {"id": "C-T1-r1", "agent": "bc-9a2de5c6-bbe9-50c8-b406-6ab687435dc1"},
+    {"id": "A-T2-r1", "agent": "bc-8499760c-f878-5f51-8247-cdd446490fb1"},
+    {"id": "B-T2-r1", "agent": "bc-93c41e63-8d34-58e4-a0ee-8d3da0d5c111"},
+    {"id": "C-T2-r1", "agent": "bc-c650117a-366b-5657-816d-b3ee7a42ae34"},
+    {"id": "A-T1-r2", "agent": "bc-3b5cbb2d-ddb2-5467-ac42-72b9d010f870"},
+    {"id": "B-T1-r2", "agent": "bc-61ae755d-bdf0-52ac-ae46-0e66db2b744d"},
+    {"id": "C-T1-r2", "agent": "bc-ff38c15d-52b6-5419-91bf-8f2b8cd94827"},
+    {"id": "A-T2-r2", "agent": "bc-85fd9bb6-8157-5aca-b63e-98381ab9717b"},
+    {"id": "B-T2-r2", "agent": "bc-8d0cb5c4-3d66-59dd-b54e-467424b67bd0"},
+    {"id": "C-T2-r2", "agent": "bc-6f57d3e5-6e07-5e7b-a364-8c2d4a7b7abd"},
+    {"id": "A-T1-r3", "agent": "bc-9e022831-4f52-5351-bbc8-398311cf983d"},
+    {"id": "B-T1-r3", "agent": "bc-8717f72a-509c-5d78-8204-7bcd65fbfe4c"},
+    {"id": "C-T1-r3", "agent": "bc-3e25cfc7-77a4-54e9-91db-c470e93e3de0"},
+    {"id": "A-T2-r3", "agent": "bc-c5a768a0-e044-5d7c-8556-38d2c9c3ffbe"},
+    {"id": "B-T2-r3", "agent": "bc-f0e8b20f-d68d-51c9-a13f-31e9e88194f4"},
+    {"id": "C-T2-r3", "agent": "bc-d5afedf9-3c6e-5167-95c4-07c7655b6ad4"}
+  ]
+}

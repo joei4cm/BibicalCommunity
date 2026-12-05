@@ -67,7 +67,7 @@ const createConvoSchema = z.object({
   disappearingTtlSec: z.number().int().positive().optional(),
 });
 
-/** Ciphertext-only: reject plaintext extras (text/body/preview) via .strict(). */
+/** Ciphertext courier only: Zod .strict() rejects unknown plaintext body fields. */
 const sendMessageSchema = z
   .object({
     ratchetHeader: z.string(),
