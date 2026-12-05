@@ -19,4 +19,13 @@ jobs:
       - run: pnpm --filter @logoshome/shared --filter @logoshome/bible --filter @logoshome/crypto --filter @logoshome/ui build
       - run: pnpm --filter @logoshome/bible test
       - run: pnpm --filter @logoshome/api typecheck
+      - name: Architecture invariants (docs→executable)
+        run: bash scripts/enforce-architecture-invariants.sh
+      - name: Security audit (static)
+        run: bash scripts/security-audit.sh
+      - name: Corpus packs absent + translation resolve
+        run: |
+          bash scripts/smoke-corpus-inventory.sh
+          bash scripts/smoke-translation-resolve.sh
+      - run: pnpm --filter @logoshome/api test
       - run: pnpm --filter @logoshome/web build
