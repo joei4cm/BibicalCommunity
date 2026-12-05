@@ -1,0 +1,290 @@
+{
+  "inventory_note": "No AGENTS.md, CLAUDE.md, .cursor/rules, or skills/ exist in this repo. Agent-facing unstructured text is README + docs/* (~69KB).",
+  "missing_expected_agent_surfaces": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    ".cursor/rules",
+    "skills/",
+    ".cursorrules"
+  ],
+  "total_bytes": 66600,
+  "files": [
+    {
+      "path": "README.md",
+      "bytes": 2836,
+      "classification": {
+        "bytes": 2836,
+        "class_summary": "mixed",
+        "claims": [
+          {
+            "claim": "Monorepo path table",
+            "class": "restates_code",
+            "action": "delete_or_generate"
+          },
+          {
+            "claim": "Quick start commands",
+            "class": "irreducible_ops",
+            "action": "keep_minimal"
+          },
+          {
+            "claim": "Feature coverage list",
+            "class": "restates_code",
+            "action": "delete"
+          },
+          {
+            "claim": "Security bullet restatement",
+            "class": "mechanically_enforceable",
+            "action": "scripts/enforce+security-audit"
+          },
+          {
+            "claim": "Deploy secrets list",
+            "class": "mechanically_enforceable",
+            "action": "deploy-check + wrangler"
+          }
+        ]
+      }
+    },
+    {
+      "path": "docs/ARCHITECTURE.md",
+      "bytes": 4482,
+      "classification": {
+        "class_summary": "mostly_restates",
+        "claims": [
+          {
+            "claim": "Product summary / monorepo layout",
+            "class": "restates_code",
+            "action": "delete"
+          },
+          {
+            "claim": "Tech choices table",
+            "class": "restates_code",
+            "action": "delete"
+          },
+          {
+            "claim": "Do not embed Bible corpora in TS / no packs/",
+            "class": "mechanically_enforceable",
+            "action": "enforce-architecture-invariants + smoke-corpus-inventory"
+          },
+          {
+            "claim": "Chat never sends plaintext bodies",
+            "class": "mechanically_enforceable",
+            "action": "Zod .strict + schema-strict test"
+          },
+          {
+            "claim": "Non-goals for foundation sprint",
+            "class": "irreducible_judgment",
+            "action": "candidate_keep_if_ablation_wins"
+          },
+          {
+            "claim": "Environments staging/prod separate KEK",
+            "class": "irreducible_ops",
+            "action": "candidate_keep_brief"
+          }
+        ],
+        "bytes": 4482
+      }
+    },
+    {
+      "path": "docs/BETA.md",
+      "bytes": 3916,
+      "classification": {
+        "class_summary": "ops_checklist",
+        "claims": [
+          {
+            "claim": "Beta readiness narrative",
+            "class": "mostly_restates",
+            "action": "delete_or_derive_from_smokes"
+          }
+        ],
+        "bytes": 3916
+      }
+    },
+    {
+      "path": "docs/DEPLOY.md",
+      "bytes": 8451,
+      "classification": {
+        "class_summary": "ops_runbook",
+        "claims": [
+          {
+            "claim": "Secret names / workflow steps",
+            "class": "restates_code",
+            "action": "delete_prefer_workflow_yml"
+          },
+          {
+            "claim": "Human ops judgment (when to set TURN)",
+            "class": "irreducible_ops",
+            "action": "candidate_keep_brief_or_script_comments"
+          }
+        ],
+        "bytes": 8451
+      }
+    },
+    {
+      "path": "docs/PRODUCT.md",
+      "bytes": 3157,
+      "classification": {
+        "class_summary": "restates_ux",
+        "claims": [
+          {
+            "claim": "IA / feature list",
+            "class": "restates_code",
+            "action": "delete"
+          },
+          {
+            "claim": "SSO deep-link vs OAuth rule",
+            "class": "mechanically_enforceable",
+            "action": "partner status tests"
+          },
+          {
+            "claim": "Theme brand guidance",
+            "class": "irreducible_judgment",
+            "action": "candidate_keep_if_design_task"
+          }
+        ],
+        "bytes": 3157
+      }
+    },
+    {
+      "path": "docs/ROADMAP.md",
+      "bytes": 1959,
+      "classification": {
+        "class_summary": "stale_status",
+        "claims": [
+          {
+            "claim": "Phase checklists",
+            "class": "restates_code",
+            "action": "delete"
+          }
+        ],
+        "bytes": 1959
+      }
+    },
+    {
+      "path": "docs/SECURITY.md",
+      "bytes": 12326,
+      "classification": {
+        "class_summary": "mixed_threat_model_plus_enforceable",
+        "claims": [
+          {
+            "claim": "Threat model / adversaries / trust boundaries",
+            "class": "irreducible_judgment",
+            "action": "candidate_keep_concise"
+          },
+          {
+            "claim": "Data classification P0-P8 table",
+            "class": "irreducible_judgment",
+            "action": "candidate_keep_concise"
+          },
+          {
+            "claim": "No recovery mnemonic on server",
+            "class": "mechanically_enforceable",
+            "action": "enforce-architecture-invariants"
+          },
+          {
+            "claim": "CallRoom SDP/ICE only / no media",
+            "class": "mechanically_enforceable",
+            "action": "CALL_SIGNAL_TYPES allowlist + audit"
+          },
+          {
+            "claim": "Wipe tombstones + R2 delete",
+            "class": "mechanically_enforceable",
+            "action": "enforce + security-audit"
+          },
+          {
+            "claim": "No plaintext push previews",
+            "class": "mechanically_enforceable",
+            "action": "security-audit"
+          },
+          {
+            "claim": "Hostile privacy floors",
+            "class": "mechanically_enforceable",
+            "action": "hostile-privacy tests (preexisting)"
+          },
+          {
+            "claim": "What NOT to do list",
+            "class": "mostly_enforceable",
+            "action": "convert remaining to lints; keep only judgment"
+          },
+          {
+            "claim": "Boards intentionally non-E2EE",
+            "class": "irreducible_judgment",
+            "action": "candidate_keep_one_sentence"
+          }
+        ],
+        "bytes": 12326
+      }
+    },
+    {
+      "path": "docs/audits/church-community-comms-2026-10.md",
+      "bytes": 9645,
+      "classification": {
+        "class_summary": "historical_audit",
+        "claims": [
+          {
+            "claim": "Point-in-time audit findings",
+            "class": "historical",
+            "action": "archive_not_in_agent_prompt"
+          }
+        ],
+        "bytes": 9645
+      }
+    },
+    {
+      "path": "docs/goal-evidence-matrix.md",
+      "bytes": 10666,
+      "classification": {
+        "class_summary": "status_tracker",
+        "claims": [
+          {
+            "claim": "PASS/PARTIAL/OPEN matrix",
+            "class": "restates_code_and_smokes",
+            "action": "delete_prefer_smoke-goal-open-gates"
+          }
+        ],
+        "bytes": 10666
+      }
+    },
+    {
+      "path": "docs/goal-open-blockers.md",
+      "bytes": 3816,
+      "classification": {
+        "class_summary": "external_gates",
+        "claims": [
+          {
+            "claim": "Remaining OPEN gates",
+            "class": "irreducible_ops",
+            "action": "keep_only_if_smoke_cannot_name_external_blockers"
+          }
+        ],
+        "bytes": 3816
+      }
+    },
+    {
+      "path": "docs/ios-personal-developer.md",
+      "bytes": 5346,
+      "classification": {
+        "class_summary": "ops_external",
+        "claims": [
+          {
+            "claim": "Apple developer / TestFlight steps",
+            "class": "irreducible_ops",
+            "action": "keep_out_of_agent_root_prompt"
+          }
+        ],
+        "bytes": 5346
+      }
+    }
+  ],
+  "pre_registered_prune_rule": {
+    "metric": "median_task_score_0_to_10",
+    "rule": "Drop the larger text set unless its median beats the smaller set by at least 2.0 points on the same task.",
+    "ties": "Prefer smaller text; convert any recurring failure into tests/lints, not prose.",
+    "conditions": {
+      "A": "full current docs + README",
+      "B": "domain-only: concise SECURITY threat/class + one ARCH non-goals note; trimmed README",
+      "C": "minimal README only; docs/ removed"
+    },
+    "replicates": 3,
+    "tasks": 2
+  }
+}
