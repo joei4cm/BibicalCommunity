@@ -25,22 +25,16 @@ describe("hostile church privacy floor merge (service path)", () => {
       allowMessageRequests: "everyone",
       shareReadReceipts: true,
       shareTypingIndicators: true,
-      shareLastActive: false,
+      shareLastActive: true,
     });
     const merged = applyFloorsToPrivacyJson(before);
-    assert.equal(merged.discoverableByHandle, false);
-    assert.equal(merged.discoverableByUid, false);
-    assert.equal(merged.showInChurchDirectory, false);
-    assert.equal(merged.allowMessageRequests, "admin-approved");
-    assert.deepEqual(
-      {
-        discoverableByHandle: merged.discoverableByHandle,
-        discoverableByUid: merged.discoverableByUid,
-        showInChurchDirectory: merged.showInChurchDirectory,
-        allowMessageRequests: merged.allowMessageRequests,
-      },
-      { ...HOSTILE_PRIVACY_FLOORS },
-    );
+    assert.equal(merged.discoverableByHandle, HOSTILE_PRIVACY_FLOORS.discoverableByHandle);
+    assert.equal(merged.discoverableByUid, HOSTILE_PRIVACY_FLOORS.discoverableByUid);
+    assert.equal(merged.showInChurchDirectory, HOSTILE_PRIVACY_FLOORS.showInChurchDirectory);
+    assert.equal(merged.allowMessageRequests, HOSTILE_PRIVACY_FLOORS.allowMessageRequests);
+    assert.equal(merged.shareReadReceipts, HOSTILE_PRIVACY_FLOORS.shareReadReceipts);
+    assert.equal(merged.shareTypingIndicators, HOSTILE_PRIVACY_FLOORS.shareTypingIndicators);
+    assert.equal(merged.shareLastActive, HOSTILE_PRIVACY_FLOORS.shareLastActive);
   });
 
   it("applies floors when privacy_json is empty object", () => {
@@ -59,16 +53,18 @@ describe("hostile church privacy floor merge (service path)", () => {
     assert.equal(merged.allowMessageRequests, "admin-approved");
   });
 
-  it("keeps non-floor fields while overwriting discovery floors", () => {
+  it("keeps non-floor notify fields while overwriting discovery/share floors", () => {
     const merged = applyFloorsToPrivacyJson(
       JSON.stringify({
         discoverableByHandle: true,
         discoverableByUid: true,
         showInChurchDirectory: true,
         allowMessageRequests: "church-only",
-        shareReadReceipts: false,
-        shareTypingIndicators: false,
+        shareReadReceipts: true,
+        shareTypingIndicators: true,
         shareLastActive: true,
+        notifyMessages: false,
+        notifyCalls: true,
       }),
     );
     assert.equal(merged.discoverableByHandle, false);
@@ -77,6 +73,8 @@ describe("hostile church privacy floor merge (service path)", () => {
     assert.equal(merged.allowMessageRequests, "admin-approved");
     assert.equal(merged.shareReadReceipts, false);
     assert.equal(merged.shareTypingIndicators, false);
-    assert.equal(merged.shareLastActive, true);
+    assert.equal(merged.shareLastActive, false);
+    assert.equal(merged.notifyMessages, false);
+    assert.equal(merged.notifyCalls, true);
   });
 });

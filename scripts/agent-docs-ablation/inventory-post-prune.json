@@ -1,0 +1,41 @@
+{
+  "post_prune": true,
+  "prune_rule": "Drop larger text unless median beats smaller by >= 2.0",
+  "decision": "Keep condition C (minimal README + executable checks). A and B failed.",
+  "remaining_markdown": [
+    {
+      "path": "README.md",
+      "bytes": 891
+    },
+    {
+      "path": "docs/DEPLOY.md",
+      "bytes": 8451
+    },
+    {
+      "path": "docs/ios-personal-developer.md",
+      "bytes": 5346
+    }
+  ],
+  "deleted": [
+    "docs/PRODUCT.md",
+    "docs/ROADMAP.md",
+    "docs/BETA.md",
+    "docs/ARCHITECTURE.md",
+    "docs/SECURITY.md",
+    "docs/goal-evidence-matrix.md",
+    "docs/goal-open-blockers.md",
+    "docs/audits/church-community-comms-2026-10.md"
+  ],
+  "retained_human_ops_not_agent_root": [
+    "docs/DEPLOY.md",
+    "docs/ios-personal-developer.md"
+  ],
+  "executable_replacements": [
+    "scripts/enforce-architecture-invariants.sh",
+    "scripts/security-audit.sh",
+    "apps/api/src/routes/chat.ts sendMessageSchema.strict()",
+    "apps/api/src/routes/chat.schema-strict.test.ts",
+    "scripts/smoke-corpus-inventory.sh",
+    "scripts/smoke-translation-resolve.sh"
+  ]
+}

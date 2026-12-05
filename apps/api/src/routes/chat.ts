@@ -67,12 +67,15 @@ const createConvoSchema = z.object({
   disappearingTtlSec: z.number().int().positive().optional(),
 });
 
-const sendMessageSchema = z.object({
-  ratchetHeader: z.string(),
-  ciphertext: z.string(),
-  contentType: z.enum(["msg", "receipt", "wipe", "control"]).default("msg"),
-  expiresAt: z.number().optional(),
-});
+/** Ciphertext courier only: Zod .strict() rejects unknown plaintext body fields. */
+const sendMessageSchema = z
+  .object({
+    ratchetHeader: z.string(),
+    ciphertext: z.string(),
+    contentType: z.enum(["msg", "receipt", "wipe", "control"]).default("msg"),
+    expiresAt: z.number().optional(),
+  })
+  .strict();
 
 chatRoutes.post("/conversations", async (c) => {
   const body = createConvoSchema.parse(await c.req.json());
