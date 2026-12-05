@@ -71,8 +71,10 @@ for (const id of BOOT_DEFAULT_TRANSLATION_IDS) {
 for (const b of boot) {
   if (b.packKind !== "whole-bible") throw new Error("boot packKind " + b.translationId);
 }
-const esv = catalog.find((p) => p.translationId === "esv");
-if (!esv || esv.installMode !== "external") throw new Error("ESV must be external");
+const esvMeta = metas.esv;
+if (!esvMeta || esvMeta.provider !== "external") {
+  throw new Error("ESV must be external provider (not in downloadable catalog)");
+}
 
 const devotion = listDevotionMaterials();
 if (devotion.length < 5) throw new Error("expected >=5 devotion materials");
