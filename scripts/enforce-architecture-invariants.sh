@@ -45,19 +45,42 @@ else
   ok "chat sendMessageSchema is strict"
 fi
 
-# SECURITY: CallRoom signaling allowlist exists (media must not ride signaling).
+# Chat is a ciphertext courier: no plaintext preview/search fields on send or messages storage.
+# Match schema/column shapes only (ignore unrelated comments).
+if rg -n --glob '!**/node_modules/**' --glob '!**/dist/**' --glob '!**/*.test.ts' \
+  -e 'preview\s*:\s*z\.|plaintext\s*:\s*z\.|messagePreview|preview_text|preview\s*:\s*text\(' \
+  apps/api/src/routes/chat.ts apps/api/src/db/schema.ts packages/shared/src 2>/dev/null \
+  | head -1 | grep -q .; then
+  bad "API must not accept plaintext message preview/search fields (ciphertext courier only)"
+  rg -n --glob '!**/dist/**' --glob '!**/*.test.ts' \
+    -e 'preview\s*:\s*z\.|plaintext\s*:\s*z\.|messagePreview|preview_text|preview\s*:\s*text\(' \
+    apps/api/src/routes/chat.ts apps/api/src/db/schema.ts packages/shared/src 2>/dev/null | head -8 || true
+else
+  ok "no plaintext message preview fields in API schemas"
+fi
+
+if rg -n --glob '!**/node_modules/**' --glob '!**/dist/**' \
+  -e '`preview`|\"preview\"|preview_text' \
+  apps/api/migrations 2>/dev/null | head -1 | grep -q .; then
+  bad "D1 migrations must not add messages.preview (no server-side message plaintext)"
+  rg -n -e '`preview`|\"preview\"|preview_text' apps/api/migrations 2>/dev/null | head -8 || true
+else
+  ok "no plaintext preview columns in D1 migrations"
+fi
+
+# CallRoom signaling allowlist exists (media must not ride signaling).
 if rg -n 'CALL_SIGNAL_TYPES|isCallSignalType' packages/shared/src/call-signaling.ts apps/api/src/durable/CallRoomDO.ts >/dev/null; then
   ok "CallRoom signal allowlist present"
 else
   bad "CallRoom signal allowlist missing"
 fi
 
-# SECURITY: wipe path tombstones ciphertext + deletes R2 media.
+# Wipe path tombstones ciphertext + deletes R2 media.
 if rg -n 'tombstoned|ciphertext' apps/api/src/routes/admin.ts >/dev/null \
   && rg -n 'deleteUserMediaObjects|r2Deleted' apps/api/src/routes/admin.ts apps/api/src/services/wipe-media.ts >/dev/null; then
   ok "wipe path tombstones ciphertext and deletes R2 media"
 else
-  bad "wipe path incomplete vs SECURITY.md §7"
+  bad "wipe path incomplete (tombstone ciphertext + R2 media delete required)"
 fi
 
 # SECURITY: no recovery mnemonic server fields.

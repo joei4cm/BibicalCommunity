@@ -26,7 +26,7 @@ describe("chat sendMessageSchema strictness", () => {
     assert.equal(parsed.ciphertext, "abc");
   });
 
-  it("rejects plaintext extras (text/body/preview)", () => {
+  it("rejects plaintext extras (text/body/etc.)", () => {
     for (const extra of [
       { text: "hello" },
       { body: "hello" },
