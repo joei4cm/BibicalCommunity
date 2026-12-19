@@ -38,16 +38,49 @@ export const pushTarget = z.discriminatedUnion("kind", [
     endpoint: z.string().max(2048).refine(trustedPushEndpoint),
     keys: z.object({ auth: z.string().min(16).max(64), p256dh: z.string().min(80).max(128) }),
   }),
-  z.object({ kind: z.literal("android"), app, token: z.string().regex(/^[\w:-]{32,1024}$/) }),
-  z.object({ kind: z.literal("ios"), app, token: z.string().regex(/^[a-f0-9]{64,256}$/i) }),
+  z.object({
+    kind: z.literal("android"),
+    app,
+    nativeCalls: z.boolean().optional(),
+    token: z.string().regex(/^[\w:-]{32,1024}$/),
+  }),
+  z.object({
+    kind: z.literal("ios"),
+    app,
+    environment: z.enum(["development", "production"]).optional(),
+    token: z.string().regex(/^[a-f0-9]{64,256}$/i),
+  }),
 ]);
 type Target = z.infer<typeof pushTarget>;
+
+function firebaseAccount(raw?: string) {
+  if (!raw) return null;
+  try {
+    const { project_id, client_email, private_key } = JSON.parse(raw);
+    if (
+      typeof project_id !== "string" ||
+      !/^[\w-]+$/.test(project_id) ||
+      typeof client_email !== "string" ||
+      !client_email.includes("@") ||
+      typeof private_key !== "string" ||
+      !private_key.includes("-----BEGIN PRIVATE KEY-----")
+    )
+      return null;
+    return { project_id, client_email, private_key: private_key.replace(/\\n/g, "\n") };
+  } catch {
+    return null;
+  }
+}
 
 export function pushConfig(env: Env) {
   return {
     web: env.CALL_VAPID_PRIVATE && env.CALL_VAPID_CONTACT ? env.CALL_VAPID_PUBLIC || null : null,
-    android: !!env.CALL_FCM_SERVICE_ACCOUNT,
-    ios: !!(env.CALL_APNS_KEY && env.CALL_APNS_KEY_ID && env.CALL_APNS_TEAM),
+    android: !!firebaseAccount(env.CALL_FCM_SERVICE_ACCOUNT),
+    ios: !!(
+      env.CALL_APNS_KEY?.includes("-----BEGIN PRIVATE KEY-----") &&
+      env.CALL_APNS_KEY_ID &&
+      env.CALL_APNS_TEAM
+    ),
   };
 }
 
@@ -76,9 +109,42 @@ async function googleBearer(account: string, key: string) {
   return access_token;
 }
 
-export async function sendCallPush(env: Env, target: Target, conversationId: string, expires: number) {
+let appleToken: { key: string; kid: string; team: string; until: number; jwt: string } | undefined;
+async function appleBearer(env: Env) {
+  const key = env.CALL_APNS_KEY!,
+    kid = env.CALL_APNS_KEY_ID!,
+    team = env.CALL_APNS_TEAM!;
+  if (
+    appleToken?.key === key &&
+    appleToken.kid === kid &&
+    appleToken.team === team &&
+    appleToken.until > Date.now()
+  )
+    return appleToken.jwt;
+  const jwt = await new SignJWT({})
+    .setProtectedHeader({ alg: "ES256", kid })
+    .setIssuer(team)
+    .setIssuedAt()
+    .sign(await importPKCS8(key.replace(/\\n/g, "\n"), "ES256"));
+  appleToken = { key, kid, team, until: Date.now() + 45 * 60000, jwt };
+  return jwt;
+}
+
+export async function sendCallPush(
+  env: Env,
+  target: Target,
+  conversationId: string,
+  expires: number,
+  cancel = false,
+) {
   // Only an opaque room reference goes to the OS. No name, SDP, token or chat content.
-  const data = { kind: "incoming-call", conversationId, expires: String(expires) };
+  const native = target.kind === "android" && target.app === "shell" && target.nativeCalls;
+  if (cancel && !native) return;
+  const data = {
+    kind: cancel ? "call-ended" : "incoming-call",
+    conversationId,
+    expires: String(expires),
+  };
   const title = "LogosHome";
   const body = "来电 · Incoming call";
   const ttl = Math.min(25, Math.floor((expires - Date.now()) / 1000));
@@ -99,8 +165,12 @@ export async function sendCallPush(env: Env, target: Target, conversationId: str
     return fetch(target.endpoint, { ...request, redirect: "error" });
   }
   if (target.kind === "android") {
-    const { project_id, client_email, private_key } = JSON.parse(env.CALL_FCM_SERVICE_ACCOUNT!);
+    const account = firebaseAccount(env.CALL_FCM_SERVICE_ACCOUNT);
+    if (!account) return;
+    const { project_id, client_email, private_key } = account;
     const bearer = await googleBearer(client_email, private_key);
+    const remaining = Math.min(ttl, Math.floor((expires - Date.now()) / 1000));
+    if (remaining <= 0) return;
     return fetch(
       `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(project_id)}/messages:send`,
       {
@@ -110,29 +180,31 @@ export async function sendCallPush(env: Env, target: Target, conversationId: str
           message: {
             token: target.token,
             data,
-            notification: { title, body },
+            notification: native ? undefined : { title, body },
             android: {
               priority: "HIGH",
-              ttl: ttl + "s",
-              collapse_key: "incoming-call",
-              notification: {
-                channel_id: "incoming-calls",
-                tag: "incoming-call",
-                sound: "default",
-                visibility: "PRIVATE",
-              },
+              ttl: remaining + "s",
+              collapse_key: "lh-" + conversationId.slice(0, 60),
+              notification: native
+                ? undefined
+                : {
+                    channel_id: "incoming-calls",
+                    tag: "lh-call-" + conversationId,
+                    sound: "default",
+                    visibility: "PRIVATE",
+                  },
             },
           },
         }),
       },
     );
   }
-  const jwt = await new SignJWT({})
-    .setProtectedHeader({ alg: "ES256", kid: env.CALL_APNS_KEY_ID! })
-    .setIssuer(env.CALL_APNS_TEAM!)
-    .setIssuedAt()
-    .sign(await importPKCS8(env.CALL_APNS_KEY!.replace(/\\n/g, "\n"), "ES256"));
-  const host = env.CALL_APNS_SANDBOX === "true" ? "api.sandbox.push.apple.com" : "api.push.apple.com";
+  const jwt = await appleBearer(env);
+  if (expires <= Date.now()) return;
+  const sandbox = target.environment
+    ? target.environment === "development"
+    : env.CALL_APNS_SANDBOX === "true";
+  const host = sandbox ? "api.sandbox.push.apple.com" : "api.push.apple.com";
   return fetch(`https://${host}/3/device/${target.token}`, {
     method: "POST",
     headers: {
@@ -140,14 +212,23 @@ export async function sendCallPush(env: Env, target: Target, conversationId: str
       "apns-topic": "app.logoshome." + target.app,
       "apns-priority": "10",
       "apns-push-type": "alert",
-      "apns-collapse-id": "incoming-call",
+      "apns-collapse-id": "lh-" + conversationId.slice(0, 60),
       "apns-expiration": String(Math.floor(expires / 1000)),
     },
-    body: JSON.stringify({ ...data, aps: { alert: { title, body }, sound: "default" } }),
+    body: JSON.stringify({
+      ...data,
+      aps: { alert: { title, body }, "thread-id": "lh-" + conversationId, sound: "default" },
+    }),
   });
 }
 
-export async function notifyCall(env: Env, conversationId: string, from: string, expires: number) {
+export async function notifyCall(
+  env: Env,
+  conversationId: string,
+  from: string,
+  expires: number,
+  lifecycle?: { signal: AbortSignal; waitUntil: (task: Promise<unknown>) => void },
+) {
   const config = pushConfig(env);
   if (!config.web && !config.android && !config.ios) return;
   if (!(await enforceRateLimit(env.DB, "call:push:" + from, 6, 60000)).ok) return;
@@ -163,12 +244,32 @@ export async function notifyCall(env: Env, conversationId: string, from: string,
   )
     .bind(conversationId, from, Date.now(), from)
     .all<{ payload: string; destination: string; privacy_json: string }>();
-  await Promise.allSettled(
+  const results = await Promise.allSettled(
     targets.results.map(async (row) => {
       if (!readPrivacy(row.privacy_json)?.notifyCalls) return;
       const target = pushTarget.parse(JSON.parse(row.payload));
-      if (!config[target.kind]) return;
+      if (!config[target.kind] || lifecycle?.signal.aborted) return;
       const res = await sendCallPush(env, target, conversationId, expires);
+      // A slow Web Push endpoint must not delay an Android dismissal.
+      if (
+        res?.ok &&
+        lifecycle &&
+        target.kind === "android" &&
+        target.app === "shell" &&
+        target.nativeCalls
+      ) {
+        const dismiss = () => {
+          if (Date.now() >= expires) return;
+          lifecycle.waitUntil(
+            sendCallPush(env, target, conversationId, expires, true).catch(() => {
+              console.warn("Call dismissal unavailable");
+            }),
+          );
+        };
+        if (lifecycle.signal.aborted) dismiss();
+        else lifecycle.signal.addEventListener("abort", dismiss, { once: true });
+      }
+      if (res && !res.ok) console.warn("Call push provider rejected request", target.kind, res.status);
       if (
         res?.status === 410 ||
         (target.kind === "web" && res?.status === 404) ||
@@ -182,4 +283,5 @@ export async function notifyCall(env: Env, conversationId: string, from: string,
       }
     }),
   );
+  if (results.some((r) => r.status === "rejected")) console.warn("Call push delivery failed");
 }

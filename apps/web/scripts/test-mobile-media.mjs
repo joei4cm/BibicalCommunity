@@ -1,11 +1,22 @@
+import {
+  installBridge,
+  suspendListener,
+  deliverAlert,
+  verifyRoutes,
+  verifyRegistration,
+} from "./check-call-bridge.mjs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { id, pair } from "./local-chat-pair.mjs";
 
 // Run against isolated local Vite + Wrangler with TURN_URIS pointing at a local coturn.
+const proxyPort = Number(process.env.TURN_TEST_PROXY_PORT);
+if (process.env.TURN_TEST_PROXY_PORT)
+  assert.ok(Number.isInteger(proxyPort) && proxyPort > 0 && proxyPort <= 65535);
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH,
   args: [
+    ...(proxyPort ? ["--proxy-server=http://127.0.0.1:" + proxyPort] : []),
     "--use-fake-device-for-media-stream",
     "--use-fake-ui-for-media-stream",
     ...(process.env.AUDIO_SAMPLE
@@ -15,9 +26,28 @@ const browser = await chromium.launch({
 });
 const errors = [];
 let a, b;
+const testBridge = process.env.TEST_BRIDGE === "1";
+let firstDevice = true;
 const init = async (p) => {
+  if (testBridge) {
+    await installBridge(p, firstDevice ? "android" : "ios");
+    firstDevice = false;
+  }
   await p.addInitScript((relay) => {
     window.peers = [];
+    window.callSockets = [];
+    window.WebSocket = class extends WebSocket {
+      constructor(url, protocols) {
+        const u = new URL(url);
+        if (u.searchParams.has("listen") && window.shell?.suspended) throw new Error("offline");
+        super(url, protocols);
+        if (u.searchParams.has("listen") && window.shell) {
+          window.shell.listeners.push(this);
+          window.shell.room = u.searchParams.get("conversationId");
+        }
+        if (u.pathname.endsWith("/ws") && !u.searchParams.has("listen")) window.callSockets.push(this);
+      }
+    };
     window.inputs = [];
     // Exercise successful output switching and a disconnected destination.
     const list = navigator.mediaDevices.enumerateDevices.bind(navigator.mediaDevices);
@@ -55,10 +85,63 @@ const shot = async (p, name) => {
     await p.screenshot({ path: process.env.MEDIA_SHOTS + "/" + name + ".png" });
 };
 async function connect(video) {
+  if (testBridge) {
+    if (video) [a, b] = [b, a];
+    await suspendListener(b);
+    await a.evaluate(() => (window.shell.resets = 0));
+  }
   await id(a, video ? "chat-call-video" : "chat-call").click();
+  if (testBridge) {
+    await a.waitForFunction(() => window.callSockets.at(-1)?.readyState === 1);
+    await deliverAlert(b);
+  }
   await id(b, "call-accept").waitFor({ timeout: 8500 });
-  await shot(b, "incoming");
+  await shot(b, video ? "incoming-video" : "incoming-audio");
   await id(b, "call-accept").click();
+  for (const p of [a, b]) await p.evaluate(() => (window.previous = undefined));
+  await received(video);
+  await shot(a, video ? "connected-video" : "connected-audio");
+  if (testBridge) {
+    await b.waitForFunction(() => window.shell.removed === 1);
+    await Promise.all([a, b].map((p) => verifyRoutes(p, video)));
+    console.log("Capacitor mock push, delayed audio route, failure and headset passed");
+  }
+  if (process.env.TEST_RECONNECT) {
+    const endpoints = [a, b];
+    for (const p of endpoints) {
+      await p.evaluate(() => {
+        window.oldDescription = window.peers.at(-1).localDescription.sdp;
+        window.oldSocket = window.callSockets.at(-1);
+      });
+    }
+    await id(a, "call-size").tap();
+    await a.locator(".call-compact").waitFor();
+    await Promise.all((video ? endpoints : [b]).map((p) => p.evaluate(() => window.oldSocket.close())));
+    for (const p of endpoints) {
+      await p.waitForFunction(() => {
+        const pc = window.peers.at(-1);
+        const ufrag = (sdp) => /^a=ice-ufrag:(.*)$/m.exec(sdp)?.[1];
+        return (
+          pc.connectionState === "connected" &&
+          pc.signalingState === "stable" &&
+          ufrag(window.oldDescription) !== ufrag(pc.localDescription.sdp)
+        );
+      });
+      await p.evaluate(async () => {
+        const stats = [...(await window.peers.at(-1).getStats()).values()];
+        window.previous = Object.fromEntries(
+          stats
+            .filter((s) => s.type === "inbound-rtp")
+            .map((s) => [s.id, s.kind === "video" ? s.framesDecoded : s.bytesReceived]),
+        );
+      });
+    }
+    await id(a, "call-size").tap();
+    await received(video);
+    console.log("ICE restart and media recovery passed");
+  }
+}
+async function received(video) {
   for (const p of [a, b]) {
     await id(p, "call-timer").waitFor({ timeout: 12000 });
     await p.waitForFunction(
@@ -69,19 +152,65 @@ async function connect(video) {
             (s) =>
               s.type === "inbound-rtp" &&
               s.kind === kind &&
-              s.bytesReceived > 0 &&
-              (kind !== "video" || s.framesDecoded > 0),
+              (kind === "video" ? s.framesDecoded : s.bytesReceived) > (window.previous?.[s.id] ?? 0),
           ),
         );
       },
       video,
       { timeout: 10000 },
     );
+    await p.waitForFunction(
+      (video) => {
+        const audio = document.querySelector(".call-remote-audio");
+        const display = document.querySelector(".call-remote");
+        return (
+          audio &&
+          !audio.paused &&
+          !audio.muted &&
+          audio.currentTime > 0.45 &&
+          (!video ||
+            (display &&
+              !display.paused &&
+              display.videoWidth > 0 &&
+              display.currentTime > 0.45 &&
+              getComputedStyle(display).opacity === "1"))
+        );
+      },
+      video,
+      { timeout: 6500 },
+    );
+    if (video)
+      await p.locator(".call-remote").evaluate(
+        (el) =>
+          new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error("No remote frame presented")), 4000);
+            el.requestVideoFrameCallback(() => {
+              clearTimeout(timer);
+              resolve(true);
+            });
+          }),
+      );
+  }
+  if (process.env.TEST_RELAY === "1") {
+    for (const p of [a, b]) {
+      const candidate = await p.evaluate(async () => {
+        const stats = await window.peers.at(-1).getStats();
+        const pair = [...stats.values()].find(
+          (s) => s.type === "transport" && s.selectedCandidatePairId,
+        );
+        const local = stats.get(stats.get(pair.selectedCandidatePairId).localCandidateId);
+        return [local.candidateType, local.relayProtocol];
+      });
+      assert.equal(candidate[0], "relay");
+      if (proxyPort) assert.ok(["tcp", "tls"].includes(candidate[1]));
+      console.log("selected transport", ...candidate);
+    }
   }
   console.log("both endpoints receiving", video ? "audio and video" : "audio");
 }
 async function hangup() {
   await id(a, "call-hangup").click();
+  if (testBridge) for (const p of [a, b]) await p.waitForFunction(() => window.shell.resets === 1);
   for (const p of [a, b]) {
     await id(p, "call-overlay").waitFor({ state: "hidden", timeout: 4000 });
     await p.waitForFunction(() => window.inputs.every((t) => t.readyState === "ended"));
@@ -94,6 +223,10 @@ try {
     init,
   }));
   await a.waitForTimeout(1200);
+  if (testBridge) {
+    await Promise.all([a, b].map(verifyRegistration));
+    console.log("Android and iOS simulated registration and token rotation passed");
+  }
   if (process.env.RTC_TEST_MODULE) {
     await (await import("./check-rtc-media.mjs")).checkMedia(a, b);
   } else if (process.env.UI_ONLY) {
@@ -109,7 +242,18 @@ try {
     await a.locator(".voice-alert").waitFor();
     await id(a, "voice-start").tap();
     await a.locator(".voice-recorder.recording").waitFor();
-    await a.waitForTimeout(1550);
+    await a.waitForTimeout(750);
+    await id(a, "voice-pause").tap();
+    await a.locator(".voice-recorder.paused").waitFor();
+    const pausedAt = await a.locator(".voice-live time").innerText();
+    assert.equal(await a.evaluate(() => window.inputs.at(-1).enabled), false);
+    await a.waitForTimeout(1120);
+    assert.equal(await a.locator(".voice-live time").innerText(), pausedAt);
+    await shot(a, "paused");
+    await id(a, "voice-pause").tap();
+    await a.locator(".voice-recorder.recording").waitFor();
+    assert.equal(await a.evaluate(() => window.inputs.at(-1).enabled), true);
+    await a.waitForTimeout(800);
     await shot(a, "recording");
     await id(a, "voice-stop").tap();
     await id(a, "voice-send").waitFor();
@@ -132,6 +276,23 @@ try {
     assert.ok(
       await b.locator(".voice-player audio").evaluate((el) => Math.abs(el.currentTime - 0.5) < 0.12),
     );
+    const track = await b.locator(".voice-track input").boundingBox();
+    const scrub = await b.context().newCDPSession(b);
+    for (const [type, fraction] of [
+      ["touchStart", 0.08],
+      ["touchMove", 0.6],
+      ["touchMove", 0.85],
+      ["touchEnd", 0],
+    ]) {
+      await scrub.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints:
+          type === "touchEnd" ? [] : [{ x: track.x + fraction * track.width, y: track.y + 10 }],
+      });
+    }
+    await scrub.detach();
+    assert.equal(await id(b, "reply-draft").count(), 0);
+    assert.ok(await b.locator(".voice-player audio").evaluate((el) => el.currentTime > 0.85));
     await id(a, "voice-start").tap();
     await a.locator(".voice-recorder.recording").waitFor();
     await id(a, "voice-discard").tap();
@@ -208,6 +369,45 @@ try {
       );
       await p.waitForFunction(() => document.querySelector(".call-local")?.videoWidth > 0);
       await shot(p, "video-controls");
+      await id(p, "call-self").tap();
+      assert.equal(await id(p, "call-self").getAttribute("data-left"), "true");
+      const previewBox = await id(p, "call-self").boundingBox();
+      const touch = await p.context().newCDPSession(p);
+      for (const [type, x, y] of [
+        ["touchStart", previewBox.x + 20, previewBox.y + 20],
+        ["touchMove", 140, 360],
+        ["touchMove", 246, 124],
+        ["touchEnd", 0, 0],
+      ])
+        await touch.send("Input.dispatchTouchEvent", {
+          type,
+          touchPoints: type === "touchEnd" ? [] : [{ x, y }],
+        });
+      await touch.detach();
+      assert.equal(await id(p, "call-self").getAttribute("data-left"), "false");
+      assert.equal(await id(p, "call-self").getAttribute("data-top"), "true");
+      await p.evaluate(() => (window.beforeMinimize = document.querySelector(".call-local").srcObject));
+      await id(p, "call-size").tap();
+      await p.locator(".call-compact").waitFor();
+      assert.ok(await id(p, "call-size").isVisible());
+      assert.ok((await id(p, "chat-back-list").boundingBox()).y >= 55);
+      assert.equal(await id(p, "call-camera").getAttribute("aria-pressed"), "true");
+      await id(p, "chat-composer").fill("通话中继续聊天");
+      await id(p, "call-mute").tap();
+      await shot(p, "minimized");
+      await id(p, "call-size").tap();
+      await p.locator(".call-overlay:not(.call-compact)").waitFor();
+      assert.ok(
+        await p.evaluate(
+          () =>
+            window.beforeMinimize === document.querySelector(".call-local").srcObject &&
+            window.beforeMinimize.getVideoTracks()[0]?.readyState === "live",
+        ),
+      );
+      assert.equal(await id(p, "call-mute").getAttribute("aria-pressed"), "true");
+      await id(p, "call-mute").tap();
+      await p.setViewportSize({ width: 740, height: 320 });
+      await shot(p, "landscape");
       assert.ok(
         await p.evaluate(() =>
           [...document.querySelectorAll(".call-actions button")].every(
@@ -218,9 +418,23 @@ try {
         ),
       );
     }
+    await a.setViewportSize({ width: 390, height: 820 });
+    await b.setViewportSize({ width: 360, height: 820 });
+    await id(a, "call-size").tap();
+    await id(a, "call-camera").tap();
+    await a.waitForFunction(() =>
+      window.inputs.filter((t) => t.kind === "video").every((t) => t.readyState === "ended"),
+    );
     await hangup();
+    assert.equal(await id(a, "chat-composer").inputValue(), "通话中继续聊天");
     await id(a, "chat-call").tap();
-    await id(b, "call-accept").waitFor();
+    await id(b, "call-accept").tap();
+    await id(a, "call-size").tap();
+    await a.locator(".call-compact").waitFor();
+    assert.equal(await id(a, "call-camera").count(), 0);
+    await id(a, "call-mute").tap();
+    await id(a, "call-size").tap();
+    assert.equal(await id(a, "call-mute").getAttribute("aria-pressed"), "true");
     await hangup();
     await a.evaluate(() => {
       const original = navigator.mediaDevices.getUserMedia;

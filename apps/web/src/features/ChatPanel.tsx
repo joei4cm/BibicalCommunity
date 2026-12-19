@@ -1,3 +1,6 @@
+import { rowAction, useChatGestures } from "../hooks/useChatGestures";
+import { useThreadViewport } from "../hooks/useThreadViewport";
+import { avatarTone, callRecordLabel, chatPreview } from "../lib/chat-display";
 import { VoiceRecorder } from "../components/VoiceRecorder";
 import type { VoiceNote } from "../lib/voice-message";
 import { watchChat } from "../lib/chat-updates";
@@ -46,13 +49,7 @@ import {
   IconSearch,
   IconSend,
 } from "../components/icons";
-import {
-  encodeChatPayload,
-  formatCallDuration,
-  parseChatPayload,
-  payloadPreview,
-  type ChatPayload,
-} from "../lib/chat-payload";
+import { encodeChatPayload, parseChatPayload, type ChatPayload } from "../lib/chat-payload";
 import { labelFromPeer, loadPeerLabelCache, mergePeerLabels } from "../lib/peer-labels";
 
 function readerTranslationId(): string {
@@ -146,10 +143,14 @@ export function ChatPanel({
   }
   const [replies, setReplies] = useState<Record<string, string | undefined>>({});
   const replyId = selectedId ? replies[selectedId] : undefined;
-  const [actions, setActions] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [actions, setActions] = useState<{ id: string; x: number; y: number; above?: number } | null>(
+    null,
+  );
   const [searchOpen, setSearchOpen] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
-  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const gesture = useChatGestures();
+  const [openRow, setOpenRow] = useState<string | null>(null);
+  const [archiving, setArchiving] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [favorites, setFavorites] = useState<
@@ -175,7 +176,7 @@ export function ChatPanel({
       setFlash("chat.pinError");
     }
   }
-  const [listTab, setListTab] = useState<"all" | "dm" | "group" | "archived">("all");
+  const [listTab, setListTab] = useState<"all" | "unread" | "dm" | "group" | "archived">("all");
   const [sheet, setSheet] = useState<"none" | "discover" | "compose">("none");
   const [searched, setSearched] = useState(false);
   const [discoverQ, setDiscoverQ] = useState("");
@@ -204,6 +205,7 @@ export function ChatPanel({
   const [history, setHistory] = useState<"end" | "available" | "loading" | "failed">("end");
   const fetchOlder = useRef<() => void>(() => {});
   const anchor = useRef<{ height: number; top: number } | null>(null);
+  const [newCount, setNewCount] = useState(0);
   const [unreadStart, setUnreadStart] = useState<string | null>(null);
   const loadedThreadRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -223,6 +225,7 @@ export function ChatPanel({
     if (!force && !stickToBottomRef.current) return;
     stickToBottomRef.current = true;
     setAwayFromBottom(false);
+    setNewCount(0);
     el.scrollTop = el.scrollHeight;
   }
 
@@ -236,6 +239,7 @@ export function ChatPanel({
       if (near) readingPositions.current.delete(selectedId);
       else readingPositions.current.set(selectedId, dist);
     }
+    if (near && !stickToBottomRef.current) setNewCount(0);
     if (near !== stickToBottomRef.current) setAwayFromBottom(!near);
     stickToBottomRef.current = near;
   }
@@ -244,6 +248,7 @@ export function ChatPanel({
     () => conversations.find((c) => c.id === selectedId) ?? null,
     [conversations, selectedId],
   );
+  useThreadViewport(selected?.id ?? null, messagesRef, stickToBottomRef);
 
   const [keyBusy, setKeyBusy] = useState(false);
   const [localKeysReady, setLocalKeysReady] = useState(false);
@@ -275,13 +280,12 @@ export function ChatPanel({
       await uploadDeviceKeyBundle();
       setLocalKeysReady(true);
       const peer = selected?.peerUserIds?.[0] ?? null;
-      if (peer && (await peerHasProductKeys(peer).catch(() => false))) {
-        setNote("keys_uploaded");
-      } else {
-        setNote("chat_degraded_awaiting_peer");
+      const ready = peer && (await peerHasProductKeys(peer).catch(() => false));
+      if (selectedIdRef.current === selectedId) {
+        setNote(ready ? null : "chat_degraded_awaiting_peer");
       }
-    } catch (e) {
-      setNote("keys_failed");
+    } catch {
+      if (selectedIdRef.current === selectedId) setNote("keys_failed");
     } finally {
       setKeyBusy(false);
     }
@@ -348,15 +352,36 @@ export function ChatPanel({
     () => conversations.filter((c) => c.membership.archived),
     [conversations],
   );
+  useEffect(() => {
+    if (!openRow) return;
+    function outside(e: PointerEvent) {
+      if (!(e.target as Element).closest(".row-open")) setOpenRow(null);
+    }
+    function escape(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpenRow(null);
+    }
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [openRow]);
+
+  const unreadRows = useMemo(
+    () => activeConversations.filter((c) => (c.unreadCount ?? 0) > 0),
+    [activeConversations],
+  );
   const filteredActive = useMemo(() => {
     if (listTab === "archived") return [];
     if (listTab === "all") return activeConversations;
+    if (listTab === "unread") return unreadRows;
     if (listTab === "group") {
       // Seminars are calendar items now; legacy seminar chats still appear under groups.
       return activeConversations.filter((c) => c.kind === "group" || c.kind === "seminar");
     }
     return activeConversations.filter((c) => c.kind === listTab);
-  }, [activeConversations, listTab]);
+  }, [activeConversations, listTab, unreadRows]);
 
   const refreshConversations = useCallback(async (opts?: { quiet?: boolean; force?: boolean }) => {
     if (!getToken()) {
@@ -560,6 +585,12 @@ export function ChatPanel({
       const durableKnown = initialRows.filter((m) => !m.id.startsWith("temp_"));
       const knownIds = new Set(durableKnown.map((m) => m.id));
       const fresh = after ? incoming.filter((m) => !knownIds.has(m.id)) : incoming;
+      if (!initial && !older && !stickToBottomRef.current) {
+        const count = fresh.filter(
+          (m) => m.senderUserId !== selfUserIdRef.current && !knownIds.has(m.id),
+        ).length;
+        if (count) setNewCount((n) => n + count);
+      }
       const unchanged = after
         ? !incoming.length
         : !older &&
@@ -699,9 +730,7 @@ export function ChatPanel({
             decoded[message.id] !== "[ciphertext]",
         )
       ) {
-        setNote((prev) =>
-          prev === "chat_degraded_awaiting_peer" || prev === "keys_uploaded" ? null : prev,
-        );
+        setNote((prev) => (prev === "chat_degraded_awaiting_peer" ? null : prev));
       }
       if (older) {
         // Prepend only after decrypting: the final bubble heights determine
@@ -727,7 +756,7 @@ export function ChatPanel({
         lastText &&
         lastText !== "[ciphertext]"
       ) {
-        writeChatPreview(conversationId, payloadPreview(lastText, lastText), last.createdAt);
+        writeChatPreview(conversationId, chatPreview(lastText), last.createdAt);
         window.dispatchEvent(new Event("lh:chat-previews"));
       }
       if (after) {
@@ -843,6 +872,7 @@ export function ChatPanel({
     anchor.current = null;
     setHistory("end");
     setUnreadStart(null);
+    setNewCount(0);
     setSearchOpen(false);
     setActions(null);
     setFlash(null);
@@ -1028,19 +1058,6 @@ export function ChatPanel({
     };
   }, [selectedId, loadMessages]);
 
-  function callRecordLabel(payload: Extract<ChatPayload, { kind: "call" }>): string {
-    const video = payload.video ? t("chat.callVideo") : t("chat.callAudio");
-    const dur = formatCallDuration(payload.durationSec);
-    if (payload.event === "ended") {
-      return dur
-        ? t("chat.callRecordEnded", { type: video, duration: dur })
-        : t("chat.callRecordEndedShort", { type: video });
-    }
-    if (payload.event === "missed") return t("chat.callRecordMissed", { type: video });
-    if (payload.event === "declined") return t("chat.callRecordDeclined", { type: video });
-    return t("chat.callRecordCanceled", { type: video });
-  }
-
   async function createConversation(explicitIds: string[], explicitKind: ConversationKind) {
     if (!getToken()) {
       setNote("login_required");
@@ -1181,7 +1198,7 @@ export function ChatPanel({
   ) {
     writePlainSync(serverId, plaintext, expiresAt);
     if (selectedId) {
-      const text = payloadPreview(plaintext);
+      const text = chatPreview(plaintext);
       if (expiresAt == null) {
         writeChatPreview(selectedId, text, at);
         setPreviews((prev) => ({ ...prev, [selectedId]: { text, at } }));
@@ -1394,7 +1411,7 @@ export function ChatPanel({
 
   useEffect(() => {
     resizeComposer();
-  }, [draft]);
+  }, [draft, selectedId]);
 
   function insertEmoji(emoji: string) {
     const el = composerRef.current;
@@ -1425,7 +1442,7 @@ export function ChatPanel({
         setNote(null);
         return;
       }
-      const text = payloadPreview(plaintexts[m.id], plaintexts[m.id] ?? "");
+      const text = chatPreview(plaintexts[m.id]);
       if (!text.trim()) return;
       // Stable user-scoped key so archived favorites decrypt without conversation id.
       const key = await sessionKeyFor("fav");
@@ -1476,20 +1493,24 @@ export function ChatPanel({
     }
   }
 
-  async function archiveConversation(archived: boolean) {
-    if (!selectedId) return;
+  async function archiveConversation(archived: boolean, id = selectedId) {
+    if (!id || archiving) return;
+    setArchiving(true);
+    setOpenRow(null);
     try {
-      await api(`/v1/chat/conversations/${selectedId}`, {
+      await api(`/v1/chat/conversations/${id}`, {
         method: "PATCH",
         body: JSON.stringify({ archived }),
       });
       await refreshConversations({ force: true });
-      if (selectedIdRef.current === selectedId) {
+      if (selectedIdRef.current === id) {
         setSelectedId(null);
         setListTab(archived ? "archived" : "all");
       }
     } catch (e) {
       setNote(normalizeErrorCode(e));
+    } finally {
+      setArchiving(false);
     }
   }
 
@@ -1546,12 +1567,12 @@ export function ChatPanel({
         return [
           {
             id: message.id,
-            text: payload.kind === "media" ? payload.text || payload.name : payload.text,
+            text: payload.kind === "media" ? chatPreview(plaintexts[message.id]) : payload.text,
             message,
           },
         ];
       }),
-    [renderedMessages, plaintexts],
+    [renderedMessages, plaintexts, i18n.language],
   );
   const byId = useMemo(() => new Map(visibleText.map((row) => [row.id, row])), [visibleText]);
   const actionItem = actions && byId.get(actions.id);
@@ -1591,7 +1612,7 @@ export function ChatPanel({
     return () => clearTimeout(timer);
   }, [flash]);
   useEffect(() => {
-    if (!selectedId || sheet !== "none" || actions) return;
+    if (!selectedId || sheet !== "none" || actions || openRow) return;
     const menu = document.querySelector<HTMLDetailsElement>(".im-thread .im-more");
     function dismiss(e: PointerEvent) {
       if (menu?.open && !menu.contains(e.target as Node)) menu.open = false;
@@ -1617,7 +1638,7 @@ export function ChatPanel({
       window.removeEventListener("keydown", key);
       window.removeEventListener("pointerdown", dismiss);
     };
-  }, [selectedId, sheet, actions, searchOpen, emojiOpen, replyId]);
+  }, [selectedId, sheet, actions, searchOpen, emojiOpen, replyId, openRow]);
 
   // Typing and toggling menus should not rebuild the whole message history.
   const messageBubbles = useMemo(() => {
@@ -1626,32 +1647,20 @@ export function ChatPanel({
     const clock = new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" });
     return renderedMessages.map(({ message: m, payload }, idx) => {
       const loading = plaintexts[m.id] == null;
-      const previous = renderedMessages[idx - 1]?.message;
+      const prior = renderedMessages[idx - 1];
+      const previous = prior?.message;
       const showDate =
         !previous ||
         new Date(previous.createdAt).toDateString() !== new Date(m.createdAt).toDateString();
-      if (!loading && payload?.kind === "call") {
-        return (
-          <div
-            key={m.id}
-            className="chat-call-record"
-            data-testid="chat-call-record"
-            data-call-event={payload.event}
-          >
-            <IconPhone className="ui-icon-inline" />
-            <span>{callRecordLabel(payload)}</span>
-            <time dateTime={new Date(m.createdAt).toISOString()}>{clock.format(m.createdAt)}</time>
-          </div>
-        );
-      }
-      const unlocked = byId.has(m.id) && !m.id.startsWith("temp_") && m.contentType !== "control";
-      const mine = Boolean(
-        (selfUserId && m.senderUserId && m.senderUserId === selfUserId) ||
-          (selfDeviceId && m.senderDeviceId === selfDeviceId),
-      );
-      const isRead = mine && messageReceiptState(m.createdAt, selected?.peerLastReadAt) === "read";
-      return (
-        <Fragment key={m.id}>
+      const grouped =
+        previous &&
+        !showDate &&
+        prior?.payload?.kind !== "call" &&
+        m.id !== unreadStart &&
+        previous.senderUserId === m.senderUserId &&
+        m.createdAt - previous.createdAt < 5 * 60_000;
+      const separator = (
+        <>
           {showDate && (
             <time className="im-day">
               {new Date(m.createdAt).toLocaleDateString(i18n.language, {
@@ -1662,43 +1671,69 @@ export function ChatPanel({
             </time>
           )}
           {m.id === unreadStart && <span className="im-unread">{t("chat.unreadLine")}</span>}
+        </>
+      );
+      if (!loading && payload?.kind === "call") {
+        return (
+          <Fragment key={m.id}>
+            {separator}
+            <div
+              className="chat-call-record"
+              data-testid="chat-call-record"
+              data-call-event={payload.event}
+            >
+              {payload.video ? (
+                <IconVideo className="ui-icon-inline" />
+              ) : (
+                <IconPhone className="ui-icon-inline" />
+              )}
+              <span>{callRecordLabel(payload)}</span>
+              <time dateTime={new Date(m.createdAt).toISOString()}>{clock.format(m.createdAt)}</time>
+            </div>
+          </Fragment>
+        );
+      }
+      const unlocked = byId.has(m.id) && !m.id.startsWith("temp_") && m.contentType !== "control";
+      const mine = Boolean(
+        (selfUserId && m.senderUserId && m.senderUserId === selfUserId) ||
+          (selfDeviceId && m.senderDeviceId === selfDeviceId),
+      );
+      const isRead = mine && messageReceiptState(m.createdAt, selected?.peerLastReadAt) === "read";
+      return (
+        <Fragment key={m.id}>
+          {separator}
           <div
             id={"bubble-" + m.id}
-            className={`chat-bubble${mine ? " is-mine" : " is-peer"}`}
-            onContextMenu={(e) => {
+            className={"chat-bubble" + (mine ? " is-mine" : " is-peer") + (grouped ? " grouped" : "")}
+            {...(unlocked &&
+              gesture(
+                "message",
+                () => reply(m.id),
+                (x, y) => {
+                  const rect = document.getElementById("bubble-" + m.id)?.getBoundingClientRect();
+                  setActions({
+                    id: m.id,
+                    x: rect?.left ?? x,
+                    y: rect ? rect.bottom + 6 : y,
+                    above: rect?.top,
+                  });
+                },
+              ))}
+            onDoubleClick={(e) => {
               if (
-                !unlocked ||
-                window.getSelection()?.toString() ||
-                (e.target as HTMLElement).closest("a,video,audio")
-              )
-                return;
-              e.preventDefault();
-              setActions({ id: m.id, x: e.clientX, y: e.clientY });
-            }}
-            onTouchStart={(e) => {
-              const touch = e.touches[0];
-              swipe.current =
-                unlocked && touch && e.touches.length === 1
-                  ? { x: touch.clientX, y: touch.clientY }
-                  : null;
-            }}
-            onTouchEnd={(e) => {
-              const touch = e.changedTouches[0];
-              if (
-                touch &&
-                swipe.current &&
-                Math.abs(touch.clientY - swipe.current.y) < 30 &&
-                Math.abs(touch.clientX - swipe.current.x) > 68
+                unlocked &&
+                !(e.target as HTMLElement).closest("a,button,input,audio,video,.voice-track")
               )
                 reply(m.id);
-              swipe.current = null;
-            }}
-            onDoubleClick={(e) => {
-              if (unlocked && !(e.target as HTMLElement).closest("a,button,audio,video")) reply(m.id);
             }}
           >
+            {unlocked && (
+              <span className="swipe-reply" aria-hidden>
+                <Icon name="reply" />
+              </span>
+            )}
             {payload && payload.kind !== "call" && payload.replyTo && quote(payload.replyTo)}
-            {!mine && selected.kind !== "dm" && m.senderUserId && (
+            {!grouped && !mine && selected.kind !== "dm" && m.senderUserId && (
               <strong className="im-author">
                 {peerLabels[m.senderUserId] ?? m.senderUserId.slice(0, 10)}
               </strong>
@@ -1730,26 +1765,31 @@ export function ChatPanel({
               />
             )}
             <div className="muted im-bubble-meta">
-              <span className="im-bubble-time">
-                {clock.format(m.createdAt)}
-                {m.expiresAt
-                  ? ` · ${t("chat.disappearing")} ${new Date(m.expiresAt).toLocaleString()}`
-                  : ""}
-              </span>
-              {unlocked && (
+              {unlocked ? (
                 <button
                   type="button"
                   className="im-action-trigger"
-                  aria-label={t("chat.actions")}
+                  aria-label={t("chat.actions") + " " + clock.format(m.createdAt)}
+                  title={t("chat.actions")}
                   data-testid={"message-actions-" + m.id}
                   onClick={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
                     setActions({ id: m.id, x: rect.left, y: rect.bottom + 4 });
                   }}
                 >
-                  {favoriteIds.has(m.id) ? <Icon name="star" /> : <IconMore />}
+                  <time dateTime={new Date(m.createdAt).toISOString()}>
+                    {clock.format(m.createdAt)}
+                  </time>
+                  {favoriteIds.has(m.id) && <Icon name="star" />}
                 </button>
+              ) : (
+                <span>{clock.format(m.createdAt)}</span>
               )}
+              {m.expiresAt ? (
+                <span>
+                  {t("chat.disappearing")} {new Date(m.expiresAt).toLocaleString()}
+                </span>
+              ) : null}
               {mine && m.contentType !== "control" && (
                 <span
                   className={`im-receipt${isRead ? " is-read" : ""}`}
@@ -1854,7 +1894,7 @@ export function ChatPanel({
               <IconChevronLeft />
             </button>
             <div className="im-thread-peer">
-              <span className="im-avatar" aria-hidden>
+              <span className="im-avatar" data-tone={avatarTone(selected.id)} aria-hidden>
                 {avatarLetter(convoLabel(selected))}
               </span>
               <div className="im-thread-title">
@@ -2057,7 +2097,7 @@ export function ChatPanel({
                 onClick={() => scrollMessagesToBottom(true)}
               >
                 <Icon name="down" />
-                {t("chat.latest")}
+                {t("chat.latest")} {newCount > 0 && <b>{newCount > 99 ? "99+" : newCount}</b>}
               </button>
             )}
             {note && renderNote(note)}
@@ -2147,7 +2187,10 @@ export function ChatPanel({
       )}
       <aside className="im-sidebar" aria-label={t("chat.tabChats")}>
         {authBlocked ? (
-          <>{renderHeader()}<CommsLoginGate titleKey="chat.loginGate" testIdPrefix="chat" /></>
+          <>
+            {renderHeader()}
+            <CommsLoginGate titleKey="chat.loginGate" testIdPrefix="chat" />
+          </>
         ) : (
           <>
             {renderHeader(
@@ -2165,7 +2208,7 @@ export function ChatPanel({
                 }}
               >
                 <Icon name="compose" /> {t("comms.newChat")}
-              </button>
+              </button>,
             )}
             {listHydrated && loadFailed && visibleConversations.length === 0 ? (
               <CommsLoadError testId="chat-list-error" onRetry={() => void refreshConversations()} />
@@ -2190,6 +2233,7 @@ export function ChatPanel({
                   {(
                     [
                       ["all", "chat.all"],
+                      ["unread", "comms.unread"],
                       ["dm", "chat.dm"],
                       ["group", "chat.group"],
                       ["archived", "chat.tabArchived"],
@@ -2202,9 +2246,13 @@ export function ChatPanel({
                       aria-selected={listTab === id}
                       className={`manage-subtab${listTab === id ? " is-active" : ""}`}
                       data-testid={`chat-tab-${id}`}
-                      onClick={() => setListTab(id)}
+                      onClick={() => {
+                        setOpenRow(null);
+                        setListTab(id);
+                      }}
                     >
                       {t(key)}
+                      {id === "unread" && unreadRows.length > 0 && <b> {unreadRows.length}</b>}
                     </button>
                   ))}
                 </div>
@@ -2244,9 +2292,11 @@ export function ChatPanel({
                       <strong>
                         {listQuery.trim()
                           ? t("chat.noMatch")
-                          : listTab === "archived"
-                            ? t("chat.archivedEmpty")
-                            : t("chat.empty")}
+                          : listTab === "unread"
+                            ? t("chat.noUnread")
+                            : listTab === "archived"
+                              ? t("chat.archivedEmpty")
+                              : t("chat.empty")}
                       </strong>
                       {listQuery.trim() ? (
                         <button
@@ -2255,6 +2305,14 @@ export function ChatPanel({
                           onClick={() => setListQuery("")}
                         >
                           {t("chat.clearSearch")}
+                        </button>
+                      ) : listTab === "unread" ? (
+                        <button
+                          className="im-note-action"
+                          type="button"
+                          onClick={() => setListTab("all")}
+                        >
+                          {t("chat.all")}
                         </button>
                       ) : listTab !== "archived" ? (
                         <>
@@ -2273,33 +2331,56 @@ export function ChatPanel({
                   {visibleConversations.map((c) => {
                     const label = convoLabel(c);
                     const unread = c.unreadCount ?? 0;
-                    const preview = drafts[c.id] ? t("chat.draft") : previews[c.id]?.text;
+                    const draftText = drafts[c.id]?.trim();
+                    const latest = previews[c.id];
+                    const preview = latest && latest.at >= (c.lastMessageAt ?? 0) ? latest.text : null;
+                    const expanded = openRow === c.id;
+                    const pinned = pins.includes(c.id);
                     return (
-                      <li key={c.id}>
+                      <li key={c.id} className={expanded ? "chat-row row-open" : "chat-row"}>
                         <button
                           type="button"
+                          {...gesture(
+                            "row",
+                            (left) => setOpenRow(left ? c.id : null),
+                            () => setOpenRow(c.id),
+                          )}
+                          onKeyDown={(e) => {
+                            if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                              e.preventDefault();
+                              setOpenRow(e.key === "ArrowLeft" ? c.id : null);
+                            }
+                          }}
+                          aria-expanded={expanded}
                           className={`convo-row convo-row-rich${unread > 0 ? " is-unread" : ""}`}
                           aria-current={selectedId === c.id ? "true" : undefined}
-                          onClick={() => setSelectedId(c.id)}
+                          onClick={() => (expanded ? setOpenRow(null) : setSelectedId(c.id))}
                         >
-                          <span className="im-avatar" aria-hidden>
+                          <span className="im-avatar" data-tone={avatarTone(c.id)} aria-hidden>
                             {avatarLetter(label)}
                           </span>
                           <span className="convo-row-main">
                             <strong>
-                              {pins.includes(c.id) && <Icon name="pin" />}
+                              {pinned && <Icon name="pin" />}
                               {label}
                             </strong>
                             <span className="muted convo-row-preview">
-                              {preview
-                                ? preview
-                                : unread > 0
-                                  ? t("chat.unreadPreview", { count: unread })
-                                  : listTab === "archived"
-                                    ? t("chat.archived")
-                                    : c.kind !== "dm"
-                                      ? kindLabel(c.kind)
-                                      : t("chat.noMessages")}
+                              {draftText ? (
+                                <>
+                                  <b className="draft-label">{t("chat.draftLabel")} · </b>
+                                  {draftText}
+                                </>
+                              ) : preview ? (
+                                preview
+                              ) : unread > 0 ? (
+                                t("chat.unreadPreview", { count: unread })
+                              ) : listTab === "archived" ? (
+                                t("chat.archived")
+                              ) : c.kind !== "dm" ? (
+                                kindLabel(c.kind)
+                              ) : (
+                                t("chat.noMessages")
+                              )}
                             </span>
                           </span>
                           <span className="convo-row-meta">
@@ -2313,6 +2394,31 @@ export function ChatPanel({
                             </span>
                           </span>
                         </button>
+                        <div className="chat-row-actions" aria-hidden={!expanded}>
+                          <button
+                            type="button"
+                            data-testid="row-pin"
+                            {...rowAction(expanded, () => {
+                              togglePin(c.id);
+                              setOpenRow(null);
+                            })}
+                          >
+                            <Icon name="pin" />
+                            {t(pinned ? "chat.unpinShort" : "chat.pinShort")}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="row-archive"
+                            disabled={archiving}
+                            {...rowAction(
+                              expanded,
+                              () => void archiveConversation(!c.membership.archived, c.id),
+                            )}
+                          >
+                            <Icon name="archive" />
+                            {t(c.membership.archived ? "chat.unarchiveShort" : "chat.tabArchived")}
+                          </button>
+                        </div>
                       </li>
                     );
                   })}

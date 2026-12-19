@@ -1,0 +1,104 @@
+package app.logoshome.shell;
+
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.content.Context;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
+import java.util.Arrays;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.annotation.SQLiteMode;
+import org.robolectric.shadows.AudioDeviceInfoBuilder;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+@GraphicsMode(GraphicsMode.Mode.LEGACY)
+@SQLiteMode(SQLiteMode.Mode.LEGACY)
+public class CallAudioTest {
+    private final Context app = RuntimeEnvironment.getApplication();
+    private final AudioManager manager = app.getSystemService(AudioManager.class);
+    private final CallAudio audio = new CallAudio() {
+        @Override public Context getContext() { return app; }
+        @Override protected void notifyListeners(String name, JSObject data) {}
+    };
+
+    private static class Request extends PluginCall {
+        String result;
+        Request(boolean speaker, boolean automatic) {
+            super(null, "CallAudio", "test", "route",
+                new JSObject().put("speaker", speaker).put("automatic", automatic));
+        }
+        @Override public void resolve(JSObject data) { result = data.getString("output"); }
+        @Override public void resolve() { result = "reset"; }
+        @Override public void reject(String error) { result = "rejected"; }
+        @Override public void reject(String error, Exception cause) { throw new AssertionError(error, cause); }
+    }
+
+    private String select(boolean speaker, boolean automatic) {
+        Request request = new Request(speaker, automatic);
+        audio.route(request);
+        return request.result;
+    }
+
+    private AudioDeviceInfo device(int type) {
+        return AudioDeviceInfoBuilder.newBuilder().setType(type).build();
+    }
+
+    @Test public void switchRefusalAndHangupRestoreSession() {
+        int before = manager.getMode();
+        AudioDeviceInfo receiver = device(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
+        AudioDeviceInfo speaker = device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+        shadowOf(manager).setAvailableCommunicationDevices(Arrays.asList(receiver, speaker));
+        assertEquals("earpiece", select(false, true));
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, manager.getMode());
+        assertEquals("speaker", select(true, false));
+        shadowOf(manager).lockCommunicationDevice(true);
+        assertEquals("rejected", select(false, false));
+        shadowOf(manager).lockCommunicationDevice(false);
+        assertEquals("earpiece", select(false, false));
+        audio.reset(new Request(false, false));
+        assertEquals(before, manager.getMode());
+        assertNull(manager.getCommunicationDevice());
+    }
+
+    @Test public void videoDoesNotStealConnectedHeadset() {
+        AudioDeviceInfo headset = device(AudioDeviceInfo.TYPE_WIRED_HEADSET);
+        shadowOf(manager).setAvailableCommunicationDevices(Arrays.asList(
+            device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER), headset));
+        assertEquals("external", select(true, true));
+        assertEquals(headset, manager.getCommunicationDevice());
+        audio.reset(new Request(false, false));
+    }
+
+    @Test public void headsetInsertionDuringVideoReleasesSpeakerAndStopsListeningAtHangup() {
+        AudioDeviceInfo headset = device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        AudioDeviceInfo speaker = device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+        shadowOf(manager).setAvailableCommunicationDevices(Arrays.asList(speaker));
+        assertEquals("speaker", select(true, true));
+        shadowOf(manager).setAvailableCommunicationDevices(Arrays.asList(speaker, headset));
+        shadowOf(manager).addOutputDevice(headset,true);
+        assertEquals(headset,manager.getCommunicationDevice());
+        shadowOf(manager).setAvailableCommunicationDevices(Arrays.asList(speaker));
+        shadowOf(manager).removeOutputDevice(headset,true);
+        assertNull(manager.getCommunicationDevice());
+        audio.reset(new Request(false,false));
+        shadowOf(manager).setAvailableCommunicationDevices(Arrays.asList(speaker, headset));
+        shadowOf(manager).addOutputDevice(headset,true);
+        assertNull(manager.getCommunicationDevice());
+    }
+
+    @Test @Config(sdk = 28) public void legacySpeakerStateRestored() {
+        manager.setSpeakerphoneOn(false);
+        assertEquals("speaker", select(true, false));
+        audio.reset(new Request(false, false));
+        assertFalse(manager.isSpeakerphoneOn());
+    }
+}

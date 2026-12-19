@@ -37,7 +37,7 @@ jobs:
           bash scripts/smoke-translation-resolve.sh
       - name: API, Bible, web, mobile and shell tests
         run: |
-          pnpm --filter @logoshome/bible --filter @logoshome/api --filter @logoshome/mobile --filter @logoshome/web test
+          pnpm --filter @logoshome/shared --filter @logoshome/bible --filter @logoshome/api --filter @logoshome/mobile --filter @logoshome/web test
           node --test apps/desktop/routes.test.cjs apps/native/scripts/*.test.mjs
       - run: pnpm --filter @logoshome/web build
       - name: Production service worker call notification

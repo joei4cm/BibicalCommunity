@@ -15,11 +15,16 @@ type Draft = { file: File; voice: VoiceNote };
 type Capture = {
   recorder: MediaRecorder;
   started: number;
+  pausedAt?: number;
   samples: number[];
   timer?: number;
   context?: AudioContext;
   duration?: number;
 };
+
+function duration(c: Capture) {
+  return Math.min(MAX_RECORD_MS, Math.round((c.pausedAt ?? performance.now()) - c.started));
+}
 
 function release(c: Capture) {
   window.clearInterval(c.timer);
@@ -42,7 +47,7 @@ export function VoiceRecorder({
   const startedByPointer = useRef(false);
   const gesture = useRef<{ id: number; x: number; y: number; start: number } | null>(null);
   const [state, setState] = useState<
-    "idle" | "asking" | "recording" | "closing" | "preview" | "sending"
+    "idle" | "asking" | "recording" | "paused" | "closing" | "preview" | "sending"
   >("idle");
   const [held, setHeld] = useState(false);
   const [error, setError] = useState("");
@@ -87,7 +92,7 @@ export function VoiceRecorder({
       return;
     }
     if (c.duration !== undefined) return;
-    c.duration = Math.min(MAX_RECORD_MS, Math.round(performance.now() - c.started));
+    c.duration = duration(c);
     setState("closing");
     if (c.recorder.state !== "inactive") c.recorder.stop();
     release(c);
@@ -149,8 +154,7 @@ export function VoiceRecorder({
         if (active.current !== c) return;
         active.current = null;
         release(c);
-        const durationMs =
-          c.duration ?? Math.min(MAX_RECORD_MS, Math.round(performance.now() - c.started));
+        const durationMs = c.duration ?? duration(c);
         if (!parts.length || durationMs < MIN_RECORD_MS) {
           setError(durationMs < MIN_RECORD_MS ? "chat.voiceShort" : "chat.recordFailed");
           setState("idle");
@@ -185,7 +189,8 @@ export function VoiceRecorder({
       }
       const data = new Uint8Array(512);
       c.timer = window.setInterval(() => {
-        const ms = performance.now() - c.started;
+        if (c.pausedAt !== undefined) return;
+        const ms = duration(c);
         if (ms >= MAX_RECORD_MS) {
           stop();
           return;
@@ -205,6 +210,23 @@ export function VoiceRecorder({
       discard();
       setError(stream ? "chat.recordFailed" : "chat.micDenied");
     }
+  }
+
+  function togglePause() {
+    const c = active.current;
+    if (!c || c.recorder.state === "inactive") return;
+    if (c.pausedAt === undefined) {
+      c.recorder.pause();
+      c.pausedAt = performance.now();
+      setElapsed(duration(c));
+      setState("paused");
+    } else {
+      c.recorder.resume();
+      c.started += performance.now() - c.pausedAt;
+      c.pausedAt = undefined;
+      setState("recording");
+    }
+    for (const track of c.recorder.stream.getAudioTracks()) track.enabled = c.pausedAt === undefined;
   }
 
   async function submit() {
@@ -243,7 +265,9 @@ export function VoiceRecorder({
             <div className="voice-live">
               <span className="voice-dot" />
               <time>{formatCallDuration(elapsed / 1000)}</time>
-              {state === "asking" || state === "closing" ? (
+              {state === "paused" ? (
+                <small role="status">{t("chat.recordPaused")}</small>
+              ) : state === "asking" || state === "closing" ? (
                 <span>{t("common.loading")}</span>
               ) : held ? (
                 <small>{t("chat.slideCancel")}</small>
@@ -253,6 +277,23 @@ export function VoiceRecorder({
             </div>
           )}
         </>
+      )}
+      {held && state === "recording" && (
+        <span className="voice-lock" aria-hidden>
+          <Icon name="up" />
+          <Icon name="lock" />
+        </span>
+      )}
+      {!held && (state === "recording" || state === "paused") && (
+        <button
+          type="button"
+          className="voice-pause"
+          data-testid="voice-pause"
+          aria-label={t(state === "paused" ? "chat.resumeRecord" : "chat.pauseRecord")}
+          onClick={togglePause}
+        >
+          <Icon name={state === "paused" ? "play" : "pause"} />
+        </button>
       )}
       {draft ? (
         <button
@@ -307,7 +348,7 @@ export function VoiceRecorder({
           onClick={(e) => {
             if (e.detail !== 0) return;
             if (state === "idle") void begin();
-            else if (state === "recording") stop();
+            else if (state === "recording" || state === "paused") stop();
           }}
         >
           {state === "idle" ? <Icon name="mic" /> : <span className="voice-stop" />}

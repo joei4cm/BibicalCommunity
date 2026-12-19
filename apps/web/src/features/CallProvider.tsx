@@ -704,7 +704,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       onCallAlert((id) => {
-        if (callRef.current || answeringRef.current) return;
+        if (callRef.current || answeringRef.current || incomingConvoRef.current) return;
         setPriority(id);
         const sock = listenSocksRef.current.get(id);
         if (sock && !incomingConvoRef.current) {
@@ -717,7 +717,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
   );
   const callListenKey = useMemo(() => {
     const ids = pickListenDmIds(conversations);
-    if (priority && /^[\w-]{1,100}$/.test(priority) && !ids.includes(priority)) ids.unshift(priority);
+    if (priority && /^[\w-]{1,100}$/.test(priority))
+      return [priority, ...ids.filter((id) => id !== priority)].join("|");
     return ids.join("|");
   }, [conversations, priority]);
 
@@ -762,7 +763,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     if (missing.length === 0) return;
 
     let closed = false;
-    const defer = listenBootedRef.current ? 0 : LISTEN_DEFER_MS;
+    const defer = priority || listenBootedRef.current ? 0 : LISTEN_DEFER_MS;
     listenBootedRef.current = true;
     const deferTimer = window.setTimeout(() => {
       void (async () => {
@@ -887,6 +888,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     alertIncoming,
     callSessionActive,
     callListenKey,
+    priority,
     listenEpoch,
     postCallRecord,
     scheduleListenWake,

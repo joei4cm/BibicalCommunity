@@ -19,7 +19,12 @@ import { enforceRateLimit } from "../services/rate-limit";
 
 export const callRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 
-callRoutes.get("/push", requireAuth, (c) => c.json(pushConfig(c.env)));
+callRoutes.get("/push", requireAuth, async (c) => {
+  const registered = await c.env.DB.prepare("SELECT 1 FROM call_push WHERE session_id=?")
+    .bind(c.get("sessionId"))
+    .first();
+  return c.json({ ...pushConfig(c.env), registered: !!registered });
+});
 callRoutes.post("/push", requireAuth, async (c) => {
   const body = pushTarget.safeParse(await c.req.json().catch(() => null));
   if (!body.success) return c.json({ error: "invalid_push_destination" }, 400);
@@ -33,6 +38,27 @@ callRoutes.post("/push", requireAuth, async (c) => {
     .run();
   return c.json({ ok: true });
 });
+// A token rotation racing logout/opt-out must never create a subscription.
+callRoutes.patch("/push", requireAuth, async (c) => {
+  const body = pushTarget.safeParse(await c.req.json().catch(() => null));
+  if (!body.success || body.data.kind === "web")
+    return c.json({ error: "invalid_push_destination" }, 400);
+  const target = body.data;
+  if (!pushConfig(c.env)[target.kind]) return c.json({ error: "push_unavailable" }, 503);
+  await c.env.DB.prepare(
+    `UPDATE OR IGNORE call_push SET destination=?,payload=?
+     WHERE session_id=? AND json_extract(payload,'$.kind')=? AND json_extract(payload,'$.app')=?`,
+  )
+    .bind(
+      await sha256Hex(target.token),
+      JSON.stringify(target),
+      c.get("sessionId"),
+      target.kind,
+      target.app,
+    )
+    .run();
+  return c.json({ ok: true });
+});
 callRoutes.delete("/push", requireAuth, async (c) => {
   await c.env.DB.prepare("DELETE FROM call_push WHERE session_id=?").bind(c.get("sessionId")).run();
   return c.json({ ok: true });
@@ -40,6 +66,18 @@ callRoutes.delete("/push", requireAuth, async (c) => {
 
 const DEFAULT_TTL_SEC = 300;
 const DEFAULT_TURN_URIS = ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"];
+
+// A bare turn: URL defaults to UDP. Self-hosted coturn normally serves TCP
+// on the same port. Prefer any operator-supplied TCP/TLS endpoint instead.
+export function coturnTransports(configured: string[]): string[] {
+  const uris = [...new Set(configured.map((uri) => uri.trim()).filter(Boolean))];
+  if (uris.some((uri) => /^turns:|^turn:.*[?]transport=tcp$/i.test(uri))) return uris;
+  const alternatives = uris.flatMap((uri) => {
+    const match = /^(turn:[^?\s]+)(?:[?]transport=udp)?$/i.exec(uri);
+    return match ? [match[1] + "?transport=tcp"] : [];
+  });
+  return [...new Set([...uris, ...alternatives])];
+}
 
 function parseTurnUris(raw: string | undefined): string[] {
   if (!raw) return DEFAULT_TURN_URIS;
@@ -270,7 +308,7 @@ callRoutes.post("/turn-credentials", requireAuth, async (c) => {
   }
 
   const secret = c.env.TURN_SECRET ?? "dev-turn-secret";
-  const uris = parseTurnUris(c.env.TURN_URIS);
+  const uris = coturnTransports(parseTurnUris(c.env.TURN_URIS));
   const expiry = Math.floor(Date.now() / 1000) + ttl;
   const userId = c.get("userId");
   const username = `${expiry}:${userId}`;

@@ -2,7 +2,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 // Capacitor platform folders are generated from scratch in release builds.
 export function androidPermissions(xml) {
-  const declarations = ["CAMERA", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS", "POST_NOTIFICATIONS"]
+  const declarations = [
+    "CAMERA",
+    "RECORD_AUDIO",
+    "MODIFY_AUDIO_SETTINGS",
+    "POST_NOTIFICATIONS",
+    "VIBRATE",
+  ]
     .filter((key) => !xml.includes(`android:name="android.permission.${key}"`))
     .map((key) => `    <uses-permission android:name="android.permission.${key}" />`);
   for (const feature of ["camera", "microphone"]) {
@@ -26,6 +32,15 @@ export function iosPermissions(xml) {
     .map(([key, text]) => `\t<key>${key}</key>\n\t<string>${text}</string>`);
   if (!xml.includes("<key>UIBackgroundModes</key>")) {
     entries.push("\t<key>UIBackgroundModes</key>\n\t<array><string>audio</string></array>");
+  } else {
+    xml = xml.replace(/(<key>UIBackgroundModes<\/key>\s*)<array\s*\/>/, "$1<array></array>");
+    xml = xml.replace(
+      /(<key>UIBackgroundModes<\/key>\s*<array>)([\s\S]*?)<\/array>/,
+      (whole, start, modes) =>
+        modes.includes("<string>audio</string>")
+          ? whole
+          : start + modes + "<string>audio</string></array>",
+    );
   }
   if (!entries.length) return xml;
   const end = xml.lastIndexOf("</dict>");

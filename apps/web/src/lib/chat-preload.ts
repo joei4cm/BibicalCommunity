@@ -1,4 +1,4 @@
-import { payloadPreview } from "./chat-payload";
+import { chatPreview } from "./chat-display";
 import { decodeStoredChatMessage } from "./chat-decode";
 import { listThreads, readPlainSync, writeChatPreview } from "./chat-local";
 
@@ -42,7 +42,7 @@ async function decryptCachedThreads(): Promise<void> {
         });
       }
       if (text && text !== "[ciphertext]" && !preview) {
-        preview = payloadPreview(text, text);
+        preview = chatPreview(text);
         previewAt = message.createdAt;
       }
       if (preview && budget <= 0) break;

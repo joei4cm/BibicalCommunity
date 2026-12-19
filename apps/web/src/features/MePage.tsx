@@ -776,6 +776,7 @@ export function MePage() {
                       ? t("me.notifyEnabled")
                       : perm === "denied"
                         ? t("me.notifyDenied")
+                        : perm === "lockScreenDisabled" ? t("me.lockScreenDisabled")
                         : perm === "unavailable" ? t("me.pushUnavailable") : t("me.notifyUnsupported"),
                   );
                 }).catch(()=>setMsg(t("me.pushUnavailable")));

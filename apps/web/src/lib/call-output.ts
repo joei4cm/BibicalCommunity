@@ -1,18 +1,15 @@
 import { nativePlatform } from "./call-alerts";
+import { nativeOutput, type NativeAudio, type Output } from "./native-output";
 
-type Output = "speaker" | "earpiece" | "external";
-type NativeAudio = {
-  route(options: { speaker: boolean; automatic: boolean }): Promise<{ output: Output }>;
-  reset(): Promise<void>;
-  available(): Promise<{ push: boolean }>;
-};
 let bridge: NativeAudio | undefined;
 export async function callAudio() {
   if (!bridge) {
     const { registerPlugin } = await import("@capacitor/core");
     bridge = registerPlugin<NativeAudio>("CallAudio");
   }
-  return bridge;
+  // Capacitor proxies synthesize every property, including "then". Resolving
+  // the proxy directly from an async function would invoke CallAudio.then().
+  return { plugin: bridge };
 }
 
 type Devices = MediaDevices & { selectAudioOutput?: () => Promise<MediaDeviceInfo> };
@@ -25,28 +22,46 @@ export function browserRoutes(outputs: MediaDeviceInfo[]) {
   return { speaker, earpiece };
 }
 
-export async function outputControl(audio: HTMLAudioElement, video: boolean) {
+export async function outputControl(
+  audio: HTMLAudioElement,
+  video: boolean,
+  changed: (route: Output) => void,
+) {
   if (nativePlatform()) {
-    const plugin = await callAudio();
-    return {
-      start: async () => (await plugin.route({ speaker: video, automatic: true })).output,
-      switchTo: async (speaker: boolean) => (await plugin.route({ speaker, automatic: false })).output,
-      reset: () => plugin.reset(),
-    };
+    return nativeOutput((await callAudio()).plugin, video, changed);
   }
   const devices: Devices | undefined = navigator.mediaDevices;
   if (!devices || !audio.setSinkId) return null;
-  const routes = browserRoutes(await devices.enumerateDevices());
+  let routes = browserRoutes(await devices.enumerateDevices());
   if ((!routes.speaker || !routes.earpiece) && !devices.selectAudioOutput) return null;
+  const current = (): Output =>
+    audio.sinkId === routes.speaker?.deviceId && routes.speaker
+      ? "speaker"
+      : audio.sinkId === routes.earpiece?.deviceId && routes.earpiece
+        ? "earpiece"
+        : "external";
+  let active = true;
+  const refresh = async () => {
+    const list = await devices.enumerateDevices();
+    if (!active) return;
+    routes = browserRoutes(list);
+    if (audio.sinkId && !list.some((d) => d.deviceId === audio.sinkId)) await audio.setSinkId("");
+    if (active) changed(current());
+  };
+  const onChange = () => void refresh().catch(() => {});
   return {
-    start: async () => "external" as const,
+    start: async () => {
+      devices.addEventListener("devicechange", onChange);
+      return current();
+    },
     switchTo: async (speaker: boolean): Promise<Output> => {
       const output =
         routes.speaker && routes.earpiece
           ? speaker
             ? routes.speaker
             : routes.earpiece
-          : await devices.selectAudioOutput!();
+          : await devices.selectAudioOutput?.();
+      if (!output || !active) throw new Error("Audio route unavailable");
       await audio.setSinkId(output.deviceId);
       return output.deviceId === routes.speaker?.deviceId
         ? "speaker"
@@ -54,6 +69,9 @@ export async function outputControl(audio: HTMLAudioElement, video: boolean) {
           ? "earpiece"
           : "external";
     },
-    reset: async () => {},
+    reset: async () => {
+      active = false;
+      devices.removeEventListener("devicechange", onChange);
+    },
   };
 }

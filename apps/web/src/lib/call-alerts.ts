@@ -1,4 +1,5 @@
-import { api } from "./api";
+import { callAlertHandler } from "@logoshome/shared";
+import { api, getToken } from "./api";
 import { loadNotifyPrefs, requestNotificationPermission } from "./notify";
 
 export function nativePlatform() {
@@ -6,6 +7,26 @@ export function nativePlatform() {
     window as Window & { Capacitor?: { getPlatform?: () => string } }
   ).Capacitor?.getPlatform?.();
   return platform === "ios" || platform === "android" ? platform : null;
+}
+
+async function capabilities() {
+  const { callAudio } = await import("./call-output");
+  const { plugin } = await callAudio();
+  return plugin.available();
+}
+function registration(
+  kind: "ios" | "android",
+  token: string,
+  info: Awaited<ReturnType<typeof capabilities>>,
+) {
+  return JSON.stringify({
+    kind,
+    app: "shell",
+    token,
+    ...(kind === "ios"
+      ? { environment: info.environment }
+      : { nativeCalls: info.nativeCalls === true }),
+  });
 }
 
 const path = "/v1/calls/push";
@@ -27,19 +48,19 @@ export async function enableAlerts(calls: boolean) {
     await api(path, { method: "POST", body: JSON.stringify({ kind: "web", ...sub.toJSON() }) });
     return "granted";
   }
+  const session = getToken();
   const config = await api<Record<string, boolean>>(path);
   if (!calls || !config[kind]) return "unavailable";
-  if (kind === "android") {
-    const { callAudio } = await import("./call-output");
-    if (!(await (await callAudio()).available()).push) return "unavailable";
-  }
+  const info = await capabilities();
+  if (!info.push) return "unavailable";
+  if (info.blocked) return "denied";
   const { PushNotifications: push } = await import("@capacitor/push-notifications");
   if ((await push.requestPermissions()).receive !== "granted") return "denied";
-  if (kind === "android")
+  if (kind === "android" && info.nativeCalls)
     await push.createChannel({
       id: "incoming-calls",
       name: "LogosHome · Calls",
-      importance: 5,
+      importance: 4,
       visibility: 0,
       vibration: true,
     });
@@ -53,8 +74,10 @@ export async function enableAlerts(calls: boolean) {
   try {
     await push.register();
     const value = await token;
-    if (!value || !loadNotifyPrefs().notifyCalls) return "unavailable";
-    await api(path, { method: "POST", body: JSON.stringify({ kind, app: "shell", token: value }) });
+    if (!value || !session || getToken() !== session || !loadNotifyPrefs().notifyCalls)
+      return "unavailable";
+    await api(path, { method: "POST", body: registration(kind, value, info) });
+    if (kind === "ios" && (await capabilities()).lockScreenDisabled) return "lockScreenDisabled";
     return "granted";
   } finally {
     clearTimeout(timer);
@@ -72,28 +95,63 @@ export async function disableCallAlerts() {
 }
 
 export function onCallAlert(wake: (id: string) => void) {
+  let active = true;
+  const receive = callAlertHandler(wake);
   const handle = (data?: Record<string, unknown>) => {
-    if (
-      loadNotifyPrefs().notifyCalls &&
-      data?.kind === "incoming-call" &&
-      typeof data.conversationId === "string" &&
-      Number(data.expires) > Date.now()
-    )
-      wake(data.conversationId);
+    if (active && getToken() && loadNotifyPrefs().notifyCalls) receive(data);
   };
   const message = (event: MessageEvent) => handle(event.data);
   navigator.serviceWorker?.addEventListener("message", message);
-  const listeners = nativePlatform()
+  const kind = nativePlatform();
+  const listeners = kind
     ? import("@capacitor/push-notifications")
-        .then(({ PushNotifications: p }) =>
-          Promise.all([
-            p.addListener("pushNotificationActionPerformed", (e) => handle(e.notification.data)),
+        .then(async ({ PushNotifications: p }) => {
+          const subscriptions = await Promise.all([
+            p.addListener("pushNotificationActionPerformed", (e) => {
+              if (e.actionId === "tap") handle(e.notification.data);
+            }),
             p.addListener("pushNotificationReceived", (e) => handle(e.data)),
-          ]),
-        )
+            p.addListener("registration", ({ value }) => {
+              if (!active || !getToken() || !loadNotifyPrefs().notifyCalls) return;
+              const session = getToken();
+              void capabilities()
+                .then(async (info) => {
+                  if (
+                    !active ||
+                    !info.push ||
+                    info.blocked ||
+                    getToken() !== session ||
+                    !loadNotifyPrefs().notifyCalls
+                  )
+                    return;
+                  await api(path, {
+                    method: "PATCH",
+                    body: registration(kind, value, info),
+                  });
+                })
+                .catch(() => {});
+            }),
+          ]);
+          // APNs requires registration at each launch. Do not prompt or opt in again.
+          if (active && getToken() && loadNotifyPrefs().notifyCalls) {
+            void (async () => {
+              const config = await api<Record<string, boolean>>(path);
+              if (
+                config.registered &&
+                config[kind] &&
+                (await capabilities()).push &&
+                (await p.checkPermissions()).receive === "granted" &&
+                active
+              )
+                await p.register();
+            })().catch(() => {});
+          }
+          return subscriptions;
+        })
         .catch(() => [])
     : null;
   return () => {
+    active = false;
     navigator.serviceWorker?.removeEventListener("message", message);
     void listeners?.then((items) => items.forEach((item) => void item.remove()));
   };
@@ -105,7 +163,9 @@ export function closeCallAlert(id: string) {
       .then(async ({ PushNotifications: p }) => {
         const { notifications } = await p.getDeliveredNotifications();
         const matching = notifications.filter(
-          (n) => n.data?.conversationId === id && n.data.kind === "incoming-call",
+          (n) =>
+            (n.data?.conversationId === id && n.data.kind === "incoming-call") ||
+            (nativePlatform() === "android" && n.tag === "lh-call-" + id),
         );
         if (matching.length) await p.removeDeliveredNotifications({ notifications: matching });
       })

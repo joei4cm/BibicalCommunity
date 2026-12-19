@@ -1,9 +1,12 @@
 package app.logoshome.shell;
 
 import android.content.Context;
+import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -14,6 +17,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public class CallAudio extends Plugin {
     private Integer previousMode;
     private boolean previousSpeaker;
+    private Runnable stopListening;
+    private AudioDeviceCallback deviceListener;
 
     private AudioManager manager() {
         return (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
@@ -21,30 +26,133 @@ public class CallAudio extends Plugin {
 
     @PluginMethod public void available(PluginCall call) {
         JSObject result = new JSObject();
+        result.put("nativeCalls", Build.VERSION.SDK_INT >= 26);
+        if (Build.VERSION.SDK_INT >= 26) {
+            android.app.NotificationChannel channel = getContext().getSystemService(
+                android.app.NotificationManager.class).getNotificationChannel(CallMessagingService.CHANNEL);
+            result.put("blocked", channel != null && channel.getImportance() == 0);
+        }
         result.put("push", getContext().getResources().getIdentifier(
             "google_app_id", "string", getContext().getPackageName()) != 0);
         call.resolve(result);
     }
 
-    @PluginMethod public void route(PluginCall call) {
+    private String output(AudioManager audio) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            AudioDeviceInfo device = audio.getCommunicationDevice();
+            if (device == null) return "external";
+            if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) return "speaker";
+            if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) return "earpiece";
+            return "external";
+        }
+        if (audio.isSpeakerphoneOn()) return "speaker";
+        if (audio.isWiredHeadsetOn() || audio.isBluetoothScoOn()) return "external";
+        return "earpiece";
+    }
+
+    private JSObject status(AudioManager audio) {
+        JSObject result = new JSObject();
+        result.put("output", output(audio));
+        return result;
+    }
+
+    @PluginMethod public void current(PluginCall call) {
+        try {
+            call.resolve(status(manager()));
+        } catch (RuntimeException e) {
+            call.reject("Audio route unavailable", e);
+        }
+    }
+
+    private synchronized void changed() {
+        if (previousMode != null) {
+            try { notifyListeners("routeChanged", status(manager())); }
+            catch (RuntimeException ignored) { /* Device disconnected. */ }
+        }
+    }
+
+    private static boolean headset(AudioDeviceInfo device) {
+        // getAvailableCommunicationDevices() already returns output routes.
+        // A headset can announce its input port before its output port.
+        switch (device.getType()) {
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+            case AudioDeviceInfo.TYPE_USB_HEADSET:
+            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
+            case AudioDeviceInfo.TYPE_BLE_HEADSET:
+            case AudioDeviceInfo.TYPE_HEARING_AID:
+                return true;
+            default: return false;
+        }
+    }
+
+    private boolean preferHeadset(AudioManager audio) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            for (AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
+                if (headset(device) && audio.setCommunicationDevice(device)) return true;
+            }
+        } else if (audio.isWiredHeadsetOn() || audio.isBluetoothScoOn()) {
+            audio.setSpeakerphoneOn(false);
+            return true;
+        }
+        return false;
+    }
+
+    private void listen(AudioManager audio) {
+        AudioDeviceCallback devices = new AudioDeviceCallback() {
+            // Registration sends the current device list once. Startup has already
+            // selected a route, and this snapshot must not undo a manual change.
+            private boolean initial = true;
+            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+                if (initial) { initial = false; return; }
+                update(added);
+            }
+            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { update(removed); }
+
+            private void update(AudioDeviceInfo[] devices) {
+                synchronized (CallAudio.this) {
+                    if (previousMode == null || this != deviceListener) return;
+                    for (AudioDeviceInfo device : devices) {
+                        if (!headset(device)) continue;
+                        try {
+                            if (!preferHeadset(audio)) {
+                                if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
+                                else audio.setSpeakerphoneOn(false);
+                            }
+                        } catch (RuntimeException ignored) { /* Device list changed again. */ }
+                        break;
+                    }
+                    changed();
+                }
+            }
+        };
+        deviceListener = devices;
+        audio.registerAudioDeviceCallback(devices, new Handler(Looper.getMainLooper()));
+        if (Build.VERSION.SDK_INT >= 31) {
+            AudioManager.OnCommunicationDeviceChangedListener listener = device -> changed();
+            audio.addOnCommunicationDeviceChangedListener(getContext().getMainExecutor(), listener);
+            stopListening = () -> audio.removeOnCommunicationDeviceChangedListener(listener);
+        }
+    }
+
+    @PluginMethod public synchronized void route(PluginCall call) {
         AudioManager audio = manager();
         try {
             if (previousMode == null) {
                 previousMode = audio.getMode();
                 previousSpeaker = audio.isSpeakerphoneOn();
                 audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                listen(audio);
             }
             boolean speaker = Boolean.TRUE.equals(call.getBoolean("speaker"));
             boolean auto = Boolean.TRUE.equals(call.getBoolean("automatic"));
-            JSObject result = new JSObject();
+            if (auto && (("external".equals(output(audio))
+                    && (Build.VERSION.SDK_INT < 31 || audio.getCommunicationDevice() != null))
+                    || preferHeadset(audio))) {
+                call.resolve(status(audio));
+                return;
+            }
             if (Build.VERSION.SDK_INT >= 31) {
-                AudioDeviceInfo current = audio.getCommunicationDevice();
-                if (auto && current != null && current.getType() != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                        && current.getType() != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
-                    result.put("output", "external");
-                    call.resolve(result);
-                    return;
-                }
                 int type = speaker ? AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
                 boolean switched = false;
                 for (AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
@@ -53,48 +161,53 @@ public class CallAudio extends Plugin {
                         break;
                     }
                 }
-                if (!switched) {
+                if (!switched && !auto) {
                     call.reject("route unavailable");
                     return;
                 }
             } else {
-                if (auto && (audio.isWiredHeadsetOn() || audio.isBluetoothScoOn())) {
-                    result.put("output", "external");
-                    call.resolve(result);
-                    return;
-                }
                 audio.setSpeakerphoneOn(speaker);
-                if (audio.isSpeakerphoneOn() != speaker) {
-                    call.reject("route unavailable");
-                    return;
-                }
             }
-            result.put("output", speaker ? "speaker" : "earpiece");
-            call.resolve(result);
+            // A successful request can still be pending or superseded by a headset.
+            call.resolve(status(audio));
         } catch (RuntimeException e) {
             call.reject("Audio routing failed", e);
         }
     }
 
-    private void restore() {
+    private synchronized void restore() {
         if (previousMode == null) return;
         AudioManager audio = manager();
+        int mode = previousMode;
+        previousMode = null;
         try {
-            if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
-            else audio.setSpeakerphoneOn(previousSpeaker);
+            if (deviceListener != null) audio.unregisterAudioDeviceCallback(deviceListener);
+            deviceListener = null;
+            if (stopListening != null) stopListening.run();
         } finally {
-            audio.setMode(previousMode);
-            previousMode = null;
+            stopListening = null;
+            try {
+                if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
+                else audio.setSpeakerphoneOn(previousSpeaker);
+            } finally {
+                audio.setMode(mode);
+            }
         }
     }
 
     @PluginMethod public void reset(PluginCall call) {
-        restore();
-        call.resolve();
+        try {
+            restore();
+            call.resolve();
+        } catch (RuntimeException e) {
+            call.reject("Audio reset failed", e);
+        }
     }
 
+    @Override protected void handleOnResume() { changed(); }
+
     @Override protected void handleOnDestroy() {
-        restore();
+        try { restore(); } catch (RuntimeException ignored) { /* Already detached. */ }
         super.handleOnDestroy();
     }
 }

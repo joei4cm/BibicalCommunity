@@ -181,6 +181,10 @@ export function IconCheckRead(props: IconProps) {
 }
 
 const paths = {
+  archive: "M3 4h18v5H3z M5 9v11h14V9m-10 4h6",
+  pause: "M8 5v14m8-14v14",
+  play: "M6 4v16l13-8z",
+  lock: "M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3m-4 5v2",
   bookmark: "M6 3h12v18l-6-4-6 4z",
   reply: "M9 5 2 12l7 7v-4c6 0 10 0 13 5-1-8-5-11-13-11z",
   pin: "m15 3 6 6m-2-2-6 7v4l-7-7h4l7-6M9 15l-6 6",

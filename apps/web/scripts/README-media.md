@@ -28,3 +28,15 @@ Before releasing, test real iOS and Android hardware with the production relay a
 The UI pass supplies two simulated output devices and checks switching, failure feedback and retry. The Node relay pass drops signaling on one or both sides, refuses initial redials, checks that ICE credentials change, then verifies bidirectional media. For a physical relay interruption set `TEST_RELAY_OUTAGE=1` and pause the isolated test relay for five seconds at each initial TURN audio/video log line. The extra assertions require the decoded media counters to stop during the outage.
 
 Run `pnpm --filter @logoshome/web build` followed by `node apps/web/scripts/check-call-push.mjs` to test the built service worker with the app window closed. This uses local Chromium push injection, without contacting push providers. See [deployment and device checks](../../../docs/mobile-calls.md).
+
+## Browser ICE recovery and Capacitor boundaries
+
+With Vite and the development Worker running, configure a dedicated test coturn with both UDP and TCP listeners. Set `TURN_URIS` to an array containing its UDP URL only to exercise the server's TCP fallback. A browser governed by a proxy-only WebRTC policy also needs a working HTTP CONNECT proxy with access to that TURN endpoint. If the proxy listens locally, set `TURN_TEST_PROXY_PORT` to its port. This option is restricted to loopback and used only by the Playwright process. Leave it unset on a network with direct TURN access.
+
+```sh
+TEST_RELAY=1 TEST_RECONNECT=1 TEST_BRIDGE=1 node apps/web/scripts/test-mobile-media.mjs
+```
+
+The check inspects each selected local ICE candidate. With a proxy it requires a TCP or TLS relay. It cuts the answerer's signaling connection during audio and both connections during video. After a new ICE username fragment is negotiated on each endpoint, inbound audio bytes and decoded video frames must increase again. For an initial outage drill, make the isolated test relay unavailable for the first three seconds of the audio call, then bring it back. The initial answer watchdog should retry without another incoming ring.
+
+`TEST_BRIDGE=1` runs Capacitor's JS plugin dispatch with simulated Android and iOS callbacks. It exercises push registration, token rotation, delivery after listener suspension, expired and dismissed notifications, delayed output switching, rejection, external devices, and teardown. The push HTTP endpoint is mocked in this mode. Validate the production provider and physical audio paths separately on signed devices.

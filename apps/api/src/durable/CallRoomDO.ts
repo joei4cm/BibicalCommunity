@@ -16,6 +16,7 @@ type SessionMeta = { userId: string; conversationId: string; active: boolean };
 
 type BufferedInvite = {
   ring?: string;
+  dismiss?: () => void;
   offer?: string;
   ice: string[];
   from: string;
@@ -70,6 +71,7 @@ export class CallRoomDO implements DurableObject {
 
   private clearBuffer() {
     clearTimeout(this.expiry ?? null);
+    this.buffered?.dismiss?.();
     this.buffered = null;
   }
 
@@ -138,11 +140,15 @@ export class CallRoomDO implements DurableObject {
         this.end();
         for (const peer of this.openPeers()) peer.send('{"type":"hangup","reason":"expired"}');
       }, BUFFER_TTL_MS);
-      this.state.waitUntil(
-        notifyCall(this.env, session.conversationId, from, expires).catch(() => {
-          console.warn("Call notification unavailable");
-        }),
-      );
+      const controller = new AbortController();
+      const delivery = notifyCall(this.env, session.conversationId, from, expires, {
+        signal: controller.signal,
+        waitUntil: (task) => this.state.waitUntil(task),
+      }).catch(() => {
+        console.warn("Call notification unavailable");
+      });
+      this.state.waitUntil(delivery);
+      buf.dismiss = () => controller.abort();
     } else if (type === "offer" && this.buffered?.from === from) {
       this.buffered.offer = stamped;
       this.buffered.ice = [];
