@@ -34,10 +34,12 @@ export function useCommsBadges() {
       void refresh(true);
     };
     window.addEventListener("focus", onFocus);
+    window.addEventListener("online", onFocus);
     return () => {
       window.clearTimeout(boot);
       unsub();
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", onFocus);
     };
   }, [refresh]);
 

@@ -5,9 +5,14 @@
  */
 
 import type { VaultKind } from "@logoshome/shared";
-import { api, getToken } from "./api";
+import { api, getApiBase, getToken } from "./api";
 import { decryptJson, encryptJson } from "./note-crypto";
-import { loadReaderPlace, parseReaderPlace, saveReaderPlace, type ReaderPlace } from "./reader-place";
+import {
+  loadReaderPlace,
+  parseReaderPlace,
+  saveReaderPlace,
+  type ReaderPlace,
+} from "./reader-place";
 import {
   loadReaderHistory,
   parseReaderHistory,
@@ -27,18 +32,72 @@ type VaultGetResponse = {
   blob: { ciphertext: string; iv: string; updatedAt: number } | null;
 };
 
-/** Record a visit locally (and queue cloud push when logged in). */
+// One trailing write per reading burst. Keep only a session identity here,
+// never another copy of the position/history or any credentials on disk.
+type Session = { token: string; base: string };
+let pending: Session | null = null;
+let timer: number | undefined;
+let writing = false;
+
+function session(): Session | null {
+  const token = getToken();
+  return token ? { token, base: getApiBase() } : null;
+}
+
+function current(owner: Session) {
+  return owner.token === getToken() && owner.base === getApiBase();
+}
+
+function schedulePush() {
+  window.clearTimeout(timer);
+  if (pending && navigator.onLine) timer = window.setTimeout(flush, 1500);
+}
+
+async function flush() {
+  if (!pending || writing || !navigator.onLine) return;
+  const owner = pending;
+  pending = null;
+  if (!current(owner)) return;
+  writing = true;
+  try {
+    await pushReaderVault(owner);
+  } catch {
+    // Retry on the next visit, reconnect or foreground, never in a tight loop.
+    if (!pending && current(owner)) pending = owner;
+  } finally {
+    writing = false;
+    if (pending && pending !== owner) schedulePush();
+  }
+}
+
+export function watchReaderSync() {
+  const resume = () => void flush();
+  window.addEventListener("online", resume);
+  document.addEventListener("visibilitychange", resume);
+  return () => {
+    window.removeEventListener("online", resume);
+    document.removeEventListener("visibilitychange", resume);
+    window.clearTimeout(timer);
+    pending = null;
+  };
+}
+
 export function recordReaderVisit(place: ReaderPlace): ReaderHistoryEntry[] {
   const next = recordReaderVisitLocal(place);
-  void pushReaderVault().catch(() => {
-    /* offline / unauthorized — local wins */
-  });
+  pending = session();
+  schedulePush();
   return next;
 }
 
-async function putVault(kind: VaultKind, value: unknown, aad: string): Promise<void> {
-  if (!getToken()) return;
+async function putVault(
+  owner: Session,
+  kind: VaultKind,
+  value: unknown,
+  aad: string,
+): Promise<void> {
+  if (!current(owner)) return;
   const { ciphertext, iv } = await encryptJson(value, aad);
+  if (!current(owner)) return;
   await api(`/v1/me/vault/${kind}`, {
     method: "PUT",
     body: JSON.stringify({ ciphertext, iv }),
@@ -57,13 +116,13 @@ async function getVault<T>(
 }
 
 /** Push local place + history ciphertext to the account vault. */
-export async function pushReaderVault(): Promise<void> {
-  if (!getToken()) return;
+async function pushReaderVault(owner: Session): Promise<void> {
   const place = loadReaderPlace();
+  const entries = loadReaderHistory();
   if (place) {
-    await putVault("reader_place", { ...place, updatedAt: Date.now() }, AAD_PLACE);
+    await putVault(owner, "reader_place", { ...place, updatedAt: Date.now() }, AAD_PLACE);
   }
-  await putVault("reader_history", { entries: loadReaderHistory() }, AAD_HISTORY);
+  await putVault(owner, "reader_history", { entries }, AAD_HISTORY);
 }
 
 /**
@@ -74,41 +133,32 @@ export async function pullReaderVault(): Promise<{
   place: ReaderPlace | null;
   history: ReaderHistoryEntry[];
 }> {
-  if (!getToken()) {
-    return { place: loadReaderPlace(), history: loadReaderHistory() };
-  }
+  const snapshot = () => ({ place: loadReaderPlace(), history: loadReaderHistory() });
+  const owner = session();
+  if (!owner || !navigator.onLine) return snapshot();
 
-  let place = loadReaderPlace();
-  try {
-    const remotePlace = await getVault<ReaderPlace & { updatedAt?: number }>(
-      "reader_place",
-      AAD_PLACE,
-    );
-    if (remotePlace?.value) {
-      const parsed = parseReaderPlace(JSON.stringify(remotePlace.value));
-      if (parsed && !place) {
-        saveReaderPlace(parsed);
-        place = parsed;
-      }
+  // Never replace a local visit made while the remote read was in flight.
+  if (!loadReaderPlace()) {
+    try {
+      const remote = await getVault<ReaderPlace>("reader_place", AAD_PLACE);
+      const parsed = remote && parseReaderPlace(JSON.stringify(remote.value));
+      if (parsed && current(owner) && !loadReaderPlace()) saveReaderPlace(parsed);
+    } catch {
+      /* decrypt/network — keep local */
     }
-  } catch {
-    /* decrypt/network — keep local */
   }
-
-  let history = loadReaderHistory();
+  if (!current(owner)) return snapshot();
   try {
-    const remoteHistory = await getVault<{ entries?: ReaderHistoryEntry[] }>(
+    const remote = await getVault<{ entries?: ReaderHistoryEntry[] }>(
       "reader_history",
       AAD_HISTORY,
     );
-    const remoteEntries = parseReaderHistory(
-      JSON.stringify(remoteHistory?.value?.entries ?? []),
-    );
-    history = persistReaderHistory([...history, ...remoteEntries]);
+    if (remote && current(owner)) {
+      const entries = parseReaderHistory(JSON.stringify(remote.value.entries ?? []));
+      persistReaderHistory([...loadReaderHistory(), ...entries]);
+    }
   } catch {
     /* keep local */
   }
-
-  void pushReaderVault().catch(() => undefined);
-  return { place, history };
+  return snapshot();
 }

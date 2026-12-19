@@ -148,6 +148,7 @@
     height: 100%;
   }
 }
+.tab-bar[data-tabs="3"] a,
 .tab-bar[data-tabs="5"] a {
   display: flex;
   flex-direction: column;

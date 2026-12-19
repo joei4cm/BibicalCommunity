@@ -1,0 +1,151 @@
+// Run after a production build. Default: cold PWA with Chromium offline.
+// PACKAGED_DIST: serve a native bundle like a local WebView, deny all remote traffic.
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { preview } from "vite";
+
+const packaged = process.env.PACKAGED_DIST;
+const server = await preview({
+  configFile: false,
+  build: { outDir: packaged || fileURLToPath(new URL("../dist", import.meta.url)) },
+  preview: { host: "127.0.0.1" },
+});
+const origin = server.resolvedUrls.local[0];
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+try {
+  const context = await browser.newContext({
+    viewport: { width: 375, height: 812 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const failures = [];
+  await context.route("**/*", (route) => {
+    const url = route.request().url();
+    if (url.startsWith(origin) && !url.startsWith(origin + "v1/")) return route.continue();
+    failures.push(url);
+    return route.abort();
+  });
+  if (!packaged) {
+    // Only install the service worker. No chapter, study or reflection views yet.
+    const install = await context.newPage();
+    await install.goto(origin + "icon.svg");
+    await install.evaluate(async () => {
+      await navigator.serviceWorker.register("/sw.js");
+      await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((_, reject) => setTimeout(() => reject(new Error("SW install timeout")), 45000)),
+      ]);
+    });
+    await install.close();
+    await context.setOffline(true);
+  } else {
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, "onLine", { value: false });
+      // Exercise the fallback used by WebViews without native gzip streams.
+      window.DecompressionStream = undefined;
+    });
+  }
+
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", (e) => failures.push(e.message));
+  const id = (name) => page.getByTestId(name);
+  const tap = (name) => id(name).tap();
+  const verse = (n) => page.locator('.verse-inline[data-verse="' + n + '"]');
+  await page.goto(origin);
+  await tap("landing-cta");
+  await verse(51).waitFor({ state: "attached" });
+  await verse(3).tap();
+  await tap("reader-dock-study");
+  await page.locator(".bible-study-body").first().waitFor();
+  await tap("reader-study-tab-dict");
+  await id("reader-study-dict-input").fill("G26");
+  await tap("reader-dictionary-result-G26");
+  await id("reader-study-dict-focus").waitFor();
+  await tap("reader-study-tab-crossrefs");
+  await tap("reader-study-xref-0");
+  await page.waitForURL(/\/app\/read\/gen\/1\?verse=1/);
+  await tap("reader-quick-search");
+  await id("reader-search-input").fill("太初有道");
+  await id("reader-search-panel").locator("li button").first().tap();
+  await page.waitForURL(/\/app\/read\/john\/1\?verse=1/);
+  await tap("reader-bottom-next-chapter");
+  await page.waitForURL(/\/app\/read\/john\/2$/);
+  await page.reload();
+  await verse(25).waitFor({ state: "attached" });
+  await page.locator('a[href="/app/read/daily"]').tap();
+  await tap("daily-finish");
+  await page.reload();
+  assert.match(await id("daily-toggle").innerText(), /完成/);
+  assert.equal(await id("journal-save").count(), 0);
+  await page.goto(origin + "app/chat");
+  await tap("login-local");
+  await page.waitForURL(/\/app\/read\/john\/2$/);
+  assert.equal(await id("reader-top-bookmark").count(), 0);
+  assert.equal(await page.evaluate(() => localStorage.getItem("lh.reader.place")), null);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  // Signed-in cold start from an existing device snapshot. No server is running.
+  await page.evaluate(async () => {
+    localStorage.setItem("lh.token", "offline-test");
+    localStorage.setItem("lh.userId", "reader");
+    const conversation = {
+      id: "cached",
+      kind: "group",
+      title: "离线小组",
+      createdAt: Date.now(),
+      membership: { id: "member", role: "member", archived: false },
+    };
+    localStorage.setItem(
+      "lh.chat.conversations.v1",
+      JSON.stringify({ owner: "reader", list: [conversation] }),
+    );
+    localStorage.setItem("lh.msg.cached-text", "上次的消息");
+    await new Promise((resolve, reject) => {
+      const req = indexedDB.open("lh-messages", 1);
+      req.onupgradeneeded = () =>
+        req.result.createObjectStore("threads", { keyPath: "conversationId" });
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const tx = req.result.transaction("threads", "readwrite");
+        tx.objectStore("threads").put({
+          conversationId: conversation.id,
+          updatedAt: Date.now(),
+          peerUserId: null,
+          messages: [
+            {
+              id: "cached-text",
+              createdAt: Date.now(),
+              senderUserId: "reader",
+              contentType: "text",
+              expiresAt: null,
+            },
+          ],
+        });
+        tx.oncomplete = () => {
+          req.result.close();
+          resolve();
+        };
+        tx.onerror = () => reject(tx.error);
+      };
+    });
+  });
+  await page.goto(origin + "app/bible/web/ps/119?verse=105");
+  await tap("reader-offline-fallback");
+  await page.waitForURL(/app\/bible\/cuvs\/ps\/119\?verse=105/);
+  await verse(176).waitFor({ state: "attached" });
+  await page.goto(origin + "app/plans");
+  await id("daily-toggle").waitFor();
+  assert.doesNotMatch(await id("daily-toggle").innerText(), /完成/);
+  await page.goto(origin + "app/chat");
+  await page.getByText("离线小组", { exact: true }).first().tap();
+  await id("chat-messages").getByText("上次的消息").waitFor();
+  await page.waitForTimeout(3000); // Pass both the first badge and message poll.
+  assert.deepEqual(failures, []);
+  console.log(
+    "Cold offline reading, study, dictionary, search, reflection, resume and cached chat passed",
+  );
+} finally {
+  await browser.close();
+  server.httpServer.close();
+}

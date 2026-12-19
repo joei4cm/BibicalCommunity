@@ -171,11 +171,11 @@ export function LandingPage() {
             <div className="hero-actions">
               <Link
                 className="welcome-button"
-                to={signedIn ? readerHomePath() : "/app/login"}
+                to={signedIn ? readerHomePath() : "/app/read"}
                 data-testid="landing-cta"
               >
                 <Icon name="book" />
-                {t(signedIn ? "landing.ctaOpen" : "landing.cta")}
+                {t(signedIn ? "landing.ctaOpen" : "reader.localMode")}
               </Link>
               <button className="welcome-button secondary" onClick={() => setReflect(true)}>
                 <Icon name="leaf" />

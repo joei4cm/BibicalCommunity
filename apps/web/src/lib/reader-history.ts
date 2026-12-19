@@ -3,9 +3,8 @@
  * Cloud sync lives in reader-vault.ts (encrypted /v1/me/vault).
  */
 
-import { parseReaderPlace, saveReaderPlace, type ReaderPlace } from "./reader-place";
+import { parseReaderPlace, readerStorageKey, saveReaderPlace, type ReaderPlace } from "./reader-place";
 
-const HISTORY_KEY = "lh.reader.history";
 export const READER_HISTORY_MAX = 40;
 
 export type ReaderHistoryEntry = ReaderPlace & { updatedAt: number };
@@ -56,13 +55,13 @@ export function sortCapHistory(entries: ReaderHistoryEntry[]): ReaderHistoryEntr
 
 export function loadReaderHistory(): ReaderHistoryEntry[] {
   if (typeof localStorage === "undefined") return [];
-  return sortCapHistory(parseReaderHistory(localStorage.getItem(HISTORY_KEY)));
+  return sortCapHistory(parseReaderHistory(localStorage.getItem(readerStorageKey("history"))));
 }
 
 export function persistReaderHistory(entries: ReaderHistoryEntry[]): ReaderHistoryEntry[] {
   const next = sortCapHistory(entries);
   if (typeof localStorage !== "undefined") {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+    localStorage.setItem(readerStorageKey("history"), JSON.stringify(next));
   }
   return next;
 }

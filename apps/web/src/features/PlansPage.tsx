@@ -1,3 +1,4 @@
+import { useOnline } from "../hooks/useOnline";
 import { SectionHeader } from "../components/SectionHeader";
 import { Icon, IconPlus } from "../components/icons";
 import { Journal, DailyCard, Picks, Scenery, type Guide } from "./ReadingCards";
@@ -67,6 +68,7 @@ function defaultDraftDays(): DraftDay[] {
 }
 
 export function PlansPage() {
+  const online = useOnline();
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -167,16 +169,16 @@ export function PlansPage() {
   }, []);
 
   useEffect(() => {
-    if (!getToken()) return;
+    if (!online || !getToken()) return;
     void api<{ plans: PublicPlan[] }>("/v1/plans/public")
       .then((res) => setPublicPlans(res.plans))
       .catch(() => setPublicPlans([]));
     void refreshPlans().catch((e) => setMessage(e instanceof Error ? e.message : "error"));
-  }, [refreshPlans]);
+  }, [refreshPlans, online]);
 
   useEffect(() => {
-    void refreshSubscriptions();
-  }, [refreshSubscriptions]);
+    if (online) void refreshSubscriptions();
+  }, [refreshSubscriptions, online]);
 
   useEffect(() => {
     if (!classic) return;
@@ -620,7 +622,8 @@ export function PlansPage() {
         )}
       </SectionHeader>
       {!preview && sheet === "none" && notice}
-      {loadError && (
+      {!online && <p className="muted" role="status">{r("offlinePlans")}</p>}
+      {online && loadError && (
         <p role="alert">
           {r("loadError")}{" "}
           <button type="button" className="btn ghost" onClick={() => void refreshSubscriptions()}>
@@ -660,7 +663,7 @@ export function PlansPage() {
 
       {tab === "mine" && (
         <div className="plans-tab-panel" data-testid="plans-panel-mine" role="tabpanel">
-          {loggedIn && !subscriptions && !loadError && <p role="status">{r("loading")}</p>}
+          {online && loggedIn && !subscriptions && !loadError && <p role="status">{r("loading")}</p>}
           {(!activeSub || dailyFocus) && daily}
           {activeSubs.length > 0 && activeSub ? (
             <div className="panel plans-today" data-testid="plans-devotion-today">

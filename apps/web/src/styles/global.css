@@ -155,6 +155,10 @@ html.lh-native-android .tab-bar {
   box-shadow: 0 -8px 28px rgba(24, 35, 43, 0.05);
 }
 
+.tab-bar[data-tabs="3"] {
+  grid-template-columns: repeat(3, 1fr);
+}
+
 .tab-bar[data-tabs="5"] {
   grid-template-columns: repeat(5, 1fr);
 }

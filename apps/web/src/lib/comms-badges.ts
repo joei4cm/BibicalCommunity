@@ -52,6 +52,7 @@ export async function fetchCommsBadges(opts?: { force?: boolean }): Promise<Comm
     cachedAt = Date.now();
     return cached;
   }
+  if (navigator.onLine === false) return cached;
   if (!opts?.force && cachedAt && Date.now() - cachedAt < CACHE_MS) {
     return cached;
   }

@@ -43,10 +43,41 @@ try {
     }
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   };
+  const readerRequests = [];
+  p.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/v1/bible/") || path.startsWith("/v1/me/vault/")) {
+      readerRequests.push(request.method() + " " + path);
+    }
+  });
+  const historyWrite = () => p.waitForResponse((res) =>
+    res.request().method() === "PUT" && res.url().endsWith("/vault/reader_history"));
+  const initialSync = historyWrite();
   await p.goto(base + "/app/bible/cuvs/john/1");
   const verse = (n) => p.locator('.verse-inline[data-verse="' + n + '"]');
   await verse(51).waitFor({ state: "attached" });
   await capture("reader");
+  // The bundled edition must not start a server download or prefetch neighbors.
+  assert.ok((await initialSync).ok());
+  assert.ok(!readerRequests.some((path) => path.includes("/v1/bible/")));
+  readerRequests.length = 0;
+  await p.context().setOffline(true);
+  for (let chapter = 2; chapter <= 4; chapter++) {
+    await tap("reader-bottom-next-chapter");
+    await p.waitForURL(base + "/app/bible/cuvs/john/" + chapter);
+  }
+  await verse(54).waitFor({ state: "attached" });
+  assert.equal(await p.evaluate(() =>
+    JSON.parse(localStorage.getItem("lh.reader.place." + localStorage.getItem("lh.userId"))).chapter,
+  ), 4);
+  await p.waitForTimeout(1700);
+  assert.deepEqual(readerRequests, []);
+  const resumed = historyWrite();
+  await p.context().setOffline(false);
+  assert.ok((await resumed).ok());
+  assert.deepEqual(readerRequests, ["PUT /v1/me/vault/reader_place", "PUT /v1/me/vault/reader_history"]);
+  await p.goto(base + "/app/bible/cuvs/john/1");
+  await verse(51).waitFor({ state: "attached" });
   await verse(3).tap();
   await tap("reader-dock-study");
   await p.locator(".bible-study-body").first().waitFor();

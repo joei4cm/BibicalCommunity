@@ -278,7 +278,7 @@ async function translateEnToZh(text: string, init?: StudyFetchInit): Promise<str
   return joined;
 }
 
-async function loadLocalMhccZh(
+export async function loadLocalMhccZh(
   bookNum: number,
   chapter: number,
   init?: StudyFetchInit,

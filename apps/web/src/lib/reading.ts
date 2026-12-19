@@ -68,9 +68,16 @@ export async function localText() {
   if (!loaded)
     loaded = (async () => {
       const response = await fetch("/corpus/cuvs-v1.pack");
-      if (!response.ok || !response.body) throw new Error("missing_corpus");
-      const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
-      const books: Corpus = await new Response(stream).json();
+      if (!response.ok) throw new Error("missing_corpus");
+      let books: Corpus;
+      if (response.body && typeof DecompressionStream !== "undefined") {
+        const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
+        books = await new Response(stream).json();
+      } else {
+        // Older WebViews can read the packaged file but lack gzip streams.
+        const { gunzipSync, strFromU8 } = await import("fflate");
+        books = JSON.parse(strFromU8(gunzipSync(new Uint8Array(await response.arrayBuffer()))));
+      }
       if (
         books.length !== BOOK_LIST.length ||
         books.some((b, i) => b.length !== BOOK_LIST[i]?.chapters)
