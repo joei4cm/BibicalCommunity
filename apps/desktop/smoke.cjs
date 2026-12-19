@@ -32,12 +32,23 @@ async function smoke() {
       return [...new Uint8Array(await r.arrayBuffer()).slice(0, 2)];
     });
     assert.deepEqual(pack, [31, 139]);
+    const remote = [];
+    await page.route(/^https?:/, (route) => {
+      remote.push(route.request().url());
+      return route.abort();
+    });
     await page.getByTestId("landing-cta").click();
+    const lastVerse = page.locator('.verse-inline[data-verse="51"]');
+    await lastVerse.waitFor({ state: "attached" });
+    await page.reload();
+    await lastVerse.waitFor({ state: "attached" });
+    await page.locator('a[href="/app/login"]').click();
     await page.getByTestId("login-page").waitFor();
     await page.reload();
     await page.getByTestId("login-page").waitFor();
+    assert.deepEqual(remote, []);
     assert.deepEqual(errors, []);
-    console.log("Electron loaded the UI, local scripture and a reloaded /app/login route.");
+    console.log("Electron opened offline scripture and reloaded the reader and login routes.");
   } finally {
     await application?.close();
     rmSync(profile, { recursive: true, force: true });

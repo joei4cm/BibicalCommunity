@@ -5,7 +5,7 @@ const { assetPath, externalLink, startURL } = require("./routes.cjs");
 const root = path.resolve("web");
 
 test("app routes fall back to the SPA while JS, icons and scripture remain files", () => {
-  for (const route of ["", "app", "app/login", "app/bible/cuvs/ps/119?verse=105"])
+  for (const route of ["", "app", "app/login", "app/read/john/1", "app/bible/cuvs/ps/119?verse=105"])
     assert.equal(assetPath(root, startURL + route), path.join(root, "index.html"));
   for (const route of ["assets/main.js", "icons/icon-512.png", "corpus/cuvs-v1.pack"])
     assert.equal(assetPath(root, startURL + route + "?v=1"), path.join(root, route));
