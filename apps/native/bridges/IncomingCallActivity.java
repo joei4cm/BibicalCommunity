@@ -127,7 +127,7 @@ public final class IncomingCallActivity extends Activity implements ServiceConne
         }
         controls.removeAllViews();
         if (service != null && service.answered) {
-            status.setText(service.connected ? "通话中" : "正在连接…");
+            status.setText(service.reconnecting ? "正在重新连接…" : service.connected ? "通话中" : "正在连接…");
             button(service.muted ? "取消静音" : "静音", 0xff36535c, service::mute);
             button("挂断", 0xffc93950, service::hangup);
             button(service.speaker() ? "听筒" : "扬声器", 0xff36535c, service::route);
@@ -153,7 +153,7 @@ public final class IncomingCallActivity extends Activity implements ServiceConne
         if (service == null || isFinishing() || !hasWindowFocus()) return;
         String next = action;
         action = "show";
-        if ("decline".equals(next)) service.hangup();
+        if ("decline".equals(next)) service.decline();
         else if ("answer".equals(next) && !service.answered) {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED)

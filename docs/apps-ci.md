@@ -35,4 +35,17 @@ VITE_PACKAGED=1 pnpm --filter @logoshome/web build
 
 Package 在 Android 35 模拟器安装 APK 并检查 WebView，Windows 执行静默安装，macOS 挂载 DMG，Linux 启动 Electron 并刷新登录页。iOS 模拟器包仅用于 Xcode。iPhone 可在 Safari 打开网页版，使用分享菜单中的“添加到主屏幕”。
 
-Android 正式分发时，在 GitHub Actions Secrets 中配置 ANDROID_KEYSTORE_BASE64、ANDROID_KEY_ALIAS、ANDROID_STORE_PASSWORD。密钥密码不同时另设 ANDROID_KEY_PASSWORD。只在版本标签或主分支的发布任务使用，私钥和密码需在仓库外安全备份。未配置时使用一次性签名，适合全新安装，无法覆盖不同签名的旧版。升级前请先备份本机数据和密钥，避免丢失加密消息。
+Android 正式分发时，在 GitHub Actions Secrets 中配置 ANDROID_KEYSTORE_BASE64、ANDROID_KEY_ALIAS、ANDROID_STORE_PASSWORD。密钥密码不同时另设 ANDROID_KEY_PASSWORD。只在版本标签或主分支的发布任务使用，私钥和密码需在仓库外安全备份。普通验证构建可回退到一次性签名。发布标签和勾选 create_release 时必须配置固定签名和 FCM_ANDROID_CONFIG，签名后检查 APK 内是否存在 Firebase 资源。旧版如果使用了临时密钥，新签名无法直接覆盖安装。升级前请先备份本机数据和密钥，避免丢失加密消息。
+
+
+## 提交 iPhone 真机版本
+
+在 Apple Developer 和 App Store Connect 中为 `app.logoshome.shell` 启用 Push Notifications 并创建对应的应用和 App Store 分发描述文件。在 GitHub Actions Secrets 配置以下内容。
+
+| 名称 | 内容 |
+| --- | --- |
+| IOS_CERTIFICATE_BASE64、IOS_CERTIFICATE_PASSWORD | 含私钥的 Apple Distribution 证书 .p12 的 Base64 和导出密码 |
+| IOS_PROFILE_BASE64 | 对应应用的 App Store .mobileprovision 的 Base64，推送环境须为 production |
+| ASC_KEY_ID、ASC_ISSUER_ID、ASC_PRIVATE_KEY | 有上传权限的 App Store Connect 团队 API 密钥 ID、签发者 ID 和完整 .p8 文本。与 APNs 服务端密钥分开 |
+
+先配置 [Worker 的 APNs 与 TURN](mobile-calls.md)。在 Actions → Package → Run workflow 选择 main，勾选 upload_testflight。无需勾选 create_release。该操作将构建并签名 Capacitor 客户端，检查最终应用的包名、签名权限与后台模式，再将 IPA 提交到 App Store Connect。签名材料和 IPA 不进入 GitHub Release。等待 Apple 处理完成，在 TestFlight 分配测试组并通过邀请安装。普通推送、PR 和打标签不会自动上传到 Apple。

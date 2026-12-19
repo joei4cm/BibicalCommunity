@@ -108,8 +108,13 @@ jobs:
           TURN_SECRET: ${{ secrets.TURN_SECRET }}
           TURN_CF_KEY_ID: ${{ secrets.TURN_CF_KEY_ID }}
           TURN_CF_API_TOKEN: ${{ secrets.TURN_CF_API_TOKEN }}
+          CALL_FCM_SERVICE_ACCOUNT: ${{ secrets.CALL_FCM_SERVICE_ACCOUNT }}
+          CALL_APNS_TEAM: ${{ secrets.CALL_APNS_TEAM }}
+          CALL_APNS_KEY_ID: ${{ secrets.CALL_APNS_KEY_ID }}
+          CALL_APNS_KEY: ${{ secrets.CALL_APNS_KEY }}
           PLATFORM_ADMIN_BOOTSTRAP_SECRET: ${{ secrets.PLATFORM_ADMIN_BOOTSTRAP_SECRET }}
         run: |
+          set -o pipefail
           CFG=wrangler.production.ci.toml
           sync_secret() {
             local name="$1"
@@ -121,6 +126,11 @@ jobs:
               echo "INFO: optional secret $name not set in GitHub — skip (set later via wrangler secret put)"
             fi
           }
+          # An empty configuration leaves existing Worker secrets untouched.
+          # Sync the Apple tuple in one deployment so key rotation cannot mix versions.
+          if [[ -n "$CALL_FCM_SERVICE_ACCOUNT$CALL_APNS_TEAM$CALL_APNS_KEY_ID$CALL_APNS_KEY" ]]; then
+            node scripts/call-secrets.mjs | pnpm exec wrangler secret bulk -c "$CFG"
+          fi
           sync_secret HANDLE_PEPPER "$HANDLE_PEPPER"
           sync_secret KEK_MASTER "$KEK_MASTER"
           sync_secret TURN_SECRET "$TURN_SECRET"

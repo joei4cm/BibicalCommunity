@@ -192,7 +192,13 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
     }()
     let id: UUID
     let expiry: TimeInterval
-    private let socket: URLSessionWebSocketTask
+    private let request: URLRequest
+    private var socket: URLSessionWebSocketTask?
+    private var resumeToken: String?
+    private var recovery = CallRecovery()
+    private var recoveryDeadline: DispatchWorkItem?
+    private var iceDeadline: DispatchWorkItem?
+    private var wasConnected = false
     private let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
     private var pc: RTCPeerConnection?
     private var track: RTCAudioTrack?
@@ -219,18 +225,80 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
         url.queryItems = [URLQueryItem(name: "conversationId", value: room),
                           URLQueryItem(name: "expires", value: String(expiry))]
         guard let endpoint = url.url else { return nil }
-        var request = URLRequest(url: endpoint, timeoutInterval: 12)
+        var request = URLRequest(url: endpoint, timeoutInterval: 8)
         request.setValue("Call " + key, forHTTPHeaderField: "Authorization")
-        socket = URLSession.shared.webSocketTask(with: request)
+        self.request = request
         super.init()
     }
 
     func start() {
-        socket.resume()
-        receive()
+        connect()
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, expiry - Date().timeIntervalSince1970)) { [weak self] in
             if let self = self, self.pc == nil { self.ended?(.unanswered) }
         }
+    }
+
+    private func connect() {
+        guard !closing, !stopped, socket == nil else { return }
+        var next = request
+        if let token = resumeToken { next.setValue(token, forHTTPHeaderField: "X-Call-Resume") }
+        let task = URLSession.shared.webSocketTask(with: next)
+        socket = task
+        task.resume()
+        receive(task)
+        heartbeat(task)
+    }
+
+    private func heartbeat(_ task: URLSessionWebSocketTask) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self, weak task] in
+            guard let self = self, let task = task, task === self.socket, !self.stopped else { return }
+            let timeout = DispatchWorkItem { [weak self] in self?.lost(task) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: timeout)
+            task.sendPing { [weak self] error in
+                DispatchQueue.main.async {
+                    timeout.cancel()
+                    guard let self = self, task === self.socket else { return }
+                    if error != nil { self.lost(task) } else { self.heartbeat(task) }
+                }
+            }
+        }
+    }
+
+    private func lost(_ task: URLSessionWebSocketTask) {
+        guard !closing, !stopped, task === socket else { return }
+        socket = nil
+        let status = (task.response as? HTTPURLResponse)?.statusCode
+        let closed = task.closeCode == .normalClosure || task.closeCode == .policyViolation
+        task.cancel(with: .goingAway, reason: nil)
+        guard !closed, resumeToken != nil, let delay = recovery.retry(status: status) else {
+            ended?(.remoteEnded)
+            return
+        }
+        if recoveryDeadline == nil {
+            let timeout = DispatchWorkItem { [weak self] in self?.ended?(.failed) }
+            recoveryDeadline = timeout
+            DispatchQueue.main.asyncAfter(deadline: .now() + 23, execute: timeout)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.connect() }
+    }
+
+    private func mediaState(_ up: Bool) {
+        guard !stopped else { return }
+        if up {
+            wasConnected = true
+            iceDeadline?.cancel()
+            iceDeadline = nil
+        } else if connected {
+            let timeout = DispatchWorkItem { [weak self] in self?.ended?(.failed) }
+            iceDeadline = timeout
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: timeout)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self = self, !self.connected, !self.recovery.active,
+                      self.iceDeadline === timeout, let task = self.socket else { return }
+                self.lost(task)
+            }
+        }
+        connected = up
     }
 
     func answer(_ action: CXAnswerCallAction) {
@@ -241,41 +309,47 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
 
     func hangup() {
         closing = true
-        let ws = socket
-        ws.send(.string("{\"type\":\"hangup\"}")) { _ in ws.cancel(with: .normalClosure, reason: nil) }
+        guard let ws = socket else { return }
+        let message = pc == nil && pendingAnswer == nil
+            ? #"{"type":"hangup","reason":"declined"}"# : #"{"type":"hangup"}"#
+        ws.send(.string(message)) { _ in ws.cancel(with: .normalClosure, reason: nil) }
     }
 
     func stop() {
         stopped = true
         pendingAnswer?.fail()
         pendingAnswer = nil
-        if !closing { socket.cancel(with: .normalClosure, reason: nil) }
+        recoveryDeadline?.cancel()
+        iceDeadline?.cancel()
+        if !closing { socket?.cancel(with: .normalClosure, reason: nil) }
+        socket = nil
+        resumeToken = nil
         pc?.close()
         pc = nil
         track = nil
     }
 
     private func send(_ frame: [String: Any]) {
-        guard !stopped, let data = try? JSONSerialization.data(withJSONObject: frame) else { return }
+        guard !stopped, !recovery.active, let socket = socket, let data = try? JSONSerialization.data(withJSONObject: frame) else { return }
         socket.send(.data(data)) { [weak self] error in
-            if error != nil { DispatchQueue.main.async { self?.ended?(.failed) } }
+            if error != nil { DispatchQueue.main.async { self?.lost(socket) } }
         }
     }
 
-    private func receive() {
-        socket.receive { [weak self] result in
+    private func receive(_ task: URLSessionWebSocketTask) {
+        task.receive { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self, !self.stopped else { return }
+                guard let self = self, !self.stopped, task === self.socket else { return }
                 let data: Data
                 switch result {
                 case .success(.data(let bytes)): data = bytes
                 case .success(.string(let text)): data = Data(text.utf8)
-                default: self.ended?(.remoteEnded); return
+                default: self.lost(task); return
                 }
                 if let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     self.handle(frame)
                 }
-                if !self.stopped { self.receive() }
+                if !self.stopped && task === self.socket { self.receive(task) }
             }
         }
     }
@@ -289,10 +363,22 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
                 guard !urls.isEmpty, !urls[0].isEmpty else { return nil }
                 return RTCIceServer(urlStrings: urls, username: item["username"] as? String, credential: item["credential"] as? String)
             }
+            if recovery.active {
+                guard frame["resume"] as? Bool == true, let peer = pc else { ended?(.failed); return }
+                let config = peer.configuration
+                config.iceServers = servers
+                guard peer.setConfiguration(config) else { ended?(.failed); return }
+                candidates.removeAll()
+                offer = nil
+                recoveryDeadline?.cancel()
+                recoveryDeadline = nil
+                recovery.restored()
+            }
         case "ring":
             if !ready { ready = true; if pendingAnswer != nil { send(["type":"accept-native"]) } }
         case "native-accepted":
             guard let action = pendingAnswer, pc == nil else { return }
+            resumeToken = frame["resumeToken"] as? String
             let config = RTCConfiguration()
             config.iceServers = servers
             config.sdpSemantics = .unifiedPlan
@@ -310,7 +396,7 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
             action.fulfill()
             negotiate()
             DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
-                if let self = self, !self.connected { self.ended?(.failed) }
+                if let self = self, !self.wasConnected { self.ended?(.failed) }
             }
         case "offer", "screen-offer":
             offer = frame["sdp"] as? String
@@ -364,8 +450,8 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
 
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange state: RTCIceConnectionState) {
         DispatchQueue.main.async { [weak self] in
-            if state == .connected || state == .completed { self?.connected = true }
-            if state == .failed { self?.ended?(.failed) }
+            if state == .connected || state == .completed { self?.mediaState(true) }
+            if state == .disconnected || state == .failed { self?.mediaState(false) }
         }
     }
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange state: RTCSignalingState) {}

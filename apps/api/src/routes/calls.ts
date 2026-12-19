@@ -264,15 +264,17 @@ callRoutes.get("/native/ws", async (c) => {
     return c.text("Expected websocket", 426);
   const room = c.req.query("conversationId") ?? "";
   const expires = Number(c.req.query("expires"));
+  const resume = c.req.header("X-Call-Resume");
   const key = c.req.header("authorization")?.match(/^Call ([a-f0-9]{64})$/)?.[1];
   if (
     !key ||
     !/^[\w-]{1,100}$/.test(room) ||
     !Number.isSafeInteger(expires) ||
-    expires <= Date.now() ||
+    (resume ? !/^[a-f0-9-]{36}$/.test(resume) : expires <= Date.now()) ||
     expires > Date.now() + 30000
   )
     return c.text("Invalid invitation", 403);
+  const device = await sha256Hex(key);
   const row = await c.env.DB.prepare(
     `
     SELECT s.user_id AS userId,u.privacy_json AS privacy FROM conversation_members m
@@ -282,7 +284,7 @@ callRoutes.get("/native/ws", async (c) => {
       AND s.expires_at>? AND json_extract(p.payload,'$.app')='shell'
       AND json_extract(p.payload,'$.callKeyHash')=? LIMIT 1`,
   )
-    .bind(room, Date.now(), await sha256Hex(key))
+    .bind(room, Date.now(), device)
     .first<{ userId: string; privacy: string }>();
   if (!row || !readPrivacy(row.privacy)?.notifyCalls) return c.text("Forbidden", 403);
   c.set("userId", row.userId);
@@ -299,7 +301,12 @@ callRoutes.get("/native/ws", async (c) => {
     expires: String(expires),
   }).toString();
   return c.env.CALL_ROOM.get(id).fetch(url.toString(), {
-    headers: { Upgrade: "websocket", "X-Call-Ice": encodeURIComponent(JSON.stringify(iceServers)) },
+    headers: {
+      Upgrade: "websocket",
+      "X-Call-Ice": encodeURIComponent(JSON.stringify(iceServers)),
+      "X-Call-Device": device,
+      ...(resume ? { "X-Call-Resume": resume } : {}),
+    },
   });
 });
 

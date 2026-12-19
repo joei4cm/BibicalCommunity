@@ -1,0 +1,126 @@
+package app.logoshome.shell;
+
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+import static org.robolectric.util.ReflectionHelpers.setField;
+
+import android.os.Looper;
+
+import okhttp3.*;
+
+import okio.ByteString;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.*;
+
+import java.io.IOException;
+import java.time.Duration;
+import java.util.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = {28, 35})
+@GraphicsMode(GraphicsMode.Mode.LEGACY)
+@SQLiteMode(SQLiteMode.Mode.LEGACY)
+public class NativeRecoveryTest {
+    private final List<Link> links = new ArrayList<>();
+
+    private static final class Link implements WebSocket {
+        final Request req;
+        final WebSocketListener listener;
+        boolean closed;
+        String last;
+
+        Link(Request request, WebSocketListener listener) {
+            req = request;
+            this.listener = listener;
+        }
+
+        public Request request() {
+            return req;
+        }
+
+        public long queueSize() {
+            return 0;
+        }
+
+        public boolean send(String text) {
+            last = text;
+            return true;
+        }
+
+        public boolean send(ByteString bytes) {
+            return true;
+        }
+
+        public boolean close(int code, String reason) {
+            closed = true;
+            return true;
+        }
+
+        public void cancel() {
+            closed = true;
+        }
+
+        void drop() {
+            listener.onFailure(this, new IOException("handover"), null);
+        }
+    }
+
+    private NativeCallService start() throws Exception {
+        NativeCallService service =
+                Robolectric.buildService(NativeCallService.class).create().get();
+        NativeCallService.configure(service, "https://example.invalid");
+        long expires = System.currentTimeMillis() + 27000;
+        service.getSharedPreferences("call-notices", 0).edit().putLong("dm", expires).commit();
+        WebSocket.Factory transport =
+                (request, listener) -> {
+                    Link link = new Link(request, listener);
+                    links.add(link);
+                    return link;
+                };
+        setField(service, "transport", transport);
+        assertTrue(service.attach("dm", expires, () -> {}));
+        return service;
+    }
+
+    @Test
+    public void acceptedCallKeepsMuteAndIgnoresStaleCallbacksUntilDeadline() throws Exception {
+        NativeCallService service = start();
+        service.answered = service.connected = service.muted = true;
+        setField(service, "resumeToken", "test-recovery");
+        Link first = links.get(0);
+        assertNull(first.req.header("X-Call-Resume"));
+        first.drop();
+        var main = shadowOf(Looper.getMainLooper());
+        main.idleFor(Duration.ofMillis(350));
+        assertTrue(first.closed && service.reconnecting && service.muted && !service.finished);
+        Link next = links.get(1);
+        assertEquals("test-recovery", next.req.header("X-Call-Resume"));
+        assertEquals(first.req.url(), next.req.url());
+        assertEquals(first.req.header("Authorization"), next.req.header("Authorization"));
+        first.listener.onClosing(first, 1000, "replaced");
+        first.listener.onMessage(first, "{\"type\":\"hangup\"}");
+        first.drop();
+        main.idleFor(Duration.ofSeconds(1));
+        assertFalse(service.finished);
+        assertEquals(2, links.size());
+        next.drop();
+        main.idleFor(Duration.ofMillis(700));
+        assertEquals(3, links.size());
+        main.idleFor(Duration.ofSeconds(22));
+        assertTrue(service.finished && links.get(2).closed);
+    }
+
+    @Test
+    public void declineIsExplicitAndNeverReconnects() throws Exception {
+        var service = start();
+        service.decline();
+        assertTrue(links.get(0).last.contains("declined"));
+        links.get(0).drop();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        assertTrue(service.finished);
+        assertEquals(1, links.size());
+    }
+}

@@ -34,36 +34,22 @@ function sendOnChannel(channel: CallLink | ReturnType<typeof openSignalingChanne
   }
 }
 
-function parseSignal(data: unknown): {
+type Signal = {
   type?: string;
+  reason?: string;
   sdp?: string;
   candidate?: RTCIceCandidateInit | null;
   peers?: number;
   resume?: boolean;
-} {
-  if (typeof data === "string") {
-    try {
-      return JSON.parse(data) as {
-        type?: string;
-        sdp?: string;
-        candidate?: RTCIceCandidateInit | null;
-        peers?: number;
-        resume?: boolean;
-      };
-    } catch {
-      return {};
-    }
+};
+
+function parseSignal(data: unknown): Signal {
+  try {
+    const value = typeof data === "string" ? JSON.parse(data) : data;
+    return value && typeof value === "object" ? value as Signal : {};
+  } catch {
+    return {};
   }
-  if (data && typeof data === "object") {
-    return data as {
-      type?: string;
-      sdp?: string;
-      candidate?: RTCIceCandidateInit | null;
-      peers?: number;
-      resume?: boolean;
-    };
-  }
-  return {};
 }
 
 /** Delay before caller re-offers — covers Accept getUserMedia + listen→session handoff. */
@@ -293,7 +279,7 @@ export async function startCallSession(opts: {
     } else if (msg.type === "screen") {
       opts.onNote?.("peer-screen");
     } else if (msg.type === "hangup") {
-      opts.onNote?.("peer-hangup");
+      opts.onNote?.(msg.reason === "declined" ? "peer-declined" : "peer-hangup");
     } else if (msg.type === "ring") {
       opts.onNote?.("peer-ring");
     } else if (msg.type === "peer-joined") {

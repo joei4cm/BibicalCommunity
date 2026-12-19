@@ -6,6 +6,10 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
+      upload_testflight:
+        description: "Sign the Capacitor iPhone build and submit to TestFlight (main only)"
+        type: boolean
+        default: false
       create_release:
         description: "Publish a GitHub Release with APK / desktop / iOS sim / web-dist"
         type: boolean
@@ -179,7 +183,7 @@ jobs:
       - name: Generate Android project and verify shell
         env:
           FCM_ANDROID_CONFIG: ${{ github.event_name != 'pull_request' && secrets.FCM_ANDROID_CONFIG || '' }}
-          REQUIRE_CALL_PUSH: ${{ github.event_name != 'pull_request' && vars.REQUIRE_CALL_PUSH || 'false' }}
+          REQUIRE_CALL_PUSH: ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.create_release) && 'true' || (github.event_name != 'pull_request' && vars.REQUIRE_CALL_PUSH) || 'false' }}
         working-directory: apps/native
         run: |
           npm run sync:android
@@ -197,6 +201,8 @@ jobs:
       - name: Sign and verify release APK
         working-directory: apps/native
         env:
+          REQUIRE_RELEASE_KEY: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.create_release }}
+          REQUIRE_CALL_PUSH: ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.create_release) && 'true' || (github.event_name != 'pull_request' && vars.REQUIRE_CALL_PUSH) || 'false' }}
           ANDROID_KEYSTORE_BASE64: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
           ANDROID_KEY_ALIAS: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && secrets.ANDROID_KEY_ALIAS || '' }}
           ANDROID_STORE_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && secrets.ANDROID_STORE_PASSWORD || '' }}
@@ -243,6 +249,13 @@ jobs:
       - name: Install Capacitor shell
         working-directory: apps/native
         run: npm ci
+      - name: Check iPhone retry policy and signing scripts
+        working-directory: apps/native
+        run: |
+          swiftc bridges/CallRecovery.swift tests/CallRecoveryTest.swift -o "$RUNNER_TEMP/test-recovery"
+          "$RUNNER_TEMP/test-recovery"
+          bash -n scripts/testflight.sh
+          bash -n scripts/verify-ios-push.sh
       - name: Generate iOS project and install pods
         working-directory: apps/native
         run: |
@@ -305,7 +318,7 @@ jobs:
       - name: Verify APNs settings for the device archive
         working-directory: apps/native
         env:
-          CALL_APNS_ENV: ${{ vars.CALL_APNS_ENV }}
+          CALL_APNS_ENV: ${{ inputs.upload_testflight && 'production' || vars.CALL_APNS_ENV }}
           REQUIRE_CALL_PUSH: ${{ github.event_name != 'pull_request' && vars.REQUIRE_CALL_PUSH || 'false' }}
         run: |
           if [[ "$REQUIRE_CALL_PUSH" == true && -z "$CALL_APNS_ENV" ]]; then
@@ -319,6 +332,9 @@ jobs:
           else
             echo "::warning::No APNs environment. iOS background push disabled."
           fi
+      - name: Test App Store profile checks on the generated project
+        working-directory: apps/native
+        run: python3 tests/ios-profile-test.py
       - name: Compile unsigned physical-device archive
         working-directory: apps/native/ios/App
         run: |
@@ -332,6 +348,21 @@ jobs:
           path: apps/native/release/LogosHome-ios-unsigned.zip
           if-no-files-found: error
           retention-days: 14
+
+      - name: Reject TestFlight uploads outside main
+        if: inputs.upload_testflight && github.ref != 'refs/heads/main'
+        run: exit 1
+      - name: Sign, verify and submit the iPhone app to TestFlight
+        if: github.event_name == 'workflow_dispatch' && inputs.upload_testflight && github.ref == 'refs/heads/main'
+        working-directory: apps/native
+        env:
+          IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: bash scripts/testflight.sh
 
   mobile-eas:
     if: github.event_name != 'pull_request'
@@ -454,7 +485,7 @@ jobs:
           body: |
             ### 圣言家 · 安装说明
 
-            - Android 请下载 LogosHome-*-android.apk。临时签名仅适合全新安装，不同签名无法覆盖旧版，请先备份本机资料和密钥。
+            - Android 请下载 LogosHome-*-android.apk。旧版若使用了不同签名，无法直接覆盖安装。请先备份本机资料和密钥。
             - Windows 下载 setup.exe 安装，或使用 portable.exe。macOS 提供 Apple 芯片 DMG，Linux 提供 DEB 和 AppImage。
             - iPhone 请在 Safari 打开[网页版](https://logoshome-web.pages.dev/)，使用分享菜单中的“添加到主屏幕”。ios-simulator.zip 仅供 Xcode 模拟器使用。
             - 桌面包没有商业代码签名，macOS 未公证。可使用 SHA256SUMS 核对下载文件。

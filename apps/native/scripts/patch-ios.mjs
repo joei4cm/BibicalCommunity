@@ -14,9 +14,10 @@ if (!base.includes("SystemCalls.shared.start()")) {
   );
   if (!base.includes("SystemCalls.shared.start()")) throw new Error("Missing iOS launch delegate");
 }
+const recovery = readFileSync(new URL("../bridges/CallRecovery.swift", import.meta.url), "utf8");
 const calls = readFileSync(new URL("../bridges/SystemCalls.swift", import.meta.url), "utf8");
 const bridge = readFileSync(new URL("../bridges/CallAudio.swift", import.meta.url), "utf8");
-writeFileSync(delegate, base + "\n" + bridge + "\n" + calls);
+writeFileSync(delegate, base + "\n" + bridge + "\n" + recovery + "\n" + calls);
 const scene = file("Base.lproj/Main.storyboard");
 const xml = readFileSync(scene, "utf8").replace(
   'customClass="CAPBridgeViewController" customModule="Capacitor"',
