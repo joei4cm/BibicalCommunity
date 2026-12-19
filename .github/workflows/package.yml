@@ -9,9 +9,9 @@ on:
       create_release:
         description: "Publish a GitHub Release with APK / desktop / iOS sim / web-dist"
         type: boolean
-        default: true
+        default: false
       release_tag:
-        description: "Tag name for the release (e.g. v0.1.3). Required when create_release is true."
+        description: "Tag name for the release (e.g. v0.1.3). Optional when publishing."
         type: string
         required: false
         default: ""
@@ -21,7 +21,15 @@ on:
       - "apps/native/**"
       - "apps/mobile/**"
       - "apps/web/**"
+      - "packages/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "tsconfig.base.json"
       - ".github/workflows/package.yml"
+
+permissions:
+  contents: read
 
 concurrency:
   group: package-${{ github.ref }}
@@ -29,9 +37,10 @@ concurrency:
 
 env:
   CSC_IDENTITY_AUTO_DISCOVERY: "false"
-  # Packaged Electron/Capacitor builds load file:// — relative /v1 hits HTML.
+  VITE_PACKAGED: "1"
+  NATIVE_BUILD_NUMBER: ${{ github.run_number }}
   # Bake the production Worker URL into web-dist used by desktop/APK/iOS.
-  VITE_API_BASE: https://logoshome-api.joei4cm.workers.dev
+  VITE_API_BASE: ${{ vars.VITE_API_BASE || 'https://logoshome-api.joei4cm.workers.dev' }}
 
 jobs:
   web-dist:
@@ -43,7 +52,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       - id: version
         run: |
@@ -51,7 +60,7 @@ jobs:
           HASH=$(git rev-parse --short=6 HEAD)
           echo "app_version=${BASE}+${HASH}" >> "$GITHUB_OUTPUT"
           echo "VITE_APP_VERSION=${BASE}+${HASH}" >> "$GITHUB_ENV"
-      - run: pnpm install
+      - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @logoshome/shared --filter @logoshome/bible --filter @logoshome/crypto --filter @logoshome/ui build
       - name: Build web (VITE_API_BASE for packaged shells)
         env:
@@ -61,11 +70,29 @@ jobs:
         with:
           name: web-dist
           path: apps/web/dist
+          if-no-files-found: error
           retention-days: 14
 
-  desktop-linux:
+  desktop:
     needs: web-dist
-    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+            script: dist:linux
+          - os: windows-latest
+            platform: windows
+            script: dist:win
+          - os: macos-latest
+            platform: mac
+            script: dist:mac
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/desktop
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -74,76 +101,34 @@ jobs:
           path: apps/web/dist
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
-      - name: Install desktop tooling
-        working-directory: apps/desktop
-        run: npm install
-      - name: Build Linux packages
-        working-directory: apps/desktop
-        run: npx electron-builder --linux AppImage deb --publish never
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run ${{ matrix.script }} -- --publish never
+      - name: Launch packaged Electron and reload a deep link
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run smoke -- release/linux-unpacked/LogosHome
+      - name: Verify both distribution formats
+        shell: bash
+        run: |
+          case "${{ matrix.platform }}" in
+            linux) test -s release/*.AppImage && test -s release/*.deb ;;
+            windows) test -s release/*-setup.exe && test -s release/*-portable.exe ;;
+            mac) test -s release/*.dmg && test -s release/*.zip ;;
+          esac
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-linux
+          name: desktop-${{ matrix.platform }}
           path: |
             apps/desktop/release/*.AppImage
             apps/desktop/release/*.deb
-          if-no-files-found: error
-          retention-days: 14
-
-  desktop-windows:
-    needs: web-dist
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: web-dist
-          path: apps/web/dist
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Install desktop tooling
-        working-directory: apps/desktop
-        run: npm install
-      - name: Build Windows packages
-        working-directory: apps/desktop
-        shell: bash
-        run: npx electron-builder --win nsis portable --publish never
-      - uses: actions/upload-artifact@v4
-        with:
-          name: desktop-windows
-          path: |
             apps/desktop/release/*.exe
-          if-no-files-found: error
-          retention-days: 14
-
-  desktop-mac:
-    needs: web-dist
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: web-dist
-          path: apps/web/dist
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Install desktop tooling
-        working-directory: apps/desktop
-        run: npm install
-      - name: Build macOS packages (unsigned)
-        working-directory: apps/desktop
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npx electron-builder --mac dmg zip --publish never
-      - uses: actions/upload-artifact@v4
-        with:
-          name: desktop-mac
-          path: |
             apps/desktop/release/*.dmg
             apps/desktop/release/*.zip
           if-no-files-found: error
+          compression-level: 0
           retention-days: 14
 
   mobile-android:
@@ -157,37 +142,45 @@ jobs:
           path: apps/web/dist
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
-      - name: Use runner Android SDK
-        run: |
-          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
-          ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}" | head
+      - uses: gradle/actions/setup-gradle@v4
       - name: Install Capacitor shell
         working-directory: apps/native
-        run: npm install
-      - name: Sync web → Capacitor + add Android platform
+        run: npm ci
+      - name: Generate Android project and verify shell
         working-directory: apps/native
         run: |
-          npm run sync:web
-          npx cap add android
-          npx cap sync android
-          npm run patch:android
-      - name: Assemble Android debug APK
-        working-directory: apps/native/android
+          npm run sync:android
+          chmod +x android/gradlew
+          test -s android/app/src/main/assets/public/corpus/cuvs-v1.pack
+      - name: Configure Firebase on trusted builds only
+        if: github.event_name != 'pull_request'
         env:
-          JAVA_HOME: ${{ env.JAVA_HOME }}
-        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+          FCM_ANDROID_CONFIG: ${{ secrets.FCM_ANDROID_CONFIG }}
+        working-directory: apps/native
+        run: |
+          if [ -n "$FCM_ANDROID_CONFIG" ]; then
+            printf '%s' "$FCM_ANDROID_CONFIG" > android/app/google-services.json
+          fi
+      - name: Assemble Android debug APK and unsigned release bundle
+        working-directory: apps/native/android
+        run: ./gradlew assembleDebug bundleRelease --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-unsigned-bundle
+          path: apps/native/android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 14
       - name: Rename APK to LogosHome-<version>-android-debug.apk
         run: |
           set -euo pipefail
           VER=$(node -p "require('./package.json').version")
-          SRC=$(ls apps/native/android/app/build/outputs/apk/debug/*.apk | head -n 1)
-          test -n "$SRC"
+          SRC=apps/native/android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -tq "$SRC" assets/public/index.html assets/public/corpus/cuvs-v1.pack
           mkdir -p apps/native/release
           DEST="apps/native/release/LogosHome-${VER}-android-debug.apk"
           cp -f "$SRC" "$DEST"
@@ -210,19 +203,16 @@ jobs:
           path: apps/web/dist
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Install Capacitor shell
         working-directory: apps/native
-        run: npm install
-      - name: Sync web → Capacitor + add iOS platform
+        run: npm ci
+      - name: Generate iOS project and install pods
         working-directory: apps/native
         run: |
-          npm run sync:web
-          npx cap add ios
-          npx cap sync ios
-      - name: Install CocoaPods
-        working-directory: apps/native/ios/App
-        run: pod install --repo-update
+          npm run sync:ios
+          test -s ios/App/App/public/corpus/cuvs-v1.pack
+          plutil -lint ios/App/App/Info.plist
       - name: Build iOS simulator app
         working-directory: apps/native/ios/App
         run: |
@@ -241,8 +231,8 @@ jobs:
         working-directory: apps/native/ios/App
         run: |
           set -euo pipefail
-          APP_PATH=$(find build -type d -name "App.app" | head -n 1)
-          test -n "$APP_PATH"
+          APP_PATH=build/Build/Products/Debug-iphonesimulator/App.app
+          test -s "$APP_PATH/public/corpus/cuvs-v1.pack"
           VER=$(node -p "require(process.env.GITHUB_WORKSPACE + '/package.json').version")
           mkdir -p ../../release
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" \
@@ -255,7 +245,22 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Compile unsigned physical-device archive
+        working-directory: apps/native/ios/App
+        run: |
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$PWD/build/LogosHome.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO archive
+          ditto -c -k --keepParent build/LogosHome.xcarchive ../../release/LogosHome-ios-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-archive
+          path: apps/native/release/LogosHome-ios-unsigned.zip
+          if-no-files-found: error
+          retention-days: 14
+
   mobile-eas:
+    if: github.event_name != 'pull_request'
     needs: web-dist
     runs-on: ubuntu-latest
     steps:
@@ -276,10 +281,10 @@ jobs:
       - if: steps.eas.outputs.skip != 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       - if: steps.eas.outputs.skip != 'true'
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
       - if: steps.eas.outputs.skip != 'true'
         uses: expo/expo-github-action@v8
         with:
@@ -312,9 +317,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.create_release)
     needs:
       - web-dist
-      - desktop-linux
-      - desktop-windows
-      - desktop-mac
+      - desktop
       - mobile-android
       - mobile-ios
     runs-on: ubuntu-latest
@@ -327,12 +330,14 @@ jobs:
           path: artifacts
       - name: Resolve release tag
         id: tag
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         shell: bash
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           else
-            TAG="${{ inputs.release_tag }}"
+            TAG="$RELEASE_TAG"
             if [ -z "$TAG" ]; then
               BASE=$(node -p "require('./package.json').version")
               HASH=$(git rev-parse --short=6 HEAD)
@@ -364,25 +369,12 @@ jobs:
             exit 1
           fi
           test -n "$(ls release-assets/LogosHome-*-android-debug.apk 2>/dev/null | head -n 1)"
-      - name: Drop prior draft for this tag (if any)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          TAG="${{ steps.tag.outputs.tag }}"
-          # Draft failures leave untagged/partial releases; remove before republish.
-          gh release delete "$TAG" --yes 2>/dev/null || true
-          # Also delete draft releases whose name matches this tag.
-          mapfile -t IDS < <(gh api "repos/${{ github.repository }}/releases?per_page=20" \
-            --jq ".[] | select(.draft==true and ((.tag_name==\"$TAG\") or (.name|test(\"$TAG\")))) | .id")
-          for id in "${IDS[@]:-}"; do
-            [ -n "$id" ] || continue
-            gh api -X DELETE "repos/${{ github.repository }}/releases/$id" || true
-          done
+          (cd release-assets && sha256sum LogosHome-* > SHA256SUMS)
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: LogosHome ${{ steps.tag.outputs.tag }}
           draft: false
           generate_release_notes: true
