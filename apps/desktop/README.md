@@ -1,13 +1,17 @@
-# LogosHome desktop (Electron)
+# LogosHome desktop
 
-Thin Electron wrapper around `apps/web/dist`.
+Build the [shared packaged web distribution](../../docs/apps-ci.md) first. In apps/desktop run the commands for the target operating system.
 
 ```bash
-pnpm --filter @logoshome/web build
-cd apps/desktop && npm install
-npm run dist:linux   # AppImage + deb
-npm run dist:mac     # DMG + zip (macOS host; unsigned OK in CI)
-npm run dist:win     # NSIS + portable exe (Windows host)
+npm ci
+npm test
+npm start
+npm run smoke
+npm run dist:linux -- --publish never
+npm run dist:mac -- --publish never
+npm run dist:win -- --publish never
 ```
 
-CI (`.github/workflows/package.yml`) builds Linux, Windows, and macOS artifacts on every `main` push and attaches them to GitHub Releases on `v*` tags.
+The Linux build supports a packaged smoke check with `npm run smoke -- release/linux-unpacked/LogosHome`. Set HEADLESS_ELECTRON=1 on a Linux host without a display. The smoke check uses a disposable profile and checks the secure context, embedded scripture file, navigation and reload.
+
+The app serves packaged files from logoshome://app/ with a sandboxed renderer, an isolated preload and a single window. Only HTTPS links can open the system browser. Packaged builds use their own storage origin. Existing browser sessions and locally held note keys do not automatically transfer.

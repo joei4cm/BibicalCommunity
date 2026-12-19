@@ -17,13 +17,18 @@ migrations_dir = "migrations"
 
 [durable_objects]
 bindings = [
-  { name = "CALL_ROOM", class_name = "CallRoomDO" }
+  { name = "CALL_ROOM", class_name = "CallRoomDO" },
+  { name = "CHAT_UPDATES", class_name = "ChatUpdatesDO" }
 ]
 
 # Preview / free-plan Durable Objects require SQLite-backed classes.
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["CallRoomDO"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["ChatUpdatesDO"]
 
 [vars]
 APP_NAME = "LogosHome"

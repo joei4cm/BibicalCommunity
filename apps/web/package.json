@@ -11,6 +11,8 @@
     "test": "node --import tsx --test src/**/*.test.ts"
   },
   "dependencies": {
+    "@capacitor/core": "^7.6.11",
+    "@capacitor/push-notifications": "^7.0.7",
     "@logoshome/bible": "workspace:*",
     "@logoshome/crypto": "workspace:*",
     "@logoshome/shared": "workspace:*",

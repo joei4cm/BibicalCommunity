@@ -3,7 +3,7 @@
  * that lack them. WebCrypto subtle is required for real encrypt/keygen.
  */
 
-function bytesToB64(bytes: Uint8Array): string {
+export function bytesToB64(bytes: Uint8Array): string {
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   let out = "";
   for (let i = 0; i < bytes.length; i += 3) {
@@ -18,7 +18,7 @@ function bytesToB64(bytes: Uint8Array): string {
   return out;
 }
 
-function b64ToBytes(s: string): Uint8Array {
+export function b64ToBytes(s: string): Uint8Array {
   const clean = s.replace(/=+$/, "");
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   const out: number[] = [];

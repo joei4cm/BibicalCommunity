@@ -1,3 +1,4 @@
+import { Icon } from "./icons";
 import { NavLink, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useCommsBadges } from "../hooks/useCommsBadges";
@@ -12,25 +13,19 @@ export function TabBar() {
   const chatBadge = formatBadgeCount(badges.total);
 
   const tabs = [
-    { to: readerHomePath(), label: t("nav.bible"), end: false, badge: "" },
-    { to: "/app/plans", label: t("nav.plans"), badge: "" },
-    { to: "/app/chat", label: t("nav.chat"), end: false, badge: chatBadge },
-    { to: "/app/home", label: t("nav.community"), badge: "" },
-    { to: "/app/me", label: t("nav.me"), badge: "" },
-  ];
+    { icon: "book", to: readerHomePath(), label: t("nav.bible"), badge: "" },
+    { icon: "plan", to: "/app/plans", label: t("nav.plans"), badge: "" },
+    { icon: "chat", to: "/app/chat", label: t("nav.chat"), badge: chatBadge },
+    { icon: "people", to: "/app/home", label: t("nav.community"), badge: "" },
+    { icon: "person", to: "/app/me", label: t("nav.me"), badge: "" },
+  ] as const;
 
   return (
-    <nav
-      className="tab-bar"
-      aria-label="Primary"
-      data-tabs={tabs.length}
-      data-testid="tab-bar"
-    >
+    <nav className="tab-bar" aria-label="Primary" data-tabs={tabs.length} data-testid="tab-bar">
       {tabs.map((tab) => (
         <NavLink
           key={tab.to}
           to={tab.to}
-          end={tab.end}
           className={({ isActive }) => {
             const bibleActive =
               tab.to.startsWith("/app/bible") && location.pathname.startsWith("/app/bible");
@@ -38,12 +33,9 @@ export function TabBar() {
               tab.to.startsWith("/app/chat") && location.pathname.startsWith("/app/chat");
             return isActive || bibleActive || chatActive ? "active" : "";
           }}
-          aria-label={
-            tab.badge
-              ? `${tab.label} (${tab.badge} ${t("comms.badgePending")})`
-              : tab.label
-          }
+          aria-label={tab.badge ? `${tab.label} (${tab.badge} ${t("comms.badgePending")})` : tab.label}
         >
+          <Icon name={tab.icon} />
           <span className="tab-bar-label">{tab.label}</span>
           {tab.badge ? (
             <span className="nav-badge" data-testid="tab-chat-badge">

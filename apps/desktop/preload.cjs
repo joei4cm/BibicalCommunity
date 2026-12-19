@@ -1,4 +1,3 @@
-// Intentionally minimal preload — renderer is the packaged Vite web build.
-window.addEventListener("DOMContentLoaded", () => {
-  document.documentElement.dataset.logoshomeDesktop = "1";
-});
+const { contextBridge } = require("electron");
+// Signal packaged mode without giving the renderer access to Node or general IPC.
+contextBridge.exposeInMainWorld("electronAPI", { platform: process.platform });

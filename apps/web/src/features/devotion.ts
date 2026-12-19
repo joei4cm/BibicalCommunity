@@ -9,19 +9,25 @@ export interface DevotionProgress {
   done: boolean;
 }
 
-export function devotionProgress(step: DevotionStep): DevotionProgress {
-  const index = DEVOTION_STEPS.indexOf(step);
+export function devotionProgress(
+  step: DevotionStep,
+  steps: readonly DevotionStep[] = DEVOTION_STEPS,
+): DevotionProgress {
+  const index = steps.indexOf(step);
   return {
     step,
     index: Math.max(0, index),
-    total: DEVOTION_STEPS.length,
-    done: index === DEVOTION_STEPS.length - 1,
+    total: steps.length,
+    done: index === steps.length - 1,
   };
 }
 
 /** Advance to the next devotion step, or return null when already on the last. */
-export function nextStep(current: DevotionStep): DevotionStep | null {
-  const i = DEVOTION_STEPS.indexOf(current);
-  if (i < 0 || i >= DEVOTION_STEPS.length - 1) return null;
-  return DEVOTION_STEPS[i + 1] ?? null;
+export function nextStep(
+  current: DevotionStep,
+  steps: readonly DevotionStep[] = DEVOTION_STEPS,
+): DevotionStep | null {
+  const i = steps.indexOf(current);
+  if (i < 0 || i >= steps.length - 1) return null;
+  return steps[i + 1] ?? null;
 }

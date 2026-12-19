@@ -68,6 +68,23 @@ app.route("/v1/annotations", annotationRoutes);
 app.route("/v1/plans", planRoutes);
 app.route("/v1/home", homeRoutes);
 app.route("/v1/chat", chatRoutes);
+// Browsers cannot attach an Authorization header on upgrade. This endpoint
+// accepts only a one-use room ticket issued by the authenticated chat route.
+app.get("/v1/chat-stream/:id", async (c) => {
+  const rooms = c.env.CHAT_UPDATES;
+  const id = c.req.param("id");
+  const ticket = c.req.header("sec-websocket-protocol") ?? "";
+  if (
+    !rooms ||
+    !/^[a-zA-Z0-9_-]{1,96}$/.test(id) ||
+    !/^[0-9a-f]{64}$/.test(ticket) ||
+    c.req.header("upgrade")?.toLowerCase() !== "websocket"
+  )
+    return c.body(null, 403);
+  return rooms.get(rooms.idFromName(id)).fetch("https://updates/watch", {
+    headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": ticket },
+  });
+});
 app.route("/v1/friends", friendsRoutes);
 app.route("/v1/calendar", calendarRoutes);
 app.route("/v1/inbox", inboxRoutes);
@@ -103,3 +120,4 @@ export default {
 };
 
 export { CallRoomDO };
+export { ChatUpdatesDO } from "./durable/ChatUpdatesDO";

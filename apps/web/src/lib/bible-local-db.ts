@@ -3,6 +3,7 @@
  * Translations are installed via download pack — not compiled into the bundle.
  */
 
+import { fallbackChapter } from "./reading";
 import {
   LocalCorpusDb,
   type LocalChapterRecord,
@@ -460,10 +461,12 @@ export async function readLocalChapter(
   book: string,
   chapter: number,
 ): Promise<LocalChapterRecord | null> {
-  const row = await bibleLocalDb.getChapter(translationId, book, chapter);
-  if (!row) return null;
-  if (isIncompleteLocalChapter(row)) return null;
-  return row;
+  const row = await bibleLocalDb.getChapter(translationId, book, chapter).catch(() => null);
+  if (row && !isIncompleteLocalChapter(row)) return row;
+  if (translationId === "cuvs" && typeof window !== "undefined" && typeof DecompressionStream !== "undefined") {
+    return fallbackChapter(book,chapter).catch(() => null);
+  }
+  return null;
 }
 
 /** Peek raw local chapter (including incomplete demo) for instant paint while refetching. */

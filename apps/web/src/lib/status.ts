@@ -41,6 +41,8 @@ export function humanizeStatus(
   }
 
   const map: Record<string, string> = {
+    rate_limited: "common.rateLimit",
+    send_failed_draft: "chat.failedDraft",
     login_required: "auth.loginRequired",
     unauthorized: "auth.loginRequired",
     "401": "auth.loginRequired",
@@ -90,10 +92,11 @@ export function humanizeStatus(
     assembly_notify_sent: "home.assembly.notifySent",
     message_favorited: "chat.favorited",
     friend_request_sent: "friend_request_sent",
-    user_not_found: "comms.contactsEmpty",
-    already_friends: "comms.friendBadge",
-    request_pending: "comms.incomingRequests",
-    cannot_friend_self: "comms.addFriend",
+    user_not_found: "comms.notFound",
+    already_friends: "comms.already",
+    request_pending: "comms.pending",
+    cannot_friend_self: "comms.self",
+    "chat.notFound": "chat.notFound",
     message_requests_closed: "comms.messageRequestsClosed",
     "home.postedOk": "home.postedOk",
     "home.exportOk": "home.exportOk",

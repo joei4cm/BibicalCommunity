@@ -20,9 +20,8 @@ export function ChatPage() {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = useMemo(() => parseTab(searchParams.get("tab")), [searchParams]);
-  const [chatPeer, setChatPeer] = useState<string | null>(null);
   const [threadOpen, setThreadOpen] = useState(false);
-  const { badges, refresh } = useCommsBadges();
+  const { badges } = useCommsBadges();
 
   const setTab = useCallback(
     (next: CommsTab) => {
@@ -30,6 +29,8 @@ export function ChatPage() {
       setSearchParams(
         (prev) => {
           const p = new URLSearchParams(prev);
+          p.delete("peer");
+          p.delete("conversation");
           if (next === "chat") p.delete("tab");
           else p.set("tab", next);
           return p;
@@ -42,19 +43,18 @@ export function ChatPage() {
 
   const openChatWith = useCallback(
     (userId: string) => {
-      setChatPeer(userId);
-      setTab("chat");
       setSearchParams(
         (prev) => {
           const p = new URLSearchParams(prev);
           p.delete("tab");
+          p.delete("conversation");
           p.set("peer", userId);
           return p;
         },
         { replace: true },
       );
     },
-    [setSearchParams, setTab],
+    [setSearchParams],
   );
 
   const immersive = tab === "chat" && threadOpen;
@@ -68,75 +68,48 @@ export function ChatPage() {
 
   return (
     <section
-      className={`fade-up chat-page app-folio${immersive ? " is-im-thread" : ""}`}
+      className={`chat-page app-folio${immersive ? " is-im-thread" : ""}`}
       data-testid="chat-page"
     >
-      {!immersive && (
-        <div className="comms-tabs plans-tabs" role="tablist" data-testid="comms-tabs">
-          {(
-            [
-              ["chat", "comms.chat"],
-              ["contacts", "comms.contacts"],
-              ["calendar", "comms.calendar"],
-              ["inbox", "comms.inbox"],
-            ] as const
-          ).map(([id, key]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              className={`plans-tab${tab === id ? " is-active" : ""}`}
-              data-testid={`comms-tab-${id}`}
-              onClick={() => setTab(id)}
-            >
-              <span>{t(key)}</span>
-              {tabBadges[id] ? (
-                <span className="nav-badge" data-testid={`comms-badge-${id}`}>
-                  {tabBadges[id]}
-                </span>
-              ) : null}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="comms-tabs plans-tabs" role="tablist" data-testid="comms-tabs">
+        {(
+          [
+            ["chat", "comms.chat"],
+            ["contacts", "comms.contacts"],
+            ["calendar", "comms.calendar"],
+            ["inbox", "comms.inbox"],
+          ] as const
+        ).map(([id, key]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            className={`plans-tab${tab === id ? " is-active" : ""}`}
+            data-testid={`comms-tab-${id}`}
+            onClick={() => setTab(id)}
+          >
+            <span>{t(key)}</span>
+            {tabBadges[id] ? (
+              <span className="nav-badge" data-testid={`comms-badge-${id}`}>
+                {tabBadges[id]}
+              </span>
+            ) : null}
+          </button>
+        ))}
+      </div>
 
       {tab === "chat" && (
-        <ChatPanel
-          key={chatPeer ?? "chat"}
-          initialPeer={chatPeer}
-          onPeerConsumed={() => setChatPeer(null)}
-          onThreadOpenChange={setThreadOpen}
-          onBadgesMaybeChanged={() => {
-            notifyCommsBadgesChanged();
-            void refresh();
-          }}
-        />
+        <ChatPanel onThreadOpenChange={setThreadOpen} onBadgesMaybeChanged={notifyCommsBadgesChanged} />
       )}
       {tab === "contacts" && (
-        <ContactsPanel
-          onOpenChat={openChatWith}
-          onBadgesMaybeChanged={() => {
-            notifyCommsBadgesChanged();
-            void refresh();
-          }}
-        />
+        <ContactsPanel onOpenChat={openChatWith} onBadgesMaybeChanged={notifyCommsBadgesChanged} />
       )}
-      {tab === "calendar" && (
-        <CalendarPanel
-          onBadgesMaybeChanged={() => {
-            notifyCommsBadgesChanged();
-            void refresh();
-          }}
-        />
-      )}
+      {tab === "calendar" && <CalendarPanel onBadgesMaybeChanged={notifyCommsBadgesChanged} />}
       {tab === "inbox" && (
         <InboxPanel
           onOpenContacts={() => setTab("contacts")}
-          onBadgesMaybeChanged={() => {
-            notifyCommsBadgesChanged();
-            void refresh();
-          }}
+          onBadgesMaybeChanged={notifyCommsBadgesChanged}
         />
       )}
     </section>

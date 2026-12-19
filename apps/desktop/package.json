@@ -12,7 +12,9 @@
     "dist": "electron-builder",
     "dist:linux": "electron-builder --linux AppImage deb",
     "dist:mac": "electron-builder --mac dmg zip",
-    "dist:win": "electron-builder --win nsis portable"
+    "dist:win": "electron-builder --win nsis portable",
+    "test": "node --test routes.test.cjs",
+    "smoke": "node smoke.cjs"
   },
   "build": {
     "appId": "app.logoshome.desktop",
@@ -25,6 +27,7 @@
     "files": [
       "main.cjs",
       "preload.cjs",
+      "routes.cjs",
       {
         "from": "../web/dist",
         "to": "web",
@@ -41,7 +44,8 @@
       "category": "Education",
       "executableName": "LogosHome",
       "maintainer": "LogosHome <dev@logoshome.app>",
-      "vendor": "LogosHome"
+      "vendor": "LogosHome",
+      "syncDesktopName": true
     },
     "mac": {
       "target": [
@@ -49,7 +53,11 @@
         "zip"
       ],
       "category": "public.app-category.education",
-      "identity": null
+      "identity": null,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "录制语音消息和进行音视频通话",
+        "NSCameraUsageDescription": "在视频通话中共享摄像头画面"
+      }
     },
     "win": {
       "target": [
@@ -60,11 +68,20 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
-    }
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "${productName}-${version}-win-${arch}-setup.${ext}"
+    },
+    "icon": "../web/dist/icons/icon-512.png",
+    "portable": {
+      "artifactName": "${productName}-${version}-win-${arch}-portable.${ext}"
+    },
+    "publish": null
   },
   "devDependencies": {
-    "electron": "^35.1.2",
-    "electron-builder": "^26.0.12"
-  }
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "playwright-core": "1.66.1"
+  },
+  "repository": "github:joei4cm/BibicalCommunity",
+  "desktopName": "LogosHome.desktop"
 }

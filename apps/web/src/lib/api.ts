@@ -129,7 +129,22 @@ function noteAuthFailure(status: number, err: string | undefined, authAttached: 
   emitAuthLost(err ?? "unauthorized");
 }
 
-export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+// Several mounted panels need the same authenticated directory/profile.
+// Only share simultaneous, option-free reads. Never cache the result here.
+const reads = new Map<string, Promise<unknown>>();
+const sharedReads = new Set(["/v1/friends", "/v1/friends/requests", "/v1/friends/directory", "/v1/me"]);
+
+export function api<T>(path: string, init?: ApiInit): Promise<T> {
+  if (init || !sharedReads.has(path)) return request<T>(path, init ?? {});
+  const key = JSON.stringify([getApiBase(), getToken(), path]);
+  const current = reads.get(key);
+  if (current) return current as Promise<T>;
+  const pending = request<T>(path, {}).finally(() => reads.delete(key));
+  reads.set(key, pending);
+  return pending;
+}
+
+async function request<T>(path: string, init: ApiInit): Promise<T> {
   const { auth: _auth, ...rest } = init;
   const headers = new Headers(rest.headers);
   if (!headers.has("Content-Type") && rest.body && !(rest.body instanceof FormData)) {

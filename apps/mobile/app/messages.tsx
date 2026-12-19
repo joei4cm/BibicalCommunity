@@ -1,5 +1,10 @@
+import InCallManager from "react-native-incall-manager";
+import { toggleCallPush } from "../src/call-alerts";
+import { CallLink } from "@logoshome/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AppState,
+  Modal,
   Text,
   View,
   StyleSheet,
@@ -8,17 +13,14 @@ import {
   TextInput,
   ActivityIndicator,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { useRouter, useLocalSearchParams } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { messageReceiptState, t } from "@logoshome/shared";
+import { PlayVoice, RecordVoice } from "../src/VoiceMessage";
+import { messageReceiptState, t, parseChatPayload, formatCallDuration } from "@logoshome/shared";
 import { api, getApiBase, getToken, hydrateToken } from "../src/api";
 import { startCallSession, type CallSession } from "../src/call-session";
 import { ensureBase64Globals } from "../src/crypto-polyfill";
-import {
-  decryptGroupFanout,
-  encryptGroupFanout,
-  isGroupFanoutHeader,
-} from "../src/group-fanout";
+import { decryptGroupFanout, encryptGroupFanout, isGroupFanoutHeader } from "../src/group-fanout";
 import { useLocale } from "../src/locale";
 import { decryptMobileMessage, encryptMobileMessage } from "../src/session-crypto";
 import { humanizeStatus } from "../src/status";
@@ -31,6 +33,7 @@ type Conversation = {
   id: string;
   kind: string;
   title: string | null;
+  peers?: { nickname?: string | null; uid?: string | null }[];
   disappearingTtlSec: number | null;
   peerUserIds?: string[];
   peerLastReadAt?: number | null;
@@ -71,22 +74,54 @@ export default function MessagesScreen() {
   const [draft, setDraft] = useState("");
   const [composerHeight, setComposerHeight] = useState(40);
   const [note, setNote] = useState<string | null>(null);
+  const [speaker, setSpeaker] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [alertStatus, setAlertStatus] = useState("");
+  const { room } = useLocalSearchParams<{ room?: string }>();
+  const [listenEpoch, setListenEpoch] = useState(0);
   const [callNote, setCallNote] = useState<string | null>(null);
-  const [callPhase, setCallPhase] = useState<"idle" | "incoming" | "outgoing" | "connected">(
-    "idle",
-  );
+  const [callPhase, setCallPhase] = useState<"idle" | "incoming" | "outgoing" | "connected">("idle");
   const [busy, setBusy] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [selfUserId, setSelfUserId] = useState<string | null>(null);
   const [selfDeviceId, setSelfDeviceId] = useState<string | null>(null);
   const [remoteStreamUrl, setRemoteStreamUrl] = useState<string | null>(null);
   const [callSessionActive, setCallSessionActive] = useState(false);
+  const [video, setVideo] = useState(false);
+  const [micMuted, setMicMuted] = useState(false);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [localUrl, setLocalUrl] = useState("");
+  const attempt = useRef(0);
   const callRef = useRef<CallSession | null>(null);
   const pendingOfferRef = useRef<string | null>(null);
   const pendingIceRef = useRef<Record<string, unknown>[]>([]);
+  const expiresAt = useRef(0);
   const incomingConvoRef = useRef<string | null>(null);
   const listenSocksRef = useRef<Map<string, WebSocket>>(new Map());
   const messagesRef = useRef<ChatMessage[]>([]);
+
+  useEffect(() => {
+    void AsyncStorage.getItem("lh.callPush")
+      .then((value) => setPushEnabled(value === "on"))
+      .catch(() => {});
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      const link = callRef.current?.channel;
+      if (link instanceof CallLink) link.probe();
+      else setListenEpoch((n) => n + 1);
+    });
+    return () => listener.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!localUrl) return;
+    InCallManager.start({ media: video ? "video" : "audio", auto: true });
+    setSpeaker(video);
+    return () => InCallManager.stop();
+  }, [!!localUrl, video]);
 
   const selected = conversations.find((c) => c.id === selectedId) ?? null;
 
@@ -115,9 +150,7 @@ export default function MessagesScreen() {
     }
     const res = await api<{ conversations: Conversation[] }>("/v1/chat/conversations");
     setConversations(
-      res.conversations.filter((c) =>
-        showArchived ? c.membership.archived : !c.membership.archived,
-      ),
+      res.conversations.filter((c) => (showArchived ? c.membership.archived : !c.membership.archived)),
     );
     setNote(null);
   }, [showArchived]);
@@ -125,10 +158,8 @@ export default function MessagesScreen() {
   const loadMessages = useCallback(
     async (conversationId: string, mode: "full" | "incremental" = "full") => {
       const known = mode === "incremental" ? messagesRef.current : [];
-      const after =
-        known.length > 0 ? known.reduce((max, m) => Math.max(max, m.createdAt), 0) : 0;
-      const qs =
-        after > 0 ? `?after=${after}&limit=100` : mode === "full" ? "?limit=50" : "?limit=100";
+      const after = known.length > 0 ? known.reduce((max, m) => Math.max(max, m.createdAt), 0) : 0;
+      const qs = after > 0 ? `?after=${after}&limit=100` : mode === "full" ? "?limit=50" : "?limit=100";
       const res = await api<{
         messages: ChatMessage[];
         peerLastReadAt?: number | null;
@@ -157,9 +188,7 @@ export default function MessagesScreen() {
       setMessages(live);
       if (res.peerLastReadAt !== undefined) {
         setConversations((prev) =>
-          prev.map((c) =>
-            c.id === conversationId ? { ...c, peerLastReadAt: res.peerLastReadAt } : c,
-          ),
+          prev.map((c) => (c.id === conversationId ? { ...c, peerLastReadAt: res.peerLastReadAt } : c)),
         );
       }
       const peer = peersFor(conversationId)[0] ?? null;
@@ -249,8 +278,11 @@ export default function MessagesScreen() {
 
   useEffect(() => {
     return () => {
+      attempt.current++;
       callRef.current?.close();
       callRef.current = null;
+      for (const sock of listenSocksRef.current.values()) sock.close();
+      listenSocksRef.current.clear();
     };
   }, []);
 
@@ -323,17 +355,17 @@ export default function MessagesScreen() {
     }
   }
 
-  async function send() {
-    if (!selectedId || !draft.trim()) return;
+  async function send(envelope?: string) {
+    if (!selectedId || (!envelope && !draft.trim())) return false;
     const conversationId = selectedId;
-    const text = draft.trim();
+    const text = envelope ?? draft.trim();
     const peers = peersFor(conversationId);
     const expiresAt = selected?.disappearingTtlSec
       ? Date.now() + selected.disappearingTtlSec * 1000
       : undefined;
     const tempId = `temp_${Date.now().toString(36)}`;
     let painted = false;
-    setDraft("");
+    if (!envelope) setDraft("");
     try {
       let ratchetHeader: string;
       let ciphertext: string;
@@ -381,10 +413,9 @@ export default function MessagesScreen() {
       setMessages((prev) => {
         const rest = prev.filter((m) => m.id !== tempId && m.id !== res.id);
         const base = prev.find((m) => m.id === tempId) ?? optimistic;
-        const next = [
-          ...rest,
-          { ...base, id: res.id, ratchetHeader, ciphertext },
-        ].sort((a, b) => a.createdAt - b.createdAt);
+        const next = [...rest, { ...base, id: res.id, ratchetHeader, ciphertext }].sort(
+          (a, b) => a.createdAt - b.createdAt,
+        );
         messagesRef.current = next;
         return next;
       });
@@ -399,7 +430,8 @@ export default function MessagesScreen() {
       } else {
         setNote(null);
       }
-      void loadMessages(conversationId, "incremental");
+      void loadMessages(conversationId, "incremental").catch(() => {});
+      return true;
     } catch (e) {
       if (painted) {
         setMessages((prev) => {
@@ -413,13 +445,13 @@ export default function MessagesScreen() {
           return next;
         });
       }
-      setDraft((cur) => (cur.trim() ? cur : text));
+      if (!envelope) setDraft((cur) => (cur.trim() ? cur : text));
       setNote(e instanceof Error ? e.message : "error");
+      return false;
     }
   }
 
   async function prepareIce() {
-    let iceServers = buildIceServersFromTurnResponse({ uris: [] });
     try {
       const turn = await api<{
         username?: string;
@@ -429,28 +461,32 @@ export default function MessagesScreen() {
         iceServers?: { urls: string | string[]; username?: string; credential?: string }[];
         hasRelay?: boolean;
       }>("/v1/calls/turn-credentials", { method: "POST", body: "{}" });
-      iceServers = buildIceServersFromTurnResponse(turn);
-      setCallNote(
-        turnResponseHasRelay(turn)
-          ? t(locale, "chat.callRelayOn")
-          : t(locale, "chat.turnRelayMissing"),
-      );
+      if (turnResponseHasRelay(turn)) return buildIceServersFromTurnResponse(turn);
     } catch {
-      setCallNote(t(locale, "chat.turnRelayMissing"));
+      /* Give a single actionable error below. */
     }
-    return iceServers;
+    throw new Error("turn_relay_required");
   }
 
-  async function startCall(asAnswerer = false) {
-    const conversationId =
-      (asAnswerer ? incomingConvoRef.current : null) ?? selectedId;
+  async function startCall(asAnswerer = false, wantsVideo = false) {
+    if (callSessionActive || busy) return;
+    if (asAnswerer && expiresAt.current <= Date.now()) {
+      hangup();
+      return;
+    }
+    const epoch = ++attempt.current;
+    const current = () => epoch === attempt.current;
+    const conversationId = (asAnswerer ? incomingConvoRef.current : null) ?? selectedId;
     if (!conversationId) return;
     if (asAnswerer && conversationId !== selectedId) {
       setSelectedId(conversationId);
     }
     setBusy(true);
     setCallNote(null);
-    setCallPhase(asAnswerer ? "incoming" : "outgoing");
+    setVideo(wantsVideo);
+    setCameraOn(wantsVideo);
+    setCallPhase("outgoing");
+    setRecovering(false);
     const initialOfferSdp = asAnswerer ? pendingOfferRef.current : null;
     const initialIceCandidates = asAnswerer ? [...pendingIceRef.current] : [];
     try {
@@ -462,7 +498,7 @@ export default function MessagesScreen() {
       if (listenSock) {
         listenSocksRef.current.delete(conversationId);
         try {
-          listenSock.close();
+          listenSock.close(1000, "replaced");
         } catch {
           /* ignore */
         }
@@ -478,60 +514,72 @@ export default function MessagesScreen() {
       );
 
       const iceServers = await prepareIce();
+      if (!current()) return;
       const token = getToken();
       const base = getApiBase();
       const wsUrl =
-        token && base
-          ? signalingWsUrl(base, res.signalingPath, token, conversationId)
-          : null;
+        token && base ? signalingWsUrl(base, res.signalingPath, token, conversationId) : null;
 
       const session = await startCallSession({
         wsUrl,
         iceServers,
+        refreshIce: prepareIce,
         role: asAnswerer ? "callee" : "caller",
-        video: false,
+        video: wantsVideo,
         initialOfferSdp,
         initialIceCandidates,
         onRemoteStream: (stream: RnMediaStream) => {
-          setRemoteStreamUrl(stream.toURL());
-          setCallPhase("connected");
+          if (current()) setRemoteStreamUrl(stream.toURL());
         },
         onNote: (m) => {
-          if (m === "answered-remote-offer" || m === "got-remote-answer") {
+          if (!current()) return;
+          if (m === "pc:connected") {
+            setRecovering(false);
             setCallPhase("connected");
           }
-          if (m === "peer-hangup") {
-            hangup();
-            return;
-          }
-          if (m === "peer-ring" && !asAnswerer) return;
-          setCallNote((prev) => `${prev ?? ""} · ${m}`);
+          if (m === "signal-reconnecting" || m === "pc:failed" || m === "pc:disconnected")
+            setRecovering(true);
+          if (m === "signal-restored" && callRef.current?.pc.connectionState === "connected")
+            setRecovering(false);
+          if (m === "peer-hangup" || m === "signal-closed") hangup();
         },
       });
+      if (!current()) {
+        session.close();
+        return;
+      }
       callRef.current = session;
+      setLocalUrl(session.localStream.toURL());
       pendingOfferRef.current = null;
       pendingIceRef.current = [];
       incomingConvoRef.current = null;
-      if (!asAnswerer) setCallPhase("outgoing");
-      setCallNote(
-        (prev) =>
-          `${prev ? `${prev} · ` : ""}${t(locale, "chat.callStarted")}: ${res.callId}` +
-          (res.note ? ` · ${res.note}` : "") +
-          ` · role=${asAnswerer ? "callee" : "caller"}` +
-          ` · signaling=${session.channel.kind}`,
-      );
     } catch (e) {
-      setCallNote(e instanceof Error ? e.message : "error");
-      setCallPhase("idle");
-      setCallSessionActive(false);
-      pendingOfferRef.current = null;
-      pendingIceRef.current = [];
+      if (!current()) return;
+      hangup();
+      setCallNote(
+        t(
+          locale,
+          e instanceof Error && e.message === "turn_relay_required"
+            ? "chat.relayUnavailable"
+            : "chat.callFailed",
+        ),
+      );
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   }
 
   function hangup() {
+    attempt.current++;
+    setBusy(false);
+    setLocalUrl("");
+    setElapsed(0);
+    setRecovering(false);
+    setMicMuted(false);
+    setCameraOn(false);
+    setVideo(false);
+    const sock = listenSocksRef.current.get(incomingConvoRef.current ?? "");
+    if (sock?.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: "hangup" }));
     callRef.current?.close();
     callRef.current = null;
     setRemoteStreamUrl(null);
@@ -540,8 +588,34 @@ export default function MessagesScreen() {
     pendingOfferRef.current = null;
     pendingIceRef.current = [];
     incomingConvoRef.current = null;
-    setCallNote((prev) => `${prev ?? ""} · hung-up`);
+    setCallNote(null);
   }
+
+  useEffect(() => {
+    if (callPhase === "idle") return;
+    if (callPhase === "connected") {
+      const at = Date.now();
+      const timer = setInterval(() => setElapsed(Math.floor((Date.now() - at) / 1000)), 1000);
+      return () => clearInterval(timer);
+    }
+    const timeout = setTimeout(
+      () => {
+        hangup();
+        setCallNote(t(locale, "chat.callTimeout"));
+      },
+      callPhase === "incoming" ? Math.max(0, expiresAt.current - Date.now()) : 35000,
+    );
+    return () => clearTimeout(timeout);
+  }, [callPhase]);
+
+  useEffect(() => {
+    if (!recovering) return;
+    const timer = setTimeout(() => {
+      hangup();
+      setCallNote(t(locale, "chat.callTimeout"));
+    }, 28000);
+    return () => clearTimeout(timer);
+  }, [recovering]);
 
   // Listen on active DM rooms so inbound ring/offer shows Accept (web parity).
   useEffect(() => {
@@ -557,7 +631,8 @@ export default function MessagesScreen() {
     const dmIds = conversations
       .filter((c) => c.kind === "dm" && !c.membership.archived)
       .map((c) => c.id)
-      .slice(0, 24);
+      .slice(0, 8);
+    if (room && /^[\w-]{1,100}$/.test(room) && !dmIds.includes(room)) dmIds.unshift(room);
     const wanted = new Set(dmIds);
     for (const [id, sock] of [...listenSocksRef.current]) {
       if (!wanted.has(id)) {
@@ -580,15 +655,23 @@ export default function MessagesScreen() {
           });
           if (closed) return;
           const url = signalingWsUrl(base, res.signalingPath, token, conversationId);
-          const sock = new WebSocket(url);
+          const sock = new WebSocket(url + "&listen=1");
           sock.onmessage = (ev) => {
             try {
               const msg = JSON.parse(String(ev.data)) as {
                 type?: string;
+                expires?: number;
+                video?: boolean;
                 sdp?: string;
                 candidate?: Record<string, unknown> | null;
               };
-              if (msg.type === "offer" && msg.sdp) {
+              if (
+                listenSocksRef.current.get(conversationId) !== sock ||
+                (incomingConvoRef.current && incomingConvoRef.current !== conversationId)
+              )
+                return;
+              if (msg.type === "offer" && msg.sdp && incomingConvoRef.current === conversationId) {
+                setVideo(/^m=video [1-9]/m.test(msg.sdp));
                 pendingOfferRef.current = msg.sdp;
                 pendingIceRef.current = [];
                 incomingConvoRef.current = conversationId;
@@ -600,6 +683,9 @@ export default function MessagesScreen() {
                   pendingIceRef.current.push(msg.candidate);
                 }
               } else if (msg.type === "ring") {
+                expiresAt.current = msg.expires ?? Date.now() + 28000;
+                if (expiresAt.current <= Date.now()) return;
+                setVideo(msg.video === true);
                 incomingConvoRef.current = conversationId;
                 setSelectedId(conversationId);
                 setCallPhase("incoming");
@@ -610,6 +696,7 @@ export default function MessagesScreen() {
                   pendingIceRef.current = [];
                   incomingConvoRef.current = null;
                   setCallPhase("idle");
+                  setCallNote(null);
                 }
               }
             } catch {
@@ -631,7 +718,12 @@ export default function MessagesScreen() {
     return () => {
       closed = true;
     };
-  }, [conversations, callSessionActive, locale]);
+  }, [conversations, callSessionActive, locale, listenEpoch, room]);
+  useEffect(() => {
+    if (callSessionActive) return;
+    const timer = setInterval(() => setListenEpoch((n) => n + 1), 12000);
+    return () => clearInterval(timer);
+  }, [callSessionActive]);
 
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
@@ -639,6 +731,33 @@ export default function MessagesScreen() {
         <Text style={styles.backText}>← {t(locale, "nav.home")}</Text>
       </Pressable>
       <Text style={styles.title}>{t(locale, "home.messages")}</Text>
+      <Pressable
+        disabled={pushBusy}
+        style={styles.ttlChip}
+        onPress={async () => {
+          setPushBusy(true);
+          setAlertStatus("");
+          try {
+            await toggleCallPush(!pushEnabled);
+            setPushEnabled(!pushEnabled);
+            await AsyncStorage.setItem("lh.callPush", pushEnabled ? "off" : "on");
+          } catch (error) {
+            setAlertStatus(
+              t(
+                locale,
+                error instanceof Error && error.message === "denied"
+                  ? "me.notifyDenied"
+                  : "me.pushUnavailable",
+              ),
+            );
+          } finally {
+            setPushBusy(false);
+          }
+        }}
+      >
+        <Text>{t(locale, pushEnabled ? "me.disableCalls" : "me.enableCalls")}</Text>
+      </Pressable>
+      {!!alertStatus && <Text style={styles.muted}>{alertStatus}</Text>}
       <Text style={styles.muted}>{t(locale, "chat.cryptoHint")}</Text>
       {note && <Text style={styles.muted}>{humanizeStatus(locale, note)}</Text>}
 
@@ -715,42 +834,129 @@ export default function MessagesScreen() {
 
       {selectedId && (
         <View style={styles.thread}>
-          {callPhase === "incoming" && (
-            <View style={styles.incomingBanner} testID="call-incoming-banner">
-              <Text style={styles.incomingTitle}>{t(locale, "chat.callIncoming")}</Text>
-              <View style={styles.ttlRow}>
-                <Pressable
-                  style={[styles.btn, styles.btnAccept, busy && styles.btnDisabled]}
-                  disabled={busy}
-                  onPress={() => void startCall(true)}
-                  testID="call-accept"
-                >
-                  <Text style={styles.btnText}>{t(locale, "chat.callAccept")}</Text>
-                </Pressable>
-                <Pressable style={[styles.btn, styles.btnGhost]} onPress={hangup}>
-                  <Text style={styles.btnGhostText}>{t(locale, "chat.hangup")}</Text>
+          <Modal visible={callPhase !== "idle"} onRequestClose={hangup} animationType="fade">
+            <View style={styles.callSurface} testID="mobile-call">
+              {video && remoteStreamUrl && (
+                <RTCView
+                  streamURL={remoteStreamUrl}
+                  style={StyleSheet.absoluteFill}
+                  objectFit="cover"
+                />
+              )}
+              <Text style={styles.callName}>
+                {selected?.title ||
+                  selected?.peers?.[0]?.nickname ||
+                  selected?.peers?.[0]?.uid ||
+                  t(locale, "chat.dm")}
+              </Text>
+              <Text style={styles.callCaption}>
+                {t(locale, video ? "chat.callVideo" : "chat.callAudio")} ·{" "}
+                {recovering
+                  ? t(locale, "chat.reconnecting")
+                  : callPhase === "incoming"
+                    ? t(locale, "chat.callIncoming")
+                    : callPhase === "connected"
+                      ? formatCallDuration(elapsed)
+                      : t(locale, "chat.callConnecting")}
+              </Text>
+              {video && cameraOn && !!localUrl && (
+                <RTCView
+                  streamURL={localUrl}
+                  style={styles.selfView}
+                  mirror
+                  zOrder={1}
+                  objectFit="cover"
+                />
+              )}
+              <View style={styles.controls}>
+                {callPhase === "incoming" ? (
+                  <Pressable
+                    style={styles.btn}
+                    testID="call-accept"
+                    onPress={() => void startCall(true, video)}
+                  >
+                    <Text style={styles.btnText}>{t(locale, "chat.callAccept")}</Text>
+                  </Pressable>
+                ) : (
+                  !!localUrl && (
+                    <>
+                      <Pressable
+                        style={styles.btn}
+                        onPress={() => {
+                          callRef.current?.localStream
+                            .getAudioTracks()
+                            .forEach((track) => (track.enabled = micMuted));
+                          setMicMuted(!micMuted);
+                        }}
+                      >
+                        <Text style={styles.btnText}>
+                          {t(locale, micMuted ? "chat.callUnmute" : "chat.callMute")}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        style={styles.btn}
+                        testID="call-output"
+                        accessibilityState={{ selected: speaker }}
+                        onPress={() => {
+                          InCallManager.setForceSpeakerphoneOn(!speaker);
+                          setSpeaker(!speaker);
+                        }}
+                      >
+                        <Text style={styles.btnText}>
+                          {t(locale, speaker ? "chat.speaker" : "chat.earpiece")}
+                        </Text>
+                      </Pressable>
+                      {video && (
+                        <>
+                          <Pressable
+                            style={styles.btn}
+                            onPress={() => {
+                              callRef.current?.localStream
+                                .getVideoTracks()
+                                .forEach((track) => (track.enabled = !cameraOn));
+                              setCameraOn(!cameraOn);
+                            }}
+                          >
+                            <Text style={styles.btnText}>
+                              {t(locale, cameraOn ? "chat.cameraOff" : "chat.cameraOn")}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            disabled={!cameraOn}
+                            style={styles.btn}
+                            onPress={() =>
+                              callRef.current?.localStream.getVideoTracks()[0]?._switchCamera()
+                            }
+                          >
+                            <Text style={styles.btnText}>{t(locale, "chat.flipCamera")}</Text>
+                          </Pressable>
+                        </>
+                      )}
+                    </>
+                  )
+                )}
+                <Pressable style={[styles.btn, { backgroundColor: "#bc3446" }]} onPress={hangup}>
+                  <Text style={styles.btnText}>
+                    {t(locale, callPhase === "incoming" ? "chat.decline" : "chat.hangup")}
+                  </Text>
                 </Pressable>
               </View>
             </View>
-          )}
-          {callPhase !== "idle" && callPhase !== "incoming" && (
-            <Text style={styles.callPhase}>
-              {callPhase === "connected"
-                ? t(locale, "chat.callConnected")
-                : t(locale, "chat.callCalling")}
-            </Text>
-          )}
+          </Modal>
           <View style={styles.ttlRow}>
-            <Pressable
-              style={[styles.btn, styles.btnGhost, busy && styles.btnDisabled]}
-              disabled={busy || callPhase === "incoming"}
-              onPress={() => void startCall(false)}
-            >
-              <Text style={styles.btnGhostText}>{t(locale, "chat.call")}</Text>
-            </Pressable>
-            <Pressable style={[styles.btn, styles.btnGhost]} onPress={hangup}>
-              <Text style={styles.btnGhostText}>{t(locale, "chat.hangup")}</Text>
-            </Pressable>
+            {selected?.kind === "dm" &&
+              [false, true].map((useVideo) => (
+                <Pressable
+                  key={String(useVideo)}
+                  style={styles.btn}
+                  disabled={busy || callPhase !== "idle"}
+                  onPress={() => void startCall(false, useVideo)}
+                >
+                  <Text style={styles.btnText}>
+                    {t(locale, useVideo ? "chat.callVideo" : "chat.callAudio")}
+                  </Text>
+                </Pressable>
+              ))}
             <Pressable
               style={[styles.btn, styles.btnGhost, busy && styles.btnDisabled]}
               disabled={busy}
@@ -764,10 +970,6 @@ export default function MessagesScreen() {
             </Pressable>
           </View>
           {callNote && <Text style={styles.muted}>{callNote}</Text>}
-          {remoteStreamUrl ? (
-            <RTCView streamURL={remoteStreamUrl} style={styles.remoteVideo} objectFit="cover" />
-          ) : null}
-
           <Text style={styles.label}>{t(locale, "chat.disappearing")}</Text>
           <View style={styles.ttlRow}>
             {TTL_OPTIONS.map((opt) => {
@@ -787,10 +989,9 @@ export default function MessagesScreen() {
             })}
           </View>
           {busy && <ActivityIndicator color="#0f6b5c" />}
-          {messages.length === 0 && (
-            <Text style={styles.muted}>{t(locale, "chat.noMessages")}</Text>
-          )}
+          {messages.length === 0 && <Text style={styles.muted}>{t(locale, "chat.noMessages")}</Text>}
           {messages.map((m) => {
+            const payload = parseChatPayload(plaintexts[m.id]);
             const mine = Boolean(
               (selfUserId && m.senderUserId && m.senderUserId === selfUserId) ||
                 (selfDeviceId && m.senderDeviceId && m.senderDeviceId === selfDeviceId),
@@ -799,7 +1000,26 @@ export default function MessagesScreen() {
               mine && messageReceiptState(m.createdAt, selected?.peerLastReadAt) === "read";
             return (
               <View key={m.id} style={[styles.bubble, mine ? styles.bubbleMine : styles.bubblePeer]}>
-                <Text style={styles.body}>{plaintexts[m.id] ?? "[ciphertext]"}</Text>
+                {payload?.kind === "media" && payload.voice ? (
+                  <PlayVoice
+                    locale={locale}
+                    media={payload}
+                    conversationId={selectedId}
+                    disabled={callPhase !== "idle"}
+                  />
+                ) : (
+                  <Text style={styles.body}>
+                    {payload?.kind === "media"
+                      ? payload.text || payload.name
+                      : payload?.kind === "call"
+                        ? t(locale, payload.video ? "chat.callVideo" : "chat.callAudio") +
+                          " · " +
+                          formatCallDuration(payload.durationSec)
+                        : payload?.text === "[ciphertext]"
+                          ? t(locale, "chat.locked")
+                          : (payload?.text ?? "…")}
+                  </Text>
+                )}
                 <View style={styles.metaRow}>
                   <Text style={styles.muted}>
                     {new Date(m.createdAt).toLocaleString()}
@@ -819,6 +1039,15 @@ export default function MessagesScreen() {
               </View>
             );
           })}
+          {callPhase === "idle" && (
+            <RecordVoice
+              key={selectedId}
+              locale={locale}
+              conversationId={selectedId}
+              send={send}
+              disabled={busy}
+            />
+          )}
           <TextInput
             style={[styles.input, { height: Math.max(40, Math.min(composerHeight, 140)) }]}
             value={draft}
@@ -844,6 +1073,24 @@ export default function MessagesScreen() {
 }
 
 const styles = StyleSheet.create({
+  callSurface: {
+    flex: 1,
+    alignItems: "center",
+    backgroundColor: "#12383c",
+    paddingTop: 84,
+    paddingBottom: 50,
+    paddingHorizontal: 14,
+  },
+  callName: { fontSize: 27, color: "white", fontWeight: "700" },
+  callCaption: { marginTop: 10, color: "white", fontSize: 17 },
+  selfView: { position: "absolute", bottom: 190, right: 20, height: 140, width: 105, borderRadius: 12 },
+  controls: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    marginTop: "auto",
+    justifyContent: "center",
+    gap: 10,
+  },
   root: { flex: 1, backgroundColor: "#f3efe6" },
   content: { padding: 20, paddingBottom: 40, paddingTop: 56 },
   back: { marginBottom: 12 },

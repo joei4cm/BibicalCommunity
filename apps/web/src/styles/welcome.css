@@ -1,0 +1,623 @@
+.welcome,
+.login-page {
+  --paper: var(--lh-bg-elevated);
+  --pine: var(--lh-accent);
+  --gold: #946225;
+  --serif: Georgia, "Noto Serif SC", "Noto Serif CJK SC", "Songti SC", "Noto Serif JP", serif;
+  color: var(--lh-ink);
+  background: var(--paper);
+}
+[data-theme="day"] :is(.welcome, .login-page) {
+  --paper: #fdfbf5;
+  --pine: #154e4a;
+  --lh-ink: #183f3c;
+  --lh-ink-muted: #475e57;
+}
+:is([data-theme="night"], [data-theme="highContrast"]) .welcome {
+  --gold: #e9c38a;
+}
+.welcome-width {
+  width: min(84%, 1240px);
+  margin-inline: auto;
+}
+.welcome-bar {
+  background: var(--paper);
+  border-bottom: 1px solid var(--lh-border);
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+.welcome-bar > div,
+.welcome-bar nav,
+.wordmark,
+.welcome-tools,
+.welcome-tools label,
+.hero-actions,
+.welcome-button,
+.verse-actions,
+.verse-actions button,
+.daily h2 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.welcome-bar > div {
+  height: 80px;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.wordmark {
+  gap: 0.65rem;
+  color: var(--pine);
+  font: bold 1.7rem var(--serif);
+  letter-spacing: 0.06em;
+}
+.wordmark svg {
+  width: 43px;
+}
+.welcome-bar nav {
+  gap: clamp(1.5rem, 3.3vw, 4rem);
+  height: 100%;
+}
+.welcome-bar nav a {
+  position: relative;
+  padding: 0.7rem 0;
+  font-size: 1rem;
+}
+.welcome-bar nav a[aria-current] {
+  font-weight: 700;
+  color: var(--pine);
+}
+.welcome-bar nav a[aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: auto 10% 0;
+  height: 2px;
+  background: var(--pine);
+}
+.welcome-tools {
+  gap: 1.3rem;
+}
+.welcome-tools label {
+  position: relative;
+  gap: 0.36rem;
+  min-height: 44px;
+}
+.welcome-tools label:first-child .ui-icon:last-of-type {
+  width: 0.85rem;
+}
+.welcome-tools select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.welcome-tools label:focus-within,
+.welcome :focus-visible {
+  outline: 2px solid var(--pine);
+  outline-offset: 4px;
+}
+.welcome button {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.welcome .welcome-button,
+.login-card .btn:not(.ghost) {
+  gap: 0.65rem;
+  background: var(--pine);
+  color: var(--lh-on-accent);
+  min-height: 52px;
+  font-weight: 600;
+  font-size: 1.04rem;
+  border-radius: 999px;
+  padding: 0.7rem 1.75rem;
+  transition:
+    transform 0.18s,
+    box-shadow 0.18s;
+}
+.welcome .ui-icon {
+  margin: 0;
+}
+.welcome-bar .welcome-button {
+  min-height: 41px;
+  padding: 0.45rem 1.55rem;
+  font-size: 0.97rem;
+}
+.welcome .secondary {
+  color: var(--lh-ink);
+  background: color-mix(in srgb, var(--paper) 48%, transparent);
+  border: 1px solid currentColor;
+}
+@media (hover: hover) {
+  .welcome-button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 16px #183f3c25;
+  }
+  .welcome-bar nav a:hover,
+  .verse-actions button:hover {
+    color: var(--gold);
+  }
+}
+.welcome-hero {
+  position: relative;
+  isolation: isolate;
+  min-height: clamp(510px, 40vw, 780px);
+  display: grid;
+  align-items: center;
+}
+.welcome-hero::before,
+.login-atmosphere {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url(/galilee.webp) 54% center / cover no-repeat;
+  z-index: -1;
+  animation: none;
+}
+.welcome-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, var(--paper), transparent 66%);
+}
+[data-theme="day"] .welcome-hero::after {
+  opacity: 0.56;
+}
+:is([data-theme="night"], [data-theme="highContrast"]) .welcome-hero::after {
+  background: linear-gradient(
+    90deg,
+    var(--paper) 10%,
+    color-mix(in srgb, var(--paper) 88%, transparent) 34%,
+    transparent 82%
+  );
+}
+.welcome-hero .welcome-width {
+  padding-block: 3.8rem 4.8rem;
+}
+.hero-kicker {
+  display: flex;
+  align-items: center;
+  gap: 0.95rem;
+  font:
+    bold 0.87rem Georgia,
+    serif;
+  color: var(--gold);
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+}
+.hero-kicker::before {
+  content: "";
+  width: 2.7rem;
+  height: 1px;
+  background: currentColor;
+}
+.welcome-hero h1 {
+  font: bold clamp(3.2rem, 4.85vw, 5.7rem) / 1.26 var(--serif);
+  margin: 1.15rem 0 1.3rem;
+  letter-spacing: 0.055em;
+}
+.welcome-hero p {
+  font-size: clamp(1.06rem, 1.31vw, 1.35rem);
+  line-height: 1.9;
+  max-width: min(21em, 44%);
+  margin: 0 0 2rem;
+  text-wrap: balance;
+}
+.welcome:lang(en) h1,
+.welcome:lang(ja) h1 {
+  letter-spacing: -0.025em;
+  font-size: clamp(2.25rem, 4.1vw, 4.5rem);
+}
+.hero-actions {
+  gap: 1rem;
+  justify-content: start;
+}
+.daily,
+.about {
+  scroll-margin-top: 80px;
+  text-align: center;
+}
+.daily {
+  background: var(--paper);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(2.2rem, 3.3vw, 4rem) 0 2rem;
+}
+.daily::before,
+.daily::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  width: clamp(135px, 17vw, 300px);
+  aspect-ratio: 1;
+  bottom: -20%;
+  background: url(/olive.webp) center / contain no-repeat;
+  mix-blend-mode: multiply;
+  opacity: 0.64;
+}
+.daily::before {
+  left: -4%;
+  transform: rotate(11deg);
+}
+.daily::after {
+  right: -5%;
+  transform: scaleX(-1) rotate(24deg);
+}
+:is([data-theme="night"], [data-theme="highContrast"]) .daily::before,
+:is([data-theme="night"], [data-theme="highContrast"]) .daily::after {
+  display: none;
+}
+.daily h2 {
+  color: var(--gold);
+  font: 600 1rem var(--serif);
+  gap: 0.6rem;
+  letter-spacing: 0.16em;
+  margin: 0;
+}
+.daily h2 svg {
+  width: 26px;
+}
+.daily h2::before,
+.daily h2::after {
+  content: "";
+  width: 48px;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.5;
+  margin: 0 0.5rem;
+}
+.verse-row {
+  width: min(72%, 980px);
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  gap: 1rem;
+  align-items: center;
+  margin: auto;
+}
+.verse-row button,
+.reflection .dismiss {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--lh-border);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.verse-row button:hover,
+.reflection .dismiss:hover {
+  background: var(--lh-accent-soft);
+}
+.welcome blockquote {
+  font: 600 clamp(1.4rem, 1.92vw, 2.2rem) / 1.65 var(--serif);
+  margin: 1.15rem auto 0.72rem;
+  text-wrap: balance;
+}
+.welcome cite {
+  font: 500 1rem var(--serif);
+  color: var(--lh-ink-muted);
+  letter-spacing: 0.06em;
+}
+.verse-actions {
+  gap: 1.7rem;
+  margin-top: 1rem;
+  flex-wrap: wrap;
+}
+.verse-actions button {
+  gap: 0.45rem;
+  min-height: 44px;
+  font-size: 0.9rem;
+  color: var(--pine);
+}
+.verse-actions .ui-icon {
+  width: 1rem;
+}
+.about {
+  border-top: 1px solid var(--lh-border);
+  padding: 3.5rem 0 5rem;
+}
+.about h2,
+.reflection h2 {
+  margin: 0 0 2.25rem;
+  font: bold 1.8rem var(--serif);
+}
+.about > div {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  text-align: left;
+}
+.about a {
+  padding: 1rem 12%;
+  line-height: 1.85;
+  color: var(--lh-ink-muted);
+}
+.about a + a {
+  border-left: 1px solid var(--lh-border);
+}
+.about h3 {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  color: var(--lh-ink);
+  font: 700 1.3rem var(--serif);
+  margin: 0.8rem 0;
+}
+.about a:hover h3 {
+  color: var(--gold);
+}
+.about a > .ui-icon {
+  color: var(--gold);
+  width: 2rem;
+  height: 2rem;
+}
+.reflection {
+  width: min(92%, 520px);
+  border: 0;
+  border-radius: 24px;
+  background: var(--paper);
+  color: inherit;
+  padding: 3.5rem 2rem 2.5rem;
+  text-align: center;
+}
+.reflection::backdrop {
+  background: #102d2bc4;
+  backdrop-filter: blur(7px);
+}
+.reflection .dismiss {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  border: 0;
+}
+.reflection p {
+  margin: 1.5rem auto;
+  line-height: 1.8;
+}
+.minute {
+  width: 7rem;
+  height: 7rem;
+  padding: 3px;
+  margin: auto;
+  border-radius: 100%;
+}
+.minute span {
+  display: grid;
+  place-items: center;
+  border-radius: 100%;
+  background: var(--paper);
+  height: 100%;
+  font:
+    2rem Georgia,
+    serif;
+}
+.reflection .welcome-button {
+  margin: auto;
+  min-width: 10rem;
+}
+.login-page {
+  isolation: isolate;
+}
+.login-page .login-atmosphere {
+  opacity: 0.84;
+}
+.login-card {
+  background: var(--paper);
+  padding: clamp(1.4rem, 4vw, 2.5rem);
+  border-radius: 24px;
+  width: min(100%, 29rem);
+  box-shadow: 0 20px 75px #26362c22;
+}
+.login-card .field {
+  display: grid;
+  gap: 0.45rem;
+  margin: 1rem 0;
+}
+.login-card .field input {
+  font-size: 1rem;
+  min-height: 48px;
+  width: 100%;
+  border: 1px solid var(--lh-border);
+  border-radius: 11px;
+  padding: 0.7rem;
+  color: var(--lh-ink);
+  background: var(--lh-bg-elevated);
+}
+.login-card .field small {
+  color: var(--lh-ink-muted);
+}
+.login-card .toolbar {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1.45rem;
+}
+.login-card .toolbar .btn.ghost {
+  box-shadow: none;
+  border: none;
+  background: transparent;
+}
+.password-wrap {
+  position: relative;
+}
+.login-card .password-wrap input {
+  padding-right: 3rem;
+}
+.password-wrap button {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 46px;
+  cursor: pointer;
+  color: inherit;
+  background: none;
+  border: 0;
+}
+@media (max-width: 1000px) {
+  .welcome-width {
+    width: 90%;
+  }
+  .welcome-bar nav {
+    gap: 1.1rem;
+  }
+  .welcome-tools {
+    gap: 0.9rem;
+  }
+  .welcome-hero::before {
+    background-position: 62% center;
+  }
+  .welcome-hero::after {
+    background: linear-gradient(90deg, var(--paper) 22%, transparent 69%);
+  }
+  .hero-actions .welcome-button {
+    padding-inline: 1.2rem;
+    font-size: 0.95rem;
+  }
+}
+@media (max-width: 850px) {
+  .welcome-bar nav {
+    display: none;
+  }
+  .welcome-hero::before {
+    background-position: 68% center;
+  }
+}
+@media (max-width: 720px) {
+  .welcome-bar > div {
+    height: 65px;
+    gap: 0.45rem;
+  }
+  .wordmark {
+    font-size: 1.28rem;
+    gap: 0.4rem;
+  }
+  .wordmark svg {
+    width: 32px;
+  }
+  .welcome-tools {
+    font-size: 0.87rem;
+    gap: 0.85rem;
+  }
+  .welcome-tools label {
+    gap: 0.25rem;
+  }
+  .welcome-tools label:first-child .ui-icon {
+    display: none;
+  }
+  .welcome-tools .welcome-button {
+    min-height: 36px;
+    padding: 0.4rem 1rem;
+    font-size: 0.9rem;
+  }
+  .welcome-hero {
+    min-height: 0;
+    text-align: center;
+    background: var(--paper);
+  }
+  .welcome-hero::before {
+    background-position: 86% center;
+    height: clamp(270px, 65vw, 375px);
+    top: auto;
+    mask-image: linear-gradient(transparent, black 36%);
+  }
+  .welcome-hero::after {
+    display: none;
+  }
+  .welcome-hero .welcome-width {
+    padding: 2rem 0 clamp(227px, 55vw, 322px);
+  }
+  .hero-kicker {
+    justify-content: center;
+    font-size: 0.7rem;
+  }
+  .hero-kicker::before {
+    display: none;
+  }
+  .welcome .welcome-hero h1 {
+    font-size: clamp(2.28rem, 10vw, 3.1rem);
+    margin: 0.7rem 0;
+  }
+  .welcome:lang(ja) .welcome-hero h1 {
+    font-size: 8vw;
+  }
+  .welcome-hero p {
+    margin: 0 auto 1.3rem;
+    font-size: 1rem;
+    max-width: 20em;
+  }
+  .hero-actions {
+    justify-content: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+  .hero-actions .welcome-button {
+    font-size: 0.9rem;
+    padding: 0.55rem 1rem;
+    min-height: 46px;
+    gap: 0.45rem;
+  }
+  .welcome .secondary {
+    background: var(--paper);
+  }
+  .daily {
+    padding-top: 2rem;
+  }
+  .verse-row {
+    width: 98%;
+    gap: 0.15rem;
+  }
+  .welcome blockquote {
+    font-size: 1.22rem;
+  }
+  .daily::before,
+  .daily::after {
+    opacity: 0.28;
+    bottom: -26%;
+  }
+  .about > div {
+    grid-template-columns: 1fr;
+  }
+  .about a {
+    padding: 1.35rem;
+  }
+  .about a + a {
+    border: 0;
+    border-top: 1px solid var(--lh-border);
+  }
+}
+@media (max-width: 390px) {
+  .welcome-tools {
+    gap: 0.55rem;
+  }
+  .wordmark {
+    font-size: 1.1rem;
+    letter-spacing: 0;
+  }
+  .hero-actions .welcome-button {
+    padding-inline: 0.72rem;
+  }
+  .welcome:lang(en) .hero-actions .ui-icon {
+    display: none;
+  }
+}
+@media (max-width: 430px) {
+  .welcome:lang(ja) .wordmark {
+    font-size: 1rem;
+    letter-spacing: 0;
+    gap: 0.25rem;
+  }
+  .welcome:lang(ja) .welcome-tools .welcome-button {
+    padding-inline: 0.6rem;
+    font-size: 0.82rem;
+  }
+  .welcome:lang(ja) .welcome-tools {
+    gap: 0.45rem;
+    font-size: 0.75rem;
+  }
+  .welcome:lang(ja) .wordmark svg {
+    width: 25px;
+  }
+}

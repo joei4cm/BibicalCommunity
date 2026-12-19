@@ -1,3 +1,5 @@
+import { readerHomePath } from "../lib/reader-place";
+import { Icon } from "../components/icons";
 import { useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -30,12 +32,10 @@ function authDevicePayload() {
 
 type Mode = "login" | "register";
 
-const DEFAULT_APP_PATH = "/app/bible/cuvs/john/1";
-
 /** Return path after login — only allow in-app routes (keeps ?verse= deep links). */
 function safeReturnPath(from: unknown): string {
-  if (typeof from !== "string" || !from.startsWith("/app/")) return DEFAULT_APP_PATH;
-  if (from.startsWith("/app/login")) return DEFAULT_APP_PATH;
+  if (typeof from !== "string" || !from.startsWith("/app/")) return readerHomePath();
+  if (from.startsWith("/app/login")) return readerHomePath();
   return from;
 }
 
@@ -50,6 +50,7 @@ export function LoginPage() {
   const returnTo = safeReturnPath((location.state as { from?: string } | null)?.from);
   const [mode, setMode] = useState<Mode>("login");
   const [handle, setHandle] = useState("");
+  const [visible, setVisible] = useState(false);
   const [password, setPassword] = useState("");
   const [nickname, setNickname] = useState("");
   const [serverUrl, setServerUrl] = useState(() => getApiBase() || DEFAULT_PROD_API_BASE);
@@ -113,7 +114,7 @@ export function LoginPage() {
       if (showServerField) applyServerUrl();
       const fields = readForm();
       if (!fields.handle || !fields.password) {
-        setMsg("auth.invalidCredentials");
+        setMsg("auth.missing");
         return;
       }
       const res = await api<{
@@ -157,8 +158,12 @@ export function LoginPage() {
     try {
       if (showServerField) applyServerUrl();
       const fields = readForm();
-      if (!fields.handle || fields.password.length < 10) {
-        setMsg("auth.invalidCredentials");
+      if (!/^[a-zA-Z0-9_一-鿿぀-ヿ]{3,32}$/.test(fields.handle)) {
+        setMsg("auth.handleHint");
+        return;
+      }
+      if (fields.password.length < 10 || fields.password.length > 128) {
+        setMsg("auth.passwordHint");
         return;
       }
       const nick = (fields.nickname || fields.handle).trim();
@@ -195,11 +200,9 @@ export function LoginPage() {
           <BrandMark className="login-brand-mark" />
           <span>{t("app.name")}</span>
         </p>
-        <h1 className="login-title">
-          {mode === "login" ? t("auth.login") : t("auth.register")}
-        </h1>
+        <h1 className="login-title">{mode === "login" ? t("auth.login") : t("auth.register")}</h1>
         <p className="login-support">
-          {sessionExpiredHint
+          {sessionExpiredHint && mode === "login"
             ? t("auth.sessionExpired")
             : mode === "login"
               ? t("auth.loginHint")
@@ -207,13 +210,14 @@ export function LoginPage() {
         </p>
         {msg ? (
           <p className="auth-status" role="status" data-testid="login-status">
-            {humanizeStatus(t, msg)}
+            {msg.startsWith("auth.") ? t(msg) : humanizeStatus(t, msg)}
           </p>
         ) : null}
         <form
           id="lh-login-form"
           onSubmit={(e) => {
             e.preventDefault();
+            if (busy) return;
             if (mode === "login") void onLogin();
             else void onRegister();
           }}
@@ -237,33 +241,52 @@ export function LoginPage() {
             </div>
           )}
           <div className="field">
-            <label htmlFor="lh-login-handle">{t("auth.handle")}</label>
+            <label htmlFor="lh-login-handle">
+              {t(mode === "login" ? "auth.identifier" : "auth.handle")}
+            </label>
             <input
               id="lh-login-handle"
               name="handle"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
               autoComplete="username"
               data-testid="login-handle"
               value={handle}
               onChange={(e) => setHandle(e.target.value)}
             />
+            {mode === "register" && <small>{t("auth.handleHint")}</small>}
           </div>
           <div className="field">
             <label htmlFor="lh-login-password">{t("auth.password")}</label>
-            <input
-              id="lh-login-password"
-              name="password"
-              type="password"
-              autoComplete={mode === "login" ? "current-password" : "new-password"}
-              data-testid="login-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
+            <div className="password-wrap">
+              <input
+                id="lh-login-password"
+                name="password"
+                required
+                type={visible ? "text" : "password"}
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                data-testid="login-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <button
+                type="button"
+                onClick={() => setVisible(!visible)}
+                aria-label={t(visible ? "auth.hide" : "auth.show")}
+              >
+                <Icon name={visible ? "eyeOff" : "eye"} />
+              </button>
+            </div>
+            {mode === "register" && <small>{t("auth.passwordHint")}</small>}
           </div>
           {mode === "register" && (
             <div className="field">
               <label htmlFor="lh-login-nickname">{t("me.nickname")}</label>
               <input
                 id="lh-login-nickname"
+                maxLength={64}
+                placeholder={t("auth.nicknameHint")}
                 name="nickname"
                 autoComplete="nickname"
                 data-testid="login-nickname"
@@ -282,6 +305,7 @@ export function LoginPage() {
               data-testid="login-switch-mode"
               disabled={busy}
               onClick={() => {
+                setVisible(false);
                 setMode((m) => (m === "login" ? "register" : "login"));
                 setMsg(null);
               }}

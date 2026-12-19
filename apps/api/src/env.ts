@@ -1,11 +1,20 @@
 export type Env = {
   DB: D1Database;
+  CALL_VAPID_PRIVATE?: string;
+  CALL_VAPID_PUBLIC?: string;
+  CALL_VAPID_CONTACT?: string;
+  CALL_FCM_SERVICE_ACCOUNT?: string;
+  CALL_APNS_TEAM?: string;
+  CALL_APNS_KEY_ID?: string;
+  CALL_APNS_KEY?: string;
+  CALL_APNS_SANDBOX?: string;
   /**
    * R2 media/corpus bucket. Optional only for temporary preview deploys
    * (`wrangler.temporary.toml`) where preview accounts cannot create R2.
    * Production and local wrangler.toml always bind MEDIA.
    */
   MEDIA?: R2Bucket;
+  CHAT_UPDATES?: DurableObjectNamespace;
   CALL_ROOM: DurableObjectNamespace;
   APP_NAME: string;
   ENVIRONMENT: string;

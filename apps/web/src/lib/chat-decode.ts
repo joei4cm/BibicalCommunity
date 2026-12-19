@@ -7,6 +7,7 @@ import { readPlainSync, writePlainSync } from "./chat-local";
 export async function decodeStoredChatMessage(opts: {
   conversationId: string;
   messageId: string;
+  expiresAt?: number | null;
   ratchetHeader: string;
   ciphertext: string;
   peerUserId: string | null;
@@ -15,7 +16,7 @@ export async function decodeStoredChatMessage(opts: {
   const cached = readPlainSync(opts.messageId);
   if (cached) return cached;
   const remember = (text: string) => {
-    if (text && text !== "[ciphertext]") writePlainSync(opts.messageId, text);
+    if (text && text !== "[ciphertext]") writePlainSync(opts.messageId, text, opts.expiresAt);
     return text;
   };
   try {
@@ -41,9 +42,7 @@ export async function decodeStoredChatMessage(opts: {
   } catch {
     try {
       const key = await deriveSessionKey(`lh-convo:${opts.conversationId}`);
-      return remember(
-        await decryptSessionPayload(key, opts.ratchetHeader, opts.ciphertext),
-      );
+      return remember(await decryptSessionPayload(key, opts.ratchetHeader, opts.ciphertext));
     } catch {
       return "[ciphertext]";
     }

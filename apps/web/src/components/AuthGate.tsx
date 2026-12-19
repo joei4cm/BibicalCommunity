@@ -7,13 +7,19 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const location = useLocation();
   const [token, setTokenState] = useState<string | null>(() => getToken());
 
+  const [expired, setExpired] = useState(false);
+
   useEffect(() => {
     const sync = () => setTokenState(getToken());
+    const lost = () => {
+      setExpired(true);
+      sync();
+    };
     sync();
-    window.addEventListener("lh:auth-lost", sync);
+    window.addEventListener("lh:auth-lost", lost);
     window.addEventListener("storage", sync);
     return () => {
-      window.removeEventListener("lh:auth-lost", sync);
+      window.removeEventListener("lh:auth-lost", lost);
       window.removeEventListener("storage", sync);
     };
   }, []);
@@ -23,7 +29,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     const from = `${location.pathname}${location.search}`;
     return (
       <Navigate
-        to="/app/login?reason=session_expired"
+        to={expired ? "/app/login?reason=session_expired" : "/app/login"}
         replace
         state={{ from }}
       />

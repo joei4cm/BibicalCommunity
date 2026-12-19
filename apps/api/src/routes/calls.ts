@@ -1,3 +1,4 @@
+import { mintCallId, pushConfig, pushTarget } from "../services/call-push";
 import { Hono } from "hono";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
@@ -18,11 +19,27 @@ import { enforceRateLimit } from "../services/rate-limit";
 
 export const callRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 
+callRoutes.get("/push", requireAuth, (c) => c.json(pushConfig(c.env)));
+callRoutes.post("/push", requireAuth, async (c) => {
+  const body = pushTarget.safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ error: "invalid_push_destination" }, 400);
+  const target = body.data;
+  if (!pushConfig(c.env)[target.kind]) return c.json({ error: "push_unavailable" }, 503);
+  const destination = await sha256Hex(target.kind === "web" ? target.endpoint : target.token);
+  await c.env.DB.prepare(
+    "INSERT OR REPLACE INTO call_push(session_id,destination,payload) VALUES(?,?,?)",
+  )
+    .bind(c.get("sessionId"), destination, JSON.stringify(target))
+    .run();
+  return c.json({ ok: true });
+});
+callRoutes.delete("/push", requireAuth, async (c) => {
+  await c.env.DB.prepare("DELETE FROM call_push WHERE session_id=?").bind(c.get("sessionId")).run();
+  return c.json({ ok: true });
+});
+
 const DEFAULT_TTL_SEC = 300;
-const DEFAULT_TURN_URIS = [
-  "stun:stun.cloudflare.com:3478",
-  "stun:stun.l.google.com:19302",
-];
+const DEFAULT_TURN_URIS = ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"];
 
 function parseTurnUris(raw: string | undefined): string[] {
   if (!raw) return DEFAULT_TURN_URIS;
@@ -213,6 +230,8 @@ callRoutes.get("/:callId/ws", async (c) => {
   const maxPeers = convo?.kind === "dm" ? 2 : 16;
 
   const callId = c.req.param("callId");
+  if (callId !== (await mintCallId(c.env, conversationId)))
+    return c.json({ error: "call_id_mismatch" }, 403);
   const id = c.env.CALL_ROOM.idFromName(callId);
   const stub = c.env.CALL_ROOM.get(id);
   const url = new URL(c.req.url);

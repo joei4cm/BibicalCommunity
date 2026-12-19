@@ -22,7 +22,7 @@ async function pingUpdates() {
   }
 }
 
-if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+if (import.meta.env.VITE_PACKAGED !== "1" && typeof window !== "undefined" && "serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     reloadOnce();
   });
