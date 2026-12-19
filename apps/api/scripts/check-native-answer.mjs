@@ -34,17 +34,22 @@ const room = (await api("chat/conversations", { kind: "dm", memberIds: [b.userId
 const { signalingPath } = await api("chat/calls", { conversationId: room }, a);
 const secret = randomBytes(32).toString("hex");
 const sha = (s) => createHash("sha256").update(s).digest("hex");
-await api(
-  "calls/push",
-  {
-    kind: "ios",
-    app: "shell",
-    token: sha(secret + "p"),
-    voipToken: sha(secret + "v"),
-    callKeyHash: sha(secret),
-  },
-  b,
-);
+const status = () => api("calls/push", undefined, b, "GET");
+const alert = { kind: "ios", app: "shell", token: sha(secret + "p"), callKeyHash: sha(secret) };
+assert.equal((await status()).registered, false);
+await api("calls/push", alert, b);
+assert.equal((await status()).systemCalls, null);
+const voipToken = sha(secret + "v");
+await api("calls/push", { ...alert, voipToken }, b, "PATCH");
+const ready = await status();
+assert.equal(ready.systemCalls, "ios");
+assert.equal(ready.notifyCalls, true);
+for (const value of [alert.token, voipToken, alert.callKeyHash])
+  assert.equal(JSON.stringify(ready).includes(value), false);
+assert.equal((await api("calls/push", undefined, a, "GET")).systemCalls, null);
+await api("me", { privacy: { notifyCalls: false } }, b, "PATCH");
+assert.equal((await status()).notifyCalls, false);
+await api("me", { privacy: { notifyCalls: true } }, b, "PATCH");
 function connect(path, key) {
   const ws = new WebSocket(origin.replace("http", "ws") + path, {
     headers: key ? { Authorization: "Call " + key } : {},
@@ -139,6 +144,9 @@ decline.close();
 next.emitFrame("ring");
 const final = (await other.read("ring")).expires;
 await api("calls/push", undefined, b, "DELETE");
+await api("calls/push", { ...alert, voipToken }, b, "PATCH");
+assert.equal((await status()).registered, false);
+assert.equal((await status()).systemCalls, null);
 await rejected(403, final);
 next.close();
 other.close();

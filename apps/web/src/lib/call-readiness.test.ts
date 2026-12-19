@@ -1,0 +1,44 @@
+import { it } from "node:test";
+import assert from "node:assert/strict";
+import { callReadiness, type PushSetup } from "./call-readiness";
+
+const device = { push: true, microphone: true };
+const server: PushSetup = { registered: true, android: true, ios: true, systemCalls: "ios" };
+
+it("separates package, account and server configuration from permission failures", () => {
+  assert.equal(callReadiness("ios", { push: false }, server, "denied"), "callBuildMissing");
+  assert.equal(
+    callReadiness("ios", device, { ...server, ios: false }, "granted"),
+    "callServerMissing",
+  );
+  assert.equal(
+    callReadiness("ios", device, { ...server, notifyCalls: false }, "granted"),
+    "callSaveFirst",
+  );
+  assert.equal(callReadiness("ios", device, server, "denied"), "notifyDenied");
+  assert.equal(callReadiness("ios", device, server, "prompt"), "callSetupNeeded");
+});
+
+it("does not equate ordinary push, another platform or an old API with system answering", () => {
+  for (const systemCalls of [undefined, null, "android"] as const)
+    assert.equal(
+      callReadiness("ios", device, { ...server, systemCalls }, "granted"),
+      "callAlertOnly",
+    );
+  assert.equal(callReadiness("ios", device, server, "granted"), "callSystemRegistered");
+  assert.equal(
+    callReadiness("ios", { ...device, microphone: false }, server, "granted"),
+    "callMicNeeded",
+  );
+});
+
+it("prioritizes a blocked Android channel over special full-screen permissions", () => {
+  const android = { ...server, systemCalls: "android" as const };
+  const limited = { ...device, fullScreen: false };
+  assert.equal(
+    callReadiness("android", { ...limited, blocked: true }, android, "granted"),
+    "notifyDenied",
+  );
+  assert.equal(callReadiness("android", limited, android, "granted"), "fullScreenDisabled");
+  assert.equal(callReadiness("android", device, android, "granted"), "callSystemRegistered");
+});

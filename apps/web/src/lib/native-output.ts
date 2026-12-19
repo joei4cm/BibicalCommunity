@@ -9,10 +9,11 @@ export type NativeAudio = {
     base: string;
     prompt: boolean;
   }): Promise<{ callKeyHash?: string; voipToken?: string }>;
-  callSettings?(): Promise<void>;
+  callSettings?(options: { target: "app" | "fullScreen" }): Promise<void>;
   disableCalls?(): Promise<void>;
   available(): Promise<{
     push: boolean;
+    microphone?: boolean;
     nativeCalls?: boolean;
     fullScreen?: boolean;
     environment?: "production" | "development";

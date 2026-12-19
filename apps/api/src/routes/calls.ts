@@ -21,10 +21,29 @@ import { enforceRateLimit } from "../services/rate-limit";
 export const callRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 
 callRoutes.get("/push", requireAuth, async (c) => {
-  const registered = await c.env.DB.prepare("SELECT 1 FROM call_push WHERE session_id=?")
-    .bind(c.get("sessionId"))
-    .first();
-  return c.json({ ...pushConfig(c.env), registered: !!registered });
+  const row = await c.env.DB.prepare(
+    `SELECT u.privacy_json AS privacy, p.payload
+     FROM users u LEFT JOIN call_push p ON p.session_id=? WHERE u.id=?`,
+  )
+    .bind(c.get("sessionId"), c.get("userId"))
+    .first<{ privacy: string; payload: string | null }>();
+  // Report only this session's delivery mode. Never return tokens or device credentials.
+  const target = row?.payload ? pushTarget.safeParse(JSON.parse(row.payload)).data : null;
+  const systemCalls =
+    target &&
+    target.kind !== "web" &&
+    target.app === "shell" &&
+    target.callKeyHash &&
+    (target.kind === "ios" ? target.voipToken : target.nativeCalls)
+      ? target.kind
+      : null;
+  c.header("Cache-Control", "no-store");
+  return c.json({
+    ...pushConfig(c.env),
+    registered: !!target,
+    notifyCalls: !!row && !!readPrivacy(row.privacy)?.notifyCalls,
+    systemCalls,
+  });
 });
 callRoutes.post("/push", requireAuth, async (c) => {
   const body = pushTarget.safeParse(await c.req.json().catch(() => null));
@@ -241,7 +260,8 @@ async function mintCloudflareTurnIce(
 // A device can answer only an outstanding invitation for its own opted-in DM.
 // No login bearer, caller identity or TURN password travels through push.
 callRoutes.get("/native/ws", async (c) => {
-  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.text("Expected websocket", 426);
+  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
+    return c.text("Expected websocket", 426);
   const room = c.req.query("conversationId") ?? "";
   const expires = Number(c.req.query("expires"));
   const key = c.req.header("authorization")?.match(/^Call ([a-f0-9]{64})$/)?.[1];

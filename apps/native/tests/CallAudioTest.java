@@ -30,6 +30,25 @@ public class CallAudioTest {
         @Override protected void notifyListeners(String name, JSObject data) {}
     };
 
+    @Test public void backgroundRegistrationNeverPromptsAndRequiresMicForSystemAnswer() {
+        JSObject[] reply = {null};
+        PluginCall setup = new PluginCall(null, "CallAudio", "test", "prepareCalls",
+                new JSObject().put("base", "https://example.invalid").put("prompt", false)) {
+            @Override public void resolve(JSObject data) { reply[0] = data; }
+        };
+        String mic = android.Manifest.permission.RECORD_AUDIO;
+        var shadow = shadowOf(RuntimeEnvironment.getApplication());
+        shadow.denyPermissions(mic);
+        audio.prepareCalls(setup);
+        assertFalse(reply[0].has("callKeyHash"));
+        shadow.grantPermissions(mic);
+        audio.prepareCalls(setup);
+        assertEquals(64, reply[0].getString("callKeyHash").length());
+        shadow.denyPermissions(mic);
+        audio.prepareCalls(setup);
+        assertFalse(reply[0].has("callKeyHash"));
+    }
+
     private static class Request extends PluginCall {
         String result;
         Request(boolean speaker, boolean automatic) {

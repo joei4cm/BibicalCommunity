@@ -4,11 +4,19 @@ import assert from "node:assert/strict";
 import { id } from "./local-chat-pair.mjs";
 
 export async function installBridge(page, platform) {
-  await page.route("**/v1/calls/push", (r) =>
-    r.fulfill({
-      json: r.request().method() === "GET" ? { [platform]: true, registered: false } : { ok: true },
-    }),
-  );
+  let current;
+  await page.route("**/v1/calls/push", (route) => {
+    const request = route.request();
+    const method = request.method();
+    if (method === "POST" || (method === "PATCH" && current)) current = request.postDataJSON();
+    if (method === "DELETE") current = undefined;
+    const registered = !!current;
+    const systemCalls =
+      current?.callKeyHash && (current.voipToken || current.nativeCalls) ? platform : null;
+    return route.fulfill({
+      json: method === "GET" ? { [platform]: true, registered, systemCalls } : { ok: true },
+    });
+  });
   await page.addInitScript((platform) => {
     localStorage.setItem("lh.apiBase", location.origin);
     if (platform === "android") window.androidBridge = {};
@@ -47,6 +55,7 @@ export async function installBridge(page, platform) {
         header("PushNotifications", [
           "getDeliveredNotifications",
           "removeDeliveredNotifications",
+          "checkPermissions",
           "requestPermissions",
           "register",
           "createChannel",
@@ -58,20 +67,24 @@ export async function installBridge(page, platform) {
         return nextId;
       },
       async nativePromise(_, method, options) {
+        if (method === "callSettings") state.target = options.target;
+        if (method === "prepareCalls" && state.noMic) return {};
         if (method === "prepareCalls")
           return {
             callKeyHash: "c".repeat(64),
-            ...(platform === "ios" ? { voipToken: "d".repeat(64) } : {}),
+            ...(platform === "ios" && !state.waitForToken ? { voipToken: "d".repeat(64) } : {}),
           };
         if (method === "available")
           return {
-            push: true,
+            push: !state.buildMissing,
+            microphone: !state.noMic,
             blocked: state.blocked,
             fullScreen: !state.lockScreenDisabled,
             lockScreenDisabled: state.lockScreenDisabled,
             ...(platform === "ios" ? { environment: "development" } : { nativeCalls: true }),
           };
-        if (method === "requestPermissions") return { receive: "granted" };
+        if (method === "requestPermissions" || method === "checkPermissions")
+          return { receive: "granted" };
         if (method === "createChannel") state.channel = options;
         if (method === "register") state.emit("registration", { value: "a".repeat(64) });
         if (method === "route") {
@@ -116,7 +129,11 @@ export async function deliverAlert(page) {
   await page.evaluate(() => {
     const s = window.shell;
     s.suspended = false;
-    const data = { kind: "incoming-call", conversationId: s.room, expires: String(Date.now() + 20000) };
+    const data = {
+      kind: "incoming-call",
+      conversationId: s.room,
+      expires: String(Date.now() + 20000),
+    };
     const tap = (data, actionId = "tap") =>
       s.emit("pushNotificationActionPerformed", { actionId, notification: { data } });
     tap({ ...data, expires: "1" });
@@ -156,7 +173,9 @@ export async function verifyRoutes(page, video) {
 }
 
 export async function verifyRegistration(page) {
-  const post = page.waitForRequest((r) => r.url().endsWith("/v1/calls/push") && r.method() === "POST");
+  const post = page.waitForRequest(
+    (r) => r.url().endsWith("/v1/calls/push") && r.method() === "POST",
+  );
   const permission = await page.evaluate(async () => {
     const { enableAlerts } = await import("/src/lib/call-alerts.ts");
     return enableAlerts(true);
@@ -183,6 +202,35 @@ export async function verifyRegistration(page) {
       assert.equal(registration.voipToken, "d".repeat(64));
     } else assert.equal(registration.nativeCalls, true);
   }
+  const setup = await page.evaluate(async () => {
+    const { enableAlerts, openCallSettings } = await import("/src/lib/call-alerts.ts");
+    const state = window.shell;
+    state.noMic = true;
+    const missing = await enableAlerts(true);
+    await openCallSettings("app");
+    state.noMic = false;
+    state.waitForToken = true;
+    const partial = await enableAlerts(true);
+    state.waitForToken = false;
+    if (window.Capacitor.getPlatform() === "ios") state.emit("voipChanged");
+    return [missing, state.target, partial];
+  });
+  assert.equal(setup[0], "callMicNeeded");
+  assert.equal(setup[1], "app");
+  assert.equal(
+    setup[2],
+    (await page.evaluate(() => window.Capacitor.getPlatform())) === "ios"
+      ? "callAlertOnly"
+      : "granted",
+  );
+  await page.waitForFunction(
+    async () => {
+      const { checkCallSetup } = await import("/src/lib/call-alerts.ts");
+      return (await checkCallSetup()) === "callSystemRegistered";
+    },
+    null,
+    { polling: 150 },
+  );
   const result = await page.evaluate(async () => {
     const { enableAlerts } = await import("/src/lib/call-alerts.ts");
     window.shell.blocked = true;

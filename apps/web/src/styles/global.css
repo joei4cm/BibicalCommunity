@@ -1253,6 +1253,21 @@ body:has(.app-folio) {
   max-width: 100%;
 }
 
+.me-page .call-alert-setup {
+  margin-block: 0.5rem 1rem;
+  padding: 0.85rem;
+  background: var(--lh-bg-elevated);
+  border-radius: 14px;
+  border: 1px solid var(--lh-border);
+}
+
+.me-page .call-alert-setup p {
+  margin: 0 0 0.65rem;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
 .me-page .check-row {
   align-items: flex-start;
   gap: 0.5rem;
