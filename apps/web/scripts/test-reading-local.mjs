@@ -72,10 +72,25 @@ try {
   ), 4);
   await p.waitForTimeout(1700);
   assert.deepEqual(readerRequests, []);
+  // Restore the network at the exact moment the last chapter changes.
   const resumed = historyWrite();
+  await tap("reader-bottom-next-chapter");
+  await p.waitForURL(base + "/app/bible/cuvs/john/5");
   await p.context().setOffline(false);
   assert.ok((await resumed).ok());
   assert.deepEqual(readerRequests, ["PUT /v1/me/vault/reader_place", "PUT /v1/me/vault/reader_history"]);
+  const saved = await p.evaluate(async () => {
+    const { api } = await import("/src/lib/api.ts");
+    const { decryptJson } = await import("/src/lib/note-crypto.ts");
+    async function read(kind) {
+      const { blob } = await api("/v1/me/vault/" + kind);
+      return decryptJson(blob.ciphertext, blob.iv, "vault:" + kind);
+    }
+    const place = await read("reader_place");
+    const history = await read("reader_history");
+    return [place.chapter, history.entries.map((entry) => entry.chapter)];
+  });
+  assert.deepEqual(saved, [5, [5, 4, 3, 2, 1]]);
   await p.goto(base + "/app/bible/cuvs/john/1");
   await verse(51).waitFor({ state: "attached" });
   await verse(3).tap();
