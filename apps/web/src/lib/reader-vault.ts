@@ -71,12 +71,14 @@ async function flush() {
 }
 
 export function watchReaderSync() {
-  const resume = () => void flush();
-  window.addEventListener("online", resume);
-  document.addEventListener("visibilitychange", resume);
+  // The online event can arrive between a route change and the corresponding
+  // React effect. Coalesce it with that last visit instead of sending stale data.
+  const visibility = () => (document.hidden ? void flush() : schedulePush());
+  window.addEventListener("online", schedulePush);
+  document.addEventListener("visibilitychange", visibility);
   return () => {
-    window.removeEventListener("online", resume);
-    document.removeEventListener("visibilitychange", resume);
+    window.removeEventListener("online", schedulePush);
+    document.removeEventListener("visibilitychange", visibility);
     window.clearTimeout(timer);
     pending = null;
   };
