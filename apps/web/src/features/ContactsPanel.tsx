@@ -1,3 +1,4 @@
+import { IconPlus, IconSearch } from "../components/icons";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, getToken } from "../lib/api";
@@ -52,7 +53,8 @@ export function ContactsPanel({
   onOpenChat: (userId: string) => void;
   onBadgesMaybeChanged?: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const [search, setSearch] = useState("");
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [incoming, setIncoming] = useState<FriendReq[]>([]);
   const [outgoing, setOutgoing] = useState<FriendReq[]>([]);
@@ -98,6 +100,7 @@ export function ContactsPanel({
           source: "friend" as const,
         })),
       );
+      setListHydrated(true);
       setNote(null);
 
       try {
@@ -119,11 +122,16 @@ export function ContactsPanel({
 
   const visible = useMemo(() => {
     const list = filter === "friends" ? contacts.filter((c) => c.source === "friend") : contacts;
-    return [...list].sort((a, b) => labelOf(a).localeCompare(labelOf(b), "zh"));
-  }, [contacts, filter]);
+    const q = search.trim().toLowerCase();
+    return list
+      .filter(
+        (c) => !q || [c.nickname, c.uid, ...c.groupNames].some((v) => v?.toLowerCase().includes(q)),
+      )
+      .sort((a, b) => labelOf(a).localeCompare(labelOf(b), i18n.language));
+  }, [contacts, filter, search, i18n.language]);
 
   async function sendRequest() {
-    if (!query.trim()) return;
+    if (busy || !query.trim()) return;
     setBusy(true);
     try {
       await api("/v1/friends/request", {
@@ -132,8 +140,8 @@ export function ContactsPanel({
       });
       setQuery("");
       setSheetOpen(false);
-      setNote("friend_request_sent");
       await refresh();
+      setNote("friend_request_sent");
     } catch (e) {
       setNote(e instanceof Error ? e.message : "error");
     } finally {
@@ -170,7 +178,25 @@ export function ContactsPanel({
 
   return (
     <div className="contacts-panel" data-testid="comms-contacts">
-      {showNote && <p className="muted im-note">{humanizeStatus(t, note)}</p>}
+      <div className="im-list-head">
+        <h2 className="im-list-title">{t("comms.contacts")}</h2>
+        <button
+          type="button"
+          className="comms-action"
+          data-testid="contacts-add-open"
+          onClick={() => {
+            setNote(null);
+            setSheetOpen(true);
+          }}
+        >
+          <IconPlus /> {t("comms.addFriend")}
+        </button>
+      </div>
+      {!sheetOpen && showNote && (
+        <p role="status" className="muted im-note">
+          {humanizeStatus(t, note)}
+        </p>
+      )}
 
       {incoming.length > 0 && (
         <div className="contacts-incoming" data-testid="contacts-incoming">
@@ -215,9 +241,20 @@ export function ContactsPanel({
         <CommsLoadError testId="contacts-list-error" onRetry={() => void refresh()} />
       ) : (
         <>
-          <div className="manage-subtabs" role="tablist">
+          <label className="im-search">
+            <IconSearch className="im-search-icon" />
+            <input
+              type="search"
+              value={search}
+              placeholder={t("comms.findContact")}
+              aria-label={t("comms.findContact")}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+          <div className="manage-subtabs" role="group">
             <button
               type="button"
+              aria-pressed={filter === "all"}
               className={`manage-subtab${filter === "all" ? " is-active" : ""}`}
               onClick={() => setFilter("all")}
             >
@@ -225,6 +262,7 @@ export function ContactsPanel({
             </button>
             <button
               type="button"
+              aria-pressed={filter === "friends"}
               className={`manage-subtab${filter === "friends" ? " is-active" : ""}`}
               onClick={() => setFilter("friends")}
             >
@@ -261,8 +299,14 @@ export function ContactsPanel({
             )}
             {listHydrated && visible.length === 0 && (
               <li className="comms-empty" data-testid="contacts-list-empty">
-                <strong>{t("comms.contactsEmpty")}</strong>
-                <p className="muted">{t("comms.contactsEmptyHint")}</p>
+                <strong>{t(search.trim() ? "chat.noMatch" : "comms.contactsEmpty")}</strong>
+                {search.trim() ? (
+                  <button type="button" className="im-note-action" onClick={() => setSearch("")}>
+                    {t("chat.clearSearch")}
+                  </button>
+                ) : (
+                  <p className="muted">{t("comms.contactsEmptyHint")}</p>
+                )}
               </li>
             )}
             {visible.map((c) => {
@@ -313,16 +357,6 @@ export function ContactsPanel({
               {t("comms.outgoingPending", { count: outgoing.length })}
             </p>
           )}
-
-          <button
-            type="button"
-            className="comms-fab"
-            data-testid="contacts-add-open"
-            aria-label={t("comms.addFriend")}
-            onClick={() => setSheetOpen(true)}
-          >
-            +
-          </button>
         </>
       )}
 
@@ -345,14 +379,28 @@ export function ContactsPanel({
               </div>
               <p className="muted">{t("comms.addFriendHint")}</p>
               <div className="field">
-                <label>{t("comms.addFriendQuery")}</label>
+                <label htmlFor="new-friend">{t("comms.addFriendQuery")}</label>
                 <input
+                  id="new-friend"
+                  autoFocus
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) void sendRequest();
+                    if (e.key === "Escape") setSheetOpen(false);
+                  }}
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => {
+                    setNote(null);
+                    setQuery(e.target.value);
+                  }}
                   placeholder={t("comms.addFriendPlaceholder")}
                   data-testid="contacts-add-input"
                 />
               </div>
+              {note && (
+                <p role="alert" className="auth-status">
+                  {humanizeStatus(t, note)}
+                </p>
+              )}
               <button
                 type="button"
                 className="btn"

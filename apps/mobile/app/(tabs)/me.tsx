@@ -249,6 +249,8 @@ export default function MeScreen() {
   }
 
   async function signOut() {
+    void api("/v1/auth/logout",{method:"POST",body:"{}"}).catch(()=>{});
+    await AsyncStorage.removeItem("lh.callPush").catch(()=>{});
     await setToken(null);
     setProfile(null);
     setPassword("");

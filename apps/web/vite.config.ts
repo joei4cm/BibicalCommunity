@@ -31,6 +31,7 @@ function resolveAppVersion(): string {
 }
 
 const appVersion = resolveAppVersion();
+const packaged = process.env.VITE_PACKAGED === "1";
 
 export default defineConfig({
   define: {
@@ -56,9 +57,25 @@ export default defineConfig({
     exclude: ["@signalapp/libsignal-client"],
     include: ["@noble/curves"],
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // Keep the framework cacheable across changes to pages and translations.
+        manualChunks: { react: ["react", "react-dom/client", "react-router-dom"] },
+      },
+    },
+  },
   plugins: [
     react(),
+    packaged && {
+      name: "packaged-system-fonts",
+      transformIndexHtml(html) {
+        // A native launch should not block on third-party font stylesheets.
+        return html.replace(/<link\s[^>]*href="https:\/\/[^"]+"[^>]*>/g, "");
+      },
+    },
     VitePWA({
+      disable: packaged,
       registerType: "autoUpdate",
       includeAssets: ["icon.svg", "icons/*.png"],
       manifest: {
@@ -104,9 +121,21 @@ export default defineConfig({
         ],
       },
       workbox: {
+        importScripts: ["/call-push.js"],
         navigateFallback: "/index.html",
-        globPatterns: ["**/*.{js,css,html,svg,png,ico,woff2}"],
+        globPatterns: ["**/*.{js,css,html,svg,png,webp,ico,woff2}", "corpus/*.pack", "corpus/NOTICE.txt", "study/mhcc-zh/**/*.json"],
         runtimeCaching: [
+          {
+            // Dictionaries are large. Cache on first use, independently of the app install.
+            urlPattern: ({ url, sameOrigin }: { url: URL; sameOrigin: boolean }) =>
+              sameOrigin && /^\/study\/[^/]+\.json$/.test(url.pathname),
+            handler: "StaleWhileRevalidate",
+            options: {
+              cacheName: "lh-study-local",
+              cacheableResponse: { statuses: [200] },
+              expiration: { maxEntries: 8 },
+            },
+          },
           {
             // Public bible JSON (Workers or same-origin proxy) — keep on device.
             urlPattern: ({ url }: { url: URL }) =>

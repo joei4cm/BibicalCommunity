@@ -50,8 +50,11 @@ require_line 'migrations_dir\s*=\s*"migrations"' 'D1 migrations_dir'
 require_line 'binding\s*=\s*"MEDIA"' 'R2 binding MEDIA'
 require_line 'bucket_name\s*=' 'R2 bucket_name set'
 require_line 'name\s*=\s*"CALL_ROOM"' 'Durable Object binding CALL_ROOM'
+require_line 'name\s*=\s*"CHAT_UPDATES"' 'Durable Object binding CHAT_UPDATES'
 require_line 'class_name\s*=\s*"CallRoomDO"' 'CallRoomDO class binding'
+require_line 'class_name\s*=\s*"ChatUpdatesDO"' 'ChatUpdatesDO class binding'
 require_line 'new_sqlite_classes\s*=\s*\["CallRoomDO"\]' 'DO migration registers CallRoomDO (sqlite / free plan)'
+require_line 'new_sqlite_classes\s*=\s*\["ChatUpdatesDO"\]' 'DO migration registers ChatUpdatesDO (sqlite / free plan)'
 
 # Production vars / secret documentation
 require_line 'ENVIRONMENT\s*=\s*"production"' 'ENVIRONMENT=production'
@@ -180,6 +183,7 @@ cat <<'EOF'
   [ ] bash scripts/seed-r2-chapters.sh https://<worker-host>
   Note: sessions are opaque Bearer tokens hashed in D1 — no JWT_SECRET to set.
   Note: CALL_ROOM DO class CallRoomDO is registered via [[migrations]] tag v1.
+  Note: CHAT_UPDATES DO class ChatUpdatesDO is registered via [[migrations]] tag v2.
 EOF
 
 echo

@@ -2,18 +2,17 @@
 
 Capacitor wrapper around `apps/web/dist`. Bundle id: `app.logoshome.shell`.
 
+Follow the [shared build instructions](../../docs/apps-ci.md), then run on the corresponding host.
+
 ```bash
-pnpm --filter @logoshome/web build
 cd apps/native
-npm install
-npm run sync:web
-npx cap add android   # once
-npx cap add ios       # once, on macOS
-npm run patch:android # WebView: no pinch-zoom / overscroll rubber-band
-npm run build:android # sync + patch + debug APK
+npm ci
+npm test
+npm run build:android
+npm run build:ios
 ```
 
-CI (`.github/workflows/package.yml`) generates Android debug APK and an iOS **simulator** archive on every `main` push / tag. After `cap add` / `cap sync`, it runs `npm run patch:android` so the APK locks zoom and overscroll.
+For IDE development use `npm run sync:android` or `npm run sync:ios` before opening the project. Each command creates a missing platform and reapplies icons, version, permissions and the call audio plugin after syncing. Keep changes in the scripts and bridges because CI starts from a clean checkout.
 
 ## iOS device / TestFlight (personal Apple Developer)
 
@@ -24,8 +23,8 @@ For overseas **individual** Developer Program → TestFlight / App Store, follow
 Short path on a Mac:
 
 ```bash
-pnpm --filter @logoshome/web build
-cd apps/native && npm run sync:web && npx cap sync ios && npx cap open ios
+VITE_PACKAGED=1 pnpm --filter @logoshome/web build
+cd apps/native && npm ci && npm run sync:ios && npx cap open ios
 ```
 
 Then Archive → Upload to App Store Connect (signing with your personal team).
@@ -41,3 +40,5 @@ The Capacitor Android shell checks
 - Override repo with `VITE_GITHUB_REPO=owner/name` at web build time
 
 Installing the downloaded APK still requires the user to allow “install unknown apps” for the browser/file manager on their device.
+
+See [mobile call setup and device tests](../../docs/mobile-calls.md) for Android FCM, iOS signing and audio routing.

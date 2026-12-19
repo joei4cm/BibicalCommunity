@@ -9,7 +9,10 @@
  */
 import { isCallSignalType } from "@logoshome/shared";
 
-type SessionMeta = { userId: string };
+import type { Env } from "../env";
+import { notifyCall } from "../services/call-push";
+
+type SessionMeta = { userId: string; conversationId: string; active: boolean };
 
 type BufferedInvite = {
   ring?: string;
@@ -19,7 +22,7 @@ type BufferedInvite = {
   at: number;
 };
 
-const BUFFER_TTL_MS = 60_000;
+const BUFFER_TTL_MS = 28_000;
 const MAX_BUFFERED_ICE = 64;
 const DEFAULT_MAX_PEERS = 16;
 
@@ -27,7 +30,20 @@ export class CallRoomDO implements DurableObject {
   private sessions = new Map<WebSocket, SessionMeta>();
   private buffered: BufferedInvite | null = null;
 
-  constructor(private state: DurableObjectState) {}
+  private grace = new Map<string, ReturnType<typeof setTimeout>>();
+  private expiry?: ReturnType<typeof setTimeout>;
+  private ended = false;
+
+  constructor(
+    private state: DurableObjectState,
+    private env: Env,
+  ) {
+    // A hibernated room wakes with live sockets but an empty JS heap.
+    for (const ws of state.getWebSockets()) {
+      const meta = ws.deserializeAttachment() as SessionMeta | null;
+      if (meta?.userId) this.sessions.set(ws, meta);
+    }
+  }
 
   private openPeers(): WebSocket[] {
     return [...this.sessions.keys()].filter((ws) => ws.readyState === WebSocket.OPEN);
@@ -43,6 +59,8 @@ export class CallRoomDO implements DurableObject {
       if (meta.userId !== userId) continue;
       this.sessions.delete(ws);
       try {
+        if (!meta.active && this.buffered && this.buffered.from !== userId)
+          ws.send('{"type":"hangup","reason":"answered-elsewhere"}');
         ws.close(1000, "replaced");
       } catch {
         /* already closed */
@@ -51,20 +69,30 @@ export class CallRoomDO implements DurableObject {
   }
 
   private clearBuffer() {
+    clearTimeout(this.expiry ?? null);
     this.buffered = null;
+  }
+
+  private end() {
+    this.clearBuffer();
+    this.ended = true;
+    for (const timer of this.grace.values()) clearTimeout(timer);
+    this.grace.clear();
+    // Keep the terminal state available to a temporarily offline participant.
+    this.expiry = setTimeout(() => {
+      this.ended = false;
+    }, 26000);
   }
 
   private pruneBuffer() {
     if (this.buffered && Date.now() - this.buffered.at > BUFFER_TTL_MS) {
-      this.buffered = null;
+      this.end();
     }
   }
 
   private ensureBuffer(fromUserId: string): BufferedInvite {
     if (!this.buffered || this.buffered.from !== fromUserId) {
       this.buffered = { ice: [], from: fromUserId, at: Date.now() };
-    } else {
-      this.buffered.at = Date.now();
     }
     return this.buffered;
   }
@@ -77,33 +105,57 @@ export class CallRoomDO implements DurableObject {
       fromWs.send(JSON.stringify({ type: "error", error: "invalid_json" }));
       return;
     }
+    const session = this.sessions.get(fromWs);
+    if (!session || !payload || typeof payload !== "object") return;
     const type = payload.type;
+    if (type === "ping") {
+      fromWs.send('{"type":"pong"}');
+      return;
+    }
     if (!isCallSignalType(type)) {
       fromWs.send(JSON.stringify({ type: "error", error: "invalid_type" }));
       return;
     }
 
+    if (!session.active && type !== "hangup") return;
+    if (!session.active && (!this.buffered || this.buffered.from === session.userId)) return;
     const from = fromUserId ?? "anonymous";
     const stamped = JSON.stringify({ ...payload, from: fromUserId });
 
-    if (type === "ring" || type === "offer") {
+    if (type === "ring") {
+      if (this.buffered?.ring) return;
+      for (const timer of this.grace.values()) clearTimeout(timer);
+      this.grace.clear();
+      this.ended = false;
+      this.clearBuffer();
       const buf = this.ensureBuffer(from);
-      if (type === "ring") buf.ring = stamped;
-      if (type === "offer") {
-        buf.offer = stamped;
-        // Fresh SDP → prior trickle ICE no longer applies.
-        buf.ice = [];
-      }
-    } else if (type === "ice") {
-      const buf = this.ensureBuffer(from);
-      if (buf.ice.length < MAX_BUFFERED_ICE) buf.ice.push(stamped);
-    } else if (type === "hangup" || type === "answer") {
-      // Answer / hangup ends the pending inbound invite.
+      const expires = buf.at + BUFFER_TTL_MS;
+      buf.ring = JSON.stringify({ ...payload, from, expires });
+      // A live, bounded timer keeps the pending invite in memory across idle
+      // socket periods. Never write SDP or ICE to persistent storage.
+      this.expiry = setTimeout(() => {
+        if (this.buffered !== buf) return;
+        this.end();
+        for (const peer of this.openPeers()) peer.send('{"type":"hangup","reason":"expired"}');
+      }, BUFFER_TTL_MS);
+      this.state.waitUntil(
+        notifyCall(this.env, session.conversationId, from, expires).catch(() => {
+          console.warn("Call notification unavailable");
+        }),
+      );
+    } else if (type === "offer" && this.buffered?.from === from) {
+      this.buffered.offer = stamped;
+      this.buffered.ice = [];
+    } else if (type === "ice" && this.buffered?.from === from) {
+      if (this.buffered.ice.length < MAX_BUFFERED_ICE) this.buffered.ice.push(stamped);
+    } else if (type === "hangup") {
+      this.end();
+    } else if (type === "answer") {
       this.clearBuffer();
     }
 
     for (const peer of this.openPeers()) {
-      if (peer !== fromWs) peer.send(stamped);
+      if (peer !== fromWs) peer.send(type === "ring" ? this.buffered!.ring! : stamped);
     }
   }
 
@@ -119,21 +171,44 @@ export class CallRoomDO implements DurableObject {
         Number.isFinite(maxRaw) && maxRaw > 0 ? Math.min(Math.floor(maxRaw), 32) : DEFAULT_MAX_PEERS;
       // DM rooms use maxPeers=2 (caller + callee). Counting sockets (not users) made
       // Accept fail with room_full while the callee's listen WS was still open.
-      this.dropUserSockets(userId);
-      if (this.uniqueUserIds().size >= maxPeers) {
+      const active = url.searchParams.get("listen") !== "1";
+      const resume = active && url.searchParams.get("resume") === "1";
+      if (
+        !active &&
+        (this.grace.has(userId) ||
+          [...this.sessions.values()].some((m) => m.userId === userId && m.active))
+      ) {
+        return Response.json({ error: "already_in_call" }, { status: 409 });
+      }
+      if (active) {
+        clearTimeout(this.grace.get(userId) ?? null);
+        this.grace.delete(userId);
+      }
+      // Let a phone and a desktop both listen without continually evicting
+      // each other. Only an actual answer may take ownership of the call.
+      if (active) this.dropUserSockets(userId);
+      else if ([...this.sessions.values()].filter((s) => s.userId === userId).length >= 8)
+        return Response.json({ error: "listener_limit" }, { status: 429 });
+      if (!this.uniqueUserIds().has(userId) && this.uniqueUserIds().size >= maxPeers) {
         return Response.json({ error: "room_full", maxPeers }, { status: 403 });
       }
       this.state.acceptWebSocket(server);
-      this.sessions.set(server, { userId });
+      const meta = { userId, active, conversationId: url.searchParams.get("conversationId") ?? "" };
+      server.serializeAttachment(meta);
+      this.sessions.set(server, meta);
+      if (resume && this.ended) {
+        server.send('{"type":"hangup"}');
+        return new Response(null, { status: 101, webSocket: client });
+      }
       this.pruneBuffer();
 
       const peers = this.uniqueUserIds().size;
-      server.send(JSON.stringify({ type: "joined", userId, peers, maxPeers }));
+      server.send(JSON.stringify({ type: "joined", userId, peers, maxPeers, resume }));
 
       // Notify existing peers so the caller can re-offer if the first offer was missed.
-      const peerJoined = JSON.stringify({ type: "peer-joined", userId, peers });
+      const peerJoined = JSON.stringify({ type: "peer-joined", userId, peers, resume });
       for (const peer of this.openPeers()) {
-        if (peer !== server) peer.send(peerJoined);
+        if (peer !== server && this.sessions.get(peer)?.userId !== userId) peer.send(peerJoined);
       }
 
       // Replay buffered invite to the late joiner (accept after listen teardown).
@@ -164,36 +239,30 @@ export class CallRoomDO implements DurableObject {
 
   async webSocketClose(ws: WebSocket, code: number, reason: string, _wasClean: boolean) {
     const meta = this.sessions.get(ws);
+    try {
+      ws.close(1000, "closed");
+    } catch {
+      /* transport already lost */
+    }
     this.sessions.delete(ws);
-    if (this.sessions.size === 0) {
-      this.clearBuffer();
-      return;
-    }
-    // Listen → Accept replaces the same user's socket — must not hang up the peer.
-    if (reason === "replaced") return;
-    const userId = meta?.userId;
-    if (userId && [...this.sessions.values()].some((s) => s.userId === userId)) {
-      return;
-    }
-    // Pending inbound invite + callee listen drop: allow reconnect (don't cancel ring).
-    // Hang up when the caller abandons, or when the call was already answered (buffer cleared).
-    const callerAbandoned = Boolean(userId && this.buffered?.from === userId);
-    const midCall = this.buffered === null;
-    if (!callerAbandoned && !midCall) return;
-
-    const hangup = JSON.stringify({
-      type: "hangup",
-      from: userId,
-      reason: "peer-disconnect",
-      code,
-    });
-    for (const peer of this.openPeers()) {
-      try {
-        peer.send(hangup);
-      } catch {
-        /* peer already closed */
-      }
-    }
-    this.clearBuffer();
+    if (!meta?.active || reason === "replaced" || this.ended) return;
+    const { userId } = meta;
+    if ([...this.sessions.values()].some((s) => s.userId === userId)) return;
+    // A transport drop is not an explicit decline. Allow either peer to
+    // rejoin, including simultaneous Wi-Fi handovers.
+    clearTimeout(this.grace.get(userId) ?? null);
+    this.grace.set(
+      userId,
+      setTimeout(() => {
+        this.end();
+        const hangup = JSON.stringify({
+          type: "hangup",
+          from: userId,
+          reason: "peer-disconnect",
+          code,
+        });
+        for (const peer of this.openPeers()) peer.send(hangup);
+      }, 25000),
+    );
   }
 }

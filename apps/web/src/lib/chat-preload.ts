@@ -28,6 +28,7 @@ async function decryptCachedThreads(): Promise<void> {
     let previewAt = 0;
     for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
       const message = thread.messages[i]!;
+      if (message.expiresAt != null) continue;
       let text = readPlainSync(message.id);
       if (!text && budget > 0) {
         budget -= 1;

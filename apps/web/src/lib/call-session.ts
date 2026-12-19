@@ -1,3 +1,4 @@
+import { CallLink, iceRecovery, recoveryVideo } from "@logoshome/shared";
 import {
   attachLocalMedia,
   createOffer,
@@ -13,7 +14,7 @@ import {
 export type CallSession = {
   pc: RTCPeerConnection;
   localStream: MediaStream;
-  channel: WebSocket | ReturnType<typeof openSignalingChannel>;
+  channel: CallLink | ReturnType<typeof openSignalingChannel>;
   /** Renegotiate after screen capture and send `screen-offer` on the signaling channel. */
   sendScreenOffer: () => Promise<void>;
   /** Notify peer that screen share ended (no SDP). */
@@ -23,10 +24,7 @@ export type CallSession = {
   close: () => void;
 };
 
-function sendOnChannel(
-  channel: WebSocket | ReturnType<typeof openSignalingChannel>,
-  msg: object,
-) {
+function sendOnChannel(channel: CallLink | ReturnType<typeof openSignalingChannel>, msg: object) {
   const raw = JSON.stringify(msg);
   if (channel instanceof WebSocket) {
     if (channel.readyState === WebSocket.OPEN) channel.send(raw);
@@ -41,6 +39,7 @@ function parseSignal(data: unknown): {
   sdp?: string;
   candidate?: RTCIceCandidateInit | null;
   peers?: number;
+  resume?: boolean;
 } {
   if (typeof data === "string") {
     try {
@@ -49,6 +48,7 @@ function parseSignal(data: unknown): {
         sdp?: string;
         candidate?: RTCIceCandidateInit | null;
         peers?: number;
+        resume?: boolean;
       };
     } catch {
       return {};
@@ -60,6 +60,7 @@ function parseSignal(data: unknown): {
       sdp?: string;
       candidate?: RTCIceCandidateInit | null;
       peers?: number;
+      resume?: boolean;
     };
   }
   return {};
@@ -72,9 +73,11 @@ const REOFFER_DEBOUNCE_MS = 1_600;
 export async function startCallSession(opts: {
   wsUrl: string | null;
   iceServers: RTCIceServer[];
+  refreshIce?: () => Promise<RTCIceServer[]>;
   /** caller sends offer; callee waits for remote offer then answers. */
   role?: "caller" | "callee";
   video?: boolean;
+  inviteId?: string;
   /** Offer SDP already received on a listen socket (applied after media attach). */
   initialOfferSdp?: string | null;
   /** Trickle ICE collected on the listen socket before Accept. */
@@ -87,18 +90,39 @@ export async function startCallSession(opts: {
   onRemoteStream?: (stream: MediaStream) => void;
   onNote?: (msg: string) => void;
 }): Promise<CallSession> {
-  const channel = openSignalingChannel(opts.wsUrl);
   const sendSignal = (msg: SignalingMessage | object) => sendOnChannel(channel, msg);
   const role = opts.role ?? "caller";
 
   /** When answering a screen-offer, reply with screen-answer (not plain answer). */
   let answerAsScreen = false;
+  let credentialsAt = Date.now();
+  async function refreshIce() {
+    if (!opts.refreshIce || Date.now() - credentialsAt < 240000) return;
+    const iceServers = await opts.refreshIce();
+    if (!closed) {
+      pc.setConfiguration({ iceServers });
+      credentialsAt = Date.now();
+    }
+  }
+  const quality = recoveryVideo(() => pc.getSenders().find((sender) => sender.track?.kind === "video"));
   let gotRemoteAnswer = false;
+  const recovery = iceRecovery(async () => {
+    if (closed || role !== "caller" || !gotRemoteAnswer || reofferInFlight) return;
+    reofferInFlight = true;
+    try {
+      await refreshIce();
+      if (closed) return;
+      const offer = await pc.createOffer({ iceRestart: true });
+      if (closed) return;
+      await pc.setLocalDescription(offer);
+      if (!closed) callbacks.onLocalDescription?.(offer);
+    } finally {
+      reofferInFlight = false;
+    }
+  });
   let reofferInFlight = false;
   let hangupSent = false;
 
-  let iceRestartInFlight = false;
-  let iceRestartTimer: ReturnType<typeof setTimeout> | null = null;
   let reofferTimer: ReturnType<typeof setTimeout> | null = null;
   let pc!: RTCPeerConnection;
   /** ICE that arrived before remote description was set. */
@@ -116,36 +140,11 @@ export async function startCallSession(opts: {
     }
   };
 
-  const tryIceRestart = (reason: string) => {
-    if (
-      role !== "caller" ||
-      !gotRemoteAnswer ||
-      iceRestartInFlight ||
-      !pc ||
-      typeof pc.restartIce !== "function"
-    ) {
-      return;
-    }
-    iceRestartInFlight = true;
-    void (async () => {
-      try {
-        pc.restartIce();
-        await createOffer(pc, callbacks);
-        opts.onNote?.(`ice-restart:${reason}`);
-      } catch (e) {
-        opts.onNote?.(
-          e instanceof Error ? `ice-restart-failed:${e.message}` : "ice-restart-failed",
-        );
-      } finally {
-        iceRestartInFlight = false;
-      }
-    })();
-  };
-
+  const remoteTracks = new Map<string, MediaStreamTrack>();
   const callbacks: PeerCallbacks = {
     onLocalDescription: (desc) => {
       if (desc.type === "offer") {
-        sendSignal({ type: "offer", sdp: desc.sdp ?? "" });
+        sendSignal({ type: "offer", inviteId: opts.inviteId, sdp: desc.sdp ?? "" });
       } else if (desc.type === "answer") {
         if (answerAsScreen) {
           sendSignal({ type: "screen-answer", sdp: desc.sdp ?? "" });
@@ -157,27 +156,16 @@ export async function startCallSession(opts: {
     },
     onIceCandidate: (cand) => sendSignal({ type: "ice", candidate: cand?.toJSON() ?? null }),
     onTrack: (ev) => {
-      const stream = ev.streams[0] ?? new MediaStream([ev.track]);
-      opts.onRemoteStream?.(stream);
+      // Some mobile stacks deliver separate streamless audio and video tracks.
+      // Keep both and notify React even when the browser reuses its stream.
+      for (const track of [...(ev.streams[0]?.getTracks() ?? []), ev.track])
+        remoteTracks.set(track.kind, track);
+      opts.onRemoteStream?.(new MediaStream([...remoteTracks.values()]));
     },
     onConnectionStateChange: (state) => {
       opts.onNote?.(`pc:${state}`);
-      if (iceRestartTimer) {
-        clearTimeout(iceRestartTimer);
-        iceRestartTimer = null;
-      }
-      // Recover from transient NAT / Wi-Fi flips during beta calls.
-      // `disconnected` often recovers on its own — debounce; `failed` restarts immediately.
-      if (state === "failed") {
-        tryIceRestart("failed");
-      } else if (state === "disconnected") {
-        iceRestartTimer = setTimeout(() => {
-          iceRestartTimer = null;
-          if (pc.connectionState === "disconnected" || pc.connectionState === "failed") {
-            tryIceRestart("disconnected");
-          }
-        }, 2_000);
-      }
+      if (state === "connected") recovery.stop();
+      else if (state === "disconnected" || state === "failed") recovery.schedule(state);
     },
   };
 
@@ -189,21 +177,30 @@ export async function startCallSession(opts: {
       video: opts.video ?? false,
     },
     opts.existingLocalStream ?? undefined,
-  );
+  ).catch((error) => {
+    pc.close();
+    throw error;
+  });
+
+  const channel = opts.wsUrl ? new CallLink(opts.wsUrl, opts.onNote) : openSignalingChannel(null);
 
   async function applyRemoteOffer(sdp: string, asScreen = false) {
     // Skip exact duplicate replay (listen buffer + Accept initialOfferSdp).
-    if (
-      !asScreen &&
-      pc.remoteDescription?.type === "offer" &&
-      pc.remoteDescription.sdp === sdp
-    ) {
+    if (!asScreen && pc.remoteDescription?.type === "offer" && pc.remoteDescription.sdp === sdp) {
+      if (pc.localDescription?.type === "answer")
+        sendSignal({ type: "answer", sdp: pc.localDescription.sdp });
       return;
     }
     // Renegotiation (ICE restart / late reoffer) must be answered even when we
     // already have a remote description — the old guard dropped those offers.
     answerAsScreen = asScreen;
+    const restarting = !!pc.remoteDescription && !asScreen;
+    if (restarting) {
+      await refreshIce();
+      if (closed) return;
+    }
     await handleRemoteOffer(pc, { type: "offer", sdp }, callbacks);
+    if (restarting) quality.negotiated();
     await flushPendingIce();
     opts.onNote?.(asScreen ? "answered-screen-offer" : "answered-remote-offer");
   }
@@ -261,6 +258,10 @@ export async function startCallSession(opts: {
     const raw = "data" in ev ? ev.data : (ev as CustomEvent).detail;
     const msg = parseSignal(raw);
     if (!msg.type) return;
+    if (msg.resume && (msg.type === "peer-joined" || msg.type === "joined") && gotRemoteAnswer) {
+      recovery.schedule("resume");
+      return;
+    }
     if (msg.type === "offer" && msg.sdp) {
       if (role === "caller" && pc.localDescription && !pc.remoteDescription) {
         // Glare / echo — ignore own fan-out style offers while calling out.
@@ -270,12 +271,15 @@ export async function startCallSession(opts: {
     } else if (msg.type === "screen-offer" && msg.sdp) {
       await applyRemoteOffer(msg.sdp, true);
     } else if ((msg.type === "answer" || msg.type === "screen-answer") && msg.sdp) {
-      gotRemoteAnswer = true;
+      if (pc.signalingState !== "have-local-offer") return;
       if (reofferTimer) {
         clearTimeout(reofferTimer);
         reofferTimer = null;
       }
       await handleRemoteAnswer(pc, { type: "answer", sdp: msg.sdp });
+      if (gotRemoteAnswer && msg.type === "answer") quality.negotiated();
+      gotRemoteAnswer = true;
+      if (pc.connectionState === "connected") recovery.stop();
       await flushPendingIce();
       opts.onNote?.(msg.type === "screen-answer" ? "got-screen-answer" : "got-remote-answer");
     } else if (msg.type === "ice") {
@@ -300,19 +304,44 @@ export async function startCallSession(opts: {
     }
   };
 
-  if (channel instanceof WebSocket) {
-    channel.addEventListener("message", (ev) => void onMessage(ev));
-  } else {
-    channel.addEventListener("message", (ev) => void onMessage(ev as CustomEvent));
-  }
-
-  if (role === "caller") {
-    sendSignal({ type: "ring" });
-    await createOffer(pc, callbacks);
-  } else if (opts.initialOfferSdp) {
-    await applyRemoteOffer(opts.initialOfferSdp, false);
-  } else {
-    await flushPendingIce();
+  // Accept can race with replayed SDP and trickled ICE. Serialize them so
+  // the initial offer is answered once, before subsequent negotiations.
+  let closed = false;
+  let queue = Promise.resolve();
+  const receive = (ev: MessageEvent | CustomEvent) => {
+    queue = queue
+      .then(() => {
+        if (!closed) return onMessage(ev);
+      })
+      .catch(() => {
+        if (!closed) opts.onNote?.("signal-error");
+      });
+  };
+  if (channel instanceof CallLink) {
+    channel.addEventListener("message", (ev) => receive(ev as MessageEvent));
+    channel.addEventListener("close", () => {
+      if (!closed) opts.onNote?.("signal-closed");
+    });
+  } else channel.addEventListener("message", (ev) => receive(ev as CustomEvent));
+  queue = (async () => {
+    if (role === "caller") {
+      sendSignal({ type: "ring", video: !!opts.video, inviteId: opts.inviteId });
+      await createOffer(pc, callbacks);
+    } else if (opts.initialOfferSdp) {
+      await applyRemoteOffer(opts.initialOfferSdp, false);
+    } else await flushPendingIce();
+  })();
+  try {
+    await queue;
+  } catch (error) {
+    closed = true;
+    quality.stop();
+    recovery.stop();
+    signalHangup();
+    localStream.getTracks().forEach((track) => track.stop());
+    pc.close();
+    channel.close();
+    throw error;
   }
 
   return {
@@ -332,10 +361,10 @@ export async function startCallSession(opts: {
     },
     signalHangup,
     close: () => {
-      if (iceRestartTimer) {
-        clearTimeout(iceRestartTimer);
-        iceRestartTimer = null;
-      }
+      if (closed) return;
+      closed = true;
+      quality.stop();
+      recovery.stop();
       if (reofferTimer) {
         clearTimeout(reofferTimer);
         reofferTimer = null;

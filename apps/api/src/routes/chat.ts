@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { drizzle } from "drizzle-orm/d1";
-import { and, asc, desc, eq, gt, inArray, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lt, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { createId, privacySettingsSchema } from "@logoshome/shared";
 import type { Env } from "../env";
@@ -8,7 +8,7 @@ import * as schema from "../db/schema";
 import { requireAuth, type AuthVars } from "../middleware/auth";
 import { openField } from "../services/field-crypto";
 import { areFriends, isConversationMember } from "../services/access-graph";
-import { sha256Hex } from "../services/crypto";
+import { mintCallId } from "../services/call-push";
 import { enforceRateLimit } from "../services/rate-limit";
 export const chatRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 chatRoutes.use("*", requireAuth);
@@ -53,12 +53,6 @@ async function sharedPeerLastReadAt(
 
 const CALL_MAX_PEERS_DM = 2;
 const CALL_MAX_PEERS_GROUP = 16;
-
-async function mintCallId(env: Env, conversationId: string): Promise<string> {
-  const secret = env.TURN_SECRET ?? env.HANDLE_PEPPER ?? "dev-call-room";
-  const digest = await sha256Hex(`${secret}:call-room:${conversationId}`);
-  return `call_${digest.slice(0, 26)}`;
-}
 
 const createConvoSchema = z.object({
   kind: z.enum(["dm", "group", "seminar"]),
@@ -123,10 +117,7 @@ chatRoutes.get("/conversations", async (c) => {
 
   // Memberships + aggregates in parallel — these were the list TTFB bottleneck.
   const [memberships, unreadRows, lastRows] = await Promise.all([
-    db
-      .select()
-      .from(schema.conversationMembers)
-      .where(eq(schema.conversationMembers.userId, userId)),
+    db.select().from(schema.conversationMembers).where(eq(schema.conversationMembers.userId, userId)),
     c.env.DB.prepare(
       `SELECT m.conversation_id AS conversationId, COUNT(*) AS n
        FROM messages m
@@ -186,9 +177,7 @@ chatRoutes.get("/conversations", async (c) => {
     membersByConvo.set(row.conversationId, list);
   }
 
-  const peerIds = [
-    ...new Set(allMembers.map((m) => m.userId).filter((id) => id !== userId)),
-  ];
+  const peerIds = [...new Set(allMembers.map((m) => m.userId).filter((id) => id !== userId))];
   const peerUsers =
     peerIds.length === 0
       ? []
@@ -262,9 +251,7 @@ chatRoutes.get("/conversations", async (c) => {
       },
     });
   }
-  conversations.sort(
-    (a, b) => (b.lastMessageAt ?? b.createdAt) - (a.lastMessageAt ?? a.createdAt),
-  );
+  conversations.sort((a, b) => (b.lastMessageAt ?? b.createdAt) - (a.lastMessageAt ?? a.createdAt));
   return c.json({ conversations });
 });
 
@@ -338,7 +325,11 @@ chatRoutes.patch("/conversations/:id", async (c) => {
   }
 
   const convo = (
-    await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId)).limit(1)
+    await db
+      .select()
+      .from(schema.conversations)
+      .where(eq(schema.conversations.id, conversationId))
+      .limit(1)
   )[0];
   const updatedMember = (
     await db
@@ -357,6 +348,18 @@ chatRoutes.patch("/conversations/:id", async (c) => {
       archived: updatedMember?.archived ?? member.archived,
     },
   });
+});
+
+chatRoutes.post("/conversations/:id/watch", async (c) => {
+  const rooms = c.env.CHAT_UPDATES;
+  if (!rooms) return c.json({ error: "unavailable" }, 503);
+  const user = c.get("userId");
+  const id = c.req.param("id");
+  const rl = await enforceRateLimit(c.env.DB, `chat:watch:${user}`, 60, 60000);
+  if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
+  if (!(await isConversationMember(drizzle(c.env.DB), id, user)))
+    return c.json({ error: "forbidden" }, 403);
+  return rooms.get(rooms.idFromName(id)).fetch("https://updates/ticket");
 });
 
 chatRoutes.post("/conversations/:id/messages", async (c) => {
@@ -382,7 +385,11 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
   if (!member) return c.json({ error: "forbidden" }, 403);
 
   const convo = (
-    await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId)).limit(1)
+    await db
+      .select()
+      .from(schema.conversations)
+      .where(eq(schema.conversations.id, conversationId))
+      .limit(1)
   )[0];
   if (convo?.kind === "dm") {
     const selfId = c.get("userId");
@@ -400,6 +407,7 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
     (convo?.disappearingTtlSec ? Date.now() + convo.disappearingTtlSec * 1000 : undefined);
 
   const id = createId("msg");
+  const createdAt = Date.now();
   await db.insert(schema.messages).values({
     id,
     conversationId,
@@ -407,10 +415,19 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
     ratchetHeader: body.ratchetHeader,
     ciphertext: body.ciphertext,
     contentType: body.contentType,
-    createdAt: Date.now(),
+    createdAt,
     expiresAt,
   });
-  return c.json({ id, expiresAt }, 201);
+  // Delivery is durable in D1. A notification failure must never cause a resend.
+  const rooms = c.env.CHAT_UPDATES;
+  if (rooms)
+    c.executionCtx.waitUntil(
+      rooms
+        .get(rooms.idFromName(conversationId))
+        .fetch("https://updates/notify")
+        .catch(() => undefined),
+    );
+  return c.json({ id, createdAt, expiresAt }, 201);
 });
 
 chatRoutes.get("/conversations/:id/messages", async (c) => {
@@ -448,25 +465,48 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
       ),
     );
 
+  const before = Number(c.req.query("before") ?? 0);
+  const beforeId = c.req.query("beforeId");
+  const afterId = c.req.query("afterId");
   const afterRaw = Number(c.req.query("after") ?? "0");
-  const after = Number.isFinite(afterRaw) && afterRaw > 0 ? Math.floor(afterRaw) : 0;
+  if (
+    !Number.isSafeInteger(before) ||
+    before < 0 ||
+    !Number.isSafeInteger(afterRaw) ||
+    afterRaw < 0 ||
+    (before && afterRaw)
+  ) {
+    return c.json({ error: "invalid_cursor" }, 400);
+  }
+  const after = afterRaw;
   const limitRaw = Number(c.req.query("limit") ?? "100");
-  const limit =
-    Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(200, Math.floor(limitRaw)) : 100;
+  const limit = Number.isFinite(limitRaw) && limitRaw >= 1 ? Math.min(200, Math.floor(limitRaw)) : 100;
   const filters = [
     eq(schema.messages.conversationId, conversationId),
     eq(schema.messages.tombstoned, false),
   ];
-  if (after > 0) filters.push(gt(schema.messages.createdAt, after));
+  // Timestamp alone is ambiguous for simultaneous messages. Legacy clients
+  // can still use a bare timestamp for strictly earlier/later pages.
+  const { createdAt, id } = schema.messages;
+  if (before > 0) {
+    const older = lt(createdAt, before);
+    filters.push(beforeId ? or(older, and(eq(createdAt, before), lt(id, beforeId)))! : older);
+  }
+  if (after > 0) {
+    const newer = gt(createdAt, after);
+    filters.push(afterId ? or(newer, and(eq(createdAt, after), gt(id, afterId)))! : newer);
+  }
 
   // Incremental: oldest-first after cursor. Full: newest page, then reverse for UI order.
   const page = await db
     .select()
     .from(schema.messages)
     .where(and(...filters))
-    .orderBy(after > 0 ? asc(schema.messages.createdAt) : desc(schema.messages.createdAt))
-    .limit(limit);
-  const rows = after > 0 ? page : [...page].reverse();
+    .orderBy(after > 0 ? asc(createdAt) : desc(createdAt), after > 0 ? asc(id) : desc(id))
+    .limit(limit + 1);
+  const hasMore = page.length > limit;
+  const rows = page.slice(0, limit);
+  if (!after) rows.reverse();
 
   // Resolve sender user ids so clients can mark "mine" across devices.
   const senderDeviceIds = Array.from(new Set(rows.map((m) => m.senderDeviceId)));
@@ -494,11 +534,13 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
   // Idle polls used to write last_read_at every few seconds.
   const newest = live.reduce((max, m) => Math.max(max, m.createdAt), 0);
   let lastReadAt = member.lastReadAt ?? 0;
-  if (newest > lastReadAt) {
-    lastReadAt = now;
+  if (!before && newest > lastReadAt) {
+    lastReadAt = newest;
     await db
       .update(schema.conversationMembers)
-      .set({ lastReadAt: now })
+      .set({
+        lastReadAt: sql`max(coalesce(${schema.conversationMembers.lastReadAt}, 0), ${lastReadAt})`,
+      })
       .where(eq(schema.conversationMembers.id, member.id));
   }
 
@@ -508,7 +550,7 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
     .where(eq(schema.conversationMembers.conversationId, conversationId));
   const peerLastReadAt = await sharedPeerLastReadAt(db, members, c.get("userId"));
 
-  return c.json({ messages: live, lastReadAt, peerLastReadAt });
+  return c.json({ messages: live, lastReadAt, peerLastReadAt, hasMore });
 });
 
 const favoriteSchema = z.object({
@@ -572,10 +614,7 @@ chatRoutes.delete("/favorites/:messageId", async (c) => {
   const deleted = await db
     .delete(schema.messageFavorites)
     .where(
-      and(
-        eq(schema.messageFavorites.userId, userId),
-        eq(schema.messageFavorites.messageId, messageId),
-      ),
+      and(eq(schema.messageFavorites.userId, userId), eq(schema.messageFavorites.messageId, messageId)),
     )
     .returning({ id: schema.messageFavorites.id });
   return c.json({ ok: true, removed: deleted.length });

@@ -1,0 +1,318 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  MAX_RECORD_MS,
+  MIN_RECORD_MS,
+  preferredAudioType,
+  voicePeaks,
+  type VoiceNote,
+} from "../lib/voice-message";
+import { formatCallDuration } from "../lib/call-duration";
+import { VoicePlayer, Waveform } from "./VoicePlayer";
+import { Icon, IconSend } from "./icons";
+
+type Draft = { file: File; voice: VoiceNote };
+type Capture = {
+  recorder: MediaRecorder;
+  started: number;
+  samples: number[];
+  timer?: number;
+  context?: AudioContext;
+  duration?: number;
+};
+
+function release(c: Capture) {
+  window.clearInterval(c.timer);
+  c.recorder.stream.getTracks().forEach((t) => t.stop());
+  if (c.context && c.context.state !== "closed") void c.context.close().catch(() => {});
+}
+
+// Tap to record hands-free. Holding lets the thumb slide to discard or lock.
+// Always review before sending, including after a phone interruption.
+export function VoiceRecorder({
+  disabled,
+  send,
+}: {
+  disabled: boolean;
+  send: (file: File, voice: VoiceNote) => Promise<boolean>;
+}) {
+  const { t } = useTranslation();
+  const active = useRef<Capture | null>(null);
+  const generation = useRef(0);
+  const startedByPointer = useRef(false);
+  const gesture = useRef<{ id: number; x: number; y: number; start: number } | null>(null);
+  const [state, setState] = useState<
+    "idle" | "asking" | "recording" | "closing" | "preview" | "sending"
+  >("idle");
+  const [held, setHeld] = useState(false);
+  const [error, setError] = useState("");
+  const [elapsed, setElapsed] = useState(0);
+  const [bars, setBars] = useState<number[]>([]);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    if (!draft) {
+      setUrl("");
+      return;
+    }
+    const src = URL.createObjectURL(draft.file);
+    setUrl(src);
+    return () => URL.revokeObjectURL(src);
+  }, [draft]);
+
+  const cancel = useCallback(() => {
+    generation.current++;
+    gesture.current = null;
+    const c = active.current;
+    active.current = null;
+    if (c) {
+      if (c.recorder.state !== "inactive") c.recorder.stop();
+      release(c);
+    }
+  }, []);
+  function discard() {
+    cancel();
+    setDraft(null);
+    setState("idle");
+    setError("");
+    setHeld(false);
+  }
+  const stop = useCallback(() => {
+    const c = active.current;
+    gesture.current = null;
+    setHeld(false);
+    if (!c) {
+      generation.current++;
+      setState((stage) => (stage === "asking" ? "idle" : stage));
+      return;
+    }
+    if (c.duration !== undefined) return;
+    c.duration = Math.min(MAX_RECORD_MS, Math.round(performance.now() - c.started));
+    setState("closing");
+    if (c.recorder.state !== "inactive") c.recorder.stop();
+    release(c);
+  }, []);
+  useEffect(() => {
+    const hide = () => {
+      if (document.hidden) stop();
+    };
+    window.addEventListener("lh:call-start", stop);
+    window.addEventListener("pagehide", stop);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      cancel();
+      window.removeEventListener("lh:call-start", stop);
+      window.removeEventListener("pagehide", stop);
+      document.removeEventListener("visibilitychange", hide);
+    };
+  }, [cancel, stop]);
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(""), 5000);
+    return () => clearTimeout(timer);
+  }, [error]);
+
+  async function begin() {
+    if (disabled || state !== "idle" || active.current) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError("chat.voiceUnsupported");
+      return;
+    }
+    window.dispatchEvent(new Event("lh:voice-start"));
+    const epoch = ++generation.current;
+    setError("");
+    setElapsed(0);
+    setBars([]);
+    setState("asking");
+    let stream: MediaStream | undefined;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+        video: false,
+      });
+      if (epoch !== generation.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      const mimeType = preferredAudioType();
+      const recorder = new MediaRecorder(stream, {
+        ...(mimeType ? { mimeType } : {}),
+        audioBitsPerSecond: 48000,
+      });
+      const parts: Blob[] = [];
+      const c: Capture = { recorder, started: performance.now(), samples: [] };
+      active.current = c;
+      recorder.ondataavailable = (e) => {
+        if (e.data.size) parts.push(e.data);
+      };
+      recorder.onstop = () => {
+        if (active.current !== c) return;
+        active.current = null;
+        release(c);
+        const durationMs =
+          c.duration ?? Math.min(MAX_RECORD_MS, Math.round(performance.now() - c.started));
+        if (!parts.length || durationMs < MIN_RECORD_MS) {
+          setError(durationMs < MIN_RECORD_MS ? "chat.voiceShort" : "chat.recordFailed");
+          setState("idle");
+          return;
+        }
+        const type = recorder.mimeType || parts[0]!.type;
+        const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+        const file = new File(parts, t("chat.voice") + "." + ext, { type });
+        setDraft({ file, voice: { durationMs, waveform: voicePeaks(c.samples) } });
+        setState("preview");
+      };
+      recorder.onerror = () => {
+        if (active.current === c) {
+          discard();
+          setError("chat.recordFailed");
+        }
+      };
+      stream.getAudioTracks()[0]?.addEventListener("ended", () => {
+        if (active.current === c) stop();
+      });
+      recorder.start();
+      setState("recording");
+      let analyser: AnalyserNode | undefined;
+      try {
+        c.context = new AudioContext();
+        analyser = c.context.createAnalyser();
+        analyser.fftSize = 512;
+        c.context.createMediaStreamSource(stream).connect(analyser);
+        void c.context.resume().catch(() => {});
+      } catch {
+        /* Recording still works on devices without Web Audio. */
+      }
+      const data = new Uint8Array(512);
+      c.timer = window.setInterval(() => {
+        const ms = performance.now() - c.started;
+        if (ms >= MAX_RECORD_MS) {
+          stop();
+          return;
+        }
+        setElapsed(ms);
+        if (analyser) {
+          analyser.getByteTimeDomainData(data);
+          let peak = 0;
+          for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
+          c.samples.push(Math.min(100, peak * 3));
+          setBars(c.samples.slice(-32));
+        }
+      }, 100);
+    } catch {
+      stream?.getTracks().forEach((t) => t.stop());
+      if (epoch !== generation.current) return;
+      discard();
+      setError(stream ? "chat.recordFailed" : "chat.micDenied");
+    }
+  }
+
+  async function submit() {
+    if (!draft || disabled || state !== "preview") return;
+    window.dispatchEvent(new Event("lh:voice-start"));
+    setState("sending");
+    setError("");
+    if (await send(draft.file, draft.voice)) discard();
+    else {
+      setState("preview");
+      setError("chat.voiceRetry");
+    }
+  }
+  return (
+    <div className={"voice-recorder " + state} data-testid="voice-recorder">
+      {error && (
+        <span className="voice-alert" role="alert">
+          {t(error)}
+        </span>
+      )}
+      {state !== "idle" && (
+        <>
+          <button
+            className="voice-discard"
+            type="button"
+            data-testid="voice-discard"
+            disabled={state === "sending"}
+            aria-label={t("chat.recordCancel")}
+            onClick={discard}
+          >
+            <Icon name="trash" />
+          </button>
+          {draft && url ? (
+            <VoicePlayer src={url} voice={draft.voice} />
+          ) : (
+            <div className="voice-live">
+              <span className="voice-dot" />
+              <time>{formatCallDuration(elapsed / 1000)}</time>
+              {state === "asking" || state === "closing" ? (
+                <span>{t("common.loading")}</span>
+              ) : held ? (
+                <small>{t("chat.slideCancel")}</small>
+              ) : (
+                <Waveform bars={bars} />
+              )}
+            </div>
+          )}
+        </>
+      )}
+      {draft ? (
+        <button
+          type="button"
+          className="voice-main"
+          data-testid="voice-send"
+          onClick={submit}
+          aria-label={t("chat.send")}
+          disabled={disabled || state === "sending"}
+        >
+          {state === "sending" ? "…" : <IconSend />}
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="voice-main"
+          data-testid={state === "idle" ? "voice-start" : "voice-stop"}
+          disabled={disabled || state === "closing"}
+          aria-label={t(state === "idle" ? "chat.record" : "chat.recordStop")}
+          title={t(state === "idle" ? "chat.record" : "chat.recordStop")}
+          onContextMenu={(e) => e.preventDefault()}
+          onPointerDown={(e) => {
+            if (!e.isPrimary || e.button !== 0) return;
+            startedByPointer.current = state === "idle";
+            if (state !== "idle") return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            gesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY, start: performance.now() };
+            setHeld(true);
+            void begin();
+          }}
+          onPointerMove={(e) => {
+            const g = gesture.current;
+            if (!g || g.id !== e.pointerId) return;
+            if (g.x - e.clientX > 72) discard();
+            else if (g.y - e.clientY > 64) {
+              gesture.current = null;
+              setHeld(false);
+            }
+          }}
+          onPointerCancel={() => {
+            if (gesture.current) discard();
+          }}
+          onPointerUp={(e) => {
+            if (e.button !== 0 || !e.isPrimary) return;
+            const g = gesture.current;
+            gesture.current = null;
+            setHeld(false);
+            // Finish on pointerup. A preceding swipe or permission prompt can
+            // suppress the synthetic click on mobile browsers.
+            if (!startedByPointer.current || (g && performance.now() - g.start > 500)) stop();
+          }}
+          onClick={(e) => {
+            if (e.detail !== 0) return;
+            if (state === "idle") void begin();
+            else if (state === "recording") stop();
+          }}
+        >
+          {state === "idle" ? <Icon name="mic" /> : <span className="voice-stop" />}
+        </button>
+      )}
+    </div>
+  );
+}

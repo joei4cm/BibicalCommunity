@@ -1,26 +1,23 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Icon, IconPlus } from "../components/icons";
+import { Journal, DailyCard, Picks, Scenery, type Guide } from "./ReadingCards";
+import { copy, responseFor } from "./reading-copy";
+import { readingPath, readingLabel, passage } from "../lib/reading";
+import { useCallback, useRef, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
-  bookSlug,
   calendarMd,
   getCalendarDevotion,
   listDevotionMaterials,
   listStudyMaterials,
   loadOpenDevotionalsFromUrl,
   parsePlanCsv,
-  parseRef,
   type CalendarDevotion,
 } from "@logoshome/bible";
-import { api, apiOptional, getToken } from "../lib/api";
+import { api, getToken } from "../lib/api";
 import { humanizeStatus } from "../lib/status";
 import { SheetPortal } from "../components/SheetPortal";
-import {
-  DEVOTION_STEPS,
-  devotionProgress,
-  nextStep,
-  type DevotionStep,
-} from "./devotion";
+import { DEVOTION_STEPS, devotionProgress, nextStep, type DevotionStep } from "./devotion";
 
 type Plan = {
   id: string;
@@ -57,24 +54,8 @@ function isSubscriptionComplete(sub: Subscription): boolean {
   return (sub.progressDay ?? 0) >= total;
 }
 
-/** Deep-link a plan day into the Bible reader, with a return path to 计划. */
-function bibleHrefFromPlanRef(ref: string, planId?: string | null): string | null {
-  const parsed = parseRef(ref);
-  if (!parsed) return null;
-  const slug = bookSlug(parsed.book);
-  if (!slug) return null;
-  const base = `/app/bible/cuvs/${slug}/${parsed.chapter}`;
-  const qs = new URLSearchParams();
-  if (parsed.verseStart) qs.set("verse", String(parsed.verseStart));
-  qs.set("from", "plans");
-  if (planId) qs.set("planId", planId);
-  const q = qs.toString();
-  return q ? `${base}?${q}` : base;
-}
-
-function todayDayForSub(sub: Subscription): PlanDay | null {
-  const dayNum = (sub.progressDay ?? 0) + 1;
-  return (sub.days ?? []).find((d) => d.day === dayNum) ?? null;
+function todayDayForSub(sub: Subscription) {
+  return sub.days?.[sub.progressDay] ?? null;
 }
 
 function defaultDraftDays(): DraftDay[] {
@@ -88,7 +69,7 @@ export function PlansPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [tab, setTab] = useState<PlansTab>("mine");
+  const [tab, setTab] = useState<PlansTab>(searchParams.get("tab") === "done" ? "done" : "mine");
   const [sheet, setSheet] = useState<PlansSheet>("none");
   const [createStep, setCreateStep] = useState<CreateStep>(1);
   const [csv, setCsv] = useState("day,ref,title,note\n1,John.1,Word,Begin\n2,John.2,Wedding,");
@@ -98,19 +79,33 @@ export function PlansPage() {
   const [draftDays, setDraftDays] = useState<DraftDay[]>(defaultDraftDays);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [step, setStep] = useState<DevotionStep>("pause");
+  const [preview, setPreview] = useState<Guide | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [loadError, setLoadError] = useState(false);
+  useEffect(() => {
+    document.querySelector(".app-main")?.scrollTo({ top: 0 });
+  }, [tab]);
+  const [classic, setClassic] = useState(false);
+  const resumed = useRef<string | null>(null);
+  const resumeDaily = searchParams.get("daily");
+  const [dailyFocus, setDailyFocus] = useState(resumeDaily);
+  useEffect(() => {
+    if (preview) dialog.current?.showModal();
+  }, [preview]);
+
   const [plans, setPlans] = useState<Plan[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [daysJson, setDaysJson] = useState("[]");
   const [subscribeId, setSubscribeId] = useState("");
   const [publicPlans, setPublicPlans] = useState<PublicPlan[] | null>(null);
   const [subscriptions, setSubscriptions] = useState<Subscription[] | null>(null);
-  const [activeSubPlanId, setActiveSubPlanId] = useState<string | null>(null);
-  const [materialId, setMaterialId] = useState("morning-examen");
+  const [activeSubPlanId, setActiveSubPlanId] = useState<string | null>(() =>
+    searchParams.get("planId"),
+  );
+
   const [calendarDevotion, setCalendarDevotion] = useState<CalendarDevotion>(() =>
     getCalendarDevotion(calendarMd()),
   );
-  const progress = devotionProgress(step);
 
   const lang = i18n.language.startsWith("zh") ? "zh" : i18n.language.startsWith("ja") ? "ja" : "en";
   const studyMaterials = useMemo(() => listStudyMaterials({ language: lang }), [lang]);
@@ -124,16 +119,19 @@ export function PlansPage() {
     () => (subscriptions ?? []).filter((s) => isSubscriptionComplete(s)),
     [subscriptions],
   );
-  const activeSub =
-    activeSubs.find((s) => s.planId === activeSubPlanId) ?? activeSubs[0] ?? null;
+  const activeSub = activeSubs.find((s) => s.planId === activeSubPlanId) ?? activeSubs[0] ?? null;
+  const materialId = activeSub?.devotionMaterialId ?? "morning-examen";
+  const r = copy(lang);
   const activeMaterial =
     devotionMaterials.find((m) => m.id === materialId) ?? devotionMaterials[0] ?? null;
-  const todayDayNum = activeSub ? (activeSub.progressDay ?? 0) + 1 : null;
-  const todayDay =
-    activeSub && todayDayNum != null
-      ? (activeSub.days ?? []).find((d) => d.day === todayDayNum) ?? null
-      : null;
+  const todayDay = activeSub ? todayDayForSub(activeSub) : null;
+  const response = responseFor(todayDay?.ref, lang);
   const stepGuide = activeMaterial?.steps ?? DEVOTION_STEPS;
+  const step =
+    activeSub?.devotionStep && stepGuide.includes(activeSub.devotionStep)
+      ? activeSub.devotionStep
+      : "pause";
+  const progress = devotionProgress(step, stepGuide);
   const selected = plans.find((p) => p.id === selectedId) ?? null;
 
   const refreshPlans = useCallback(async () => {
@@ -143,7 +141,6 @@ export function PlansPage() {
     }
     const res = await api<{ plans: Plan[] }>("/v1/plans");
     setPlans(res.plans);
-    setMessage(null);
     setSelectedId((prev) => {
       if (prev) return prev;
       const first = res.plans[0];
@@ -153,23 +150,35 @@ export function PlansPage() {
     });
   }, []);
 
-  const refreshPublicAndSubs = useCallback(async () => {
+  const refreshSubscriptions = useCallback(async () => {
     if (!getToken()) return;
-    const pub = await apiOptional<{ plans: PublicPlan[] }>("/v1/plans/public");
-    setPublicPlans(pub?.plans ?? null);
-    const subs = await apiOptional<{ subscriptions: Subscription[] }>("/v1/plans/subscriptions");
-    setSubscriptions(subs?.subscriptions ?? null);
+    setLoadError(false);
+    try {
+      const { subscriptions: subs } = await api<{ subscriptions: Subscription[] }>(
+        "/v1/plans/subscriptions",
+      );
+      setSubscriptions(
+        subs.map((sub) => ({ ...sub, days: sub.days?.slice().sort((a, b) => a.day - b.day) })),
+      );
+    } catch {
+      setLoadError(true);
+    }
   }, []);
 
   useEffect(() => {
+    if (!getToken()) return;
+    void api<{ plans: PublicPlan[] }>("/v1/plans/public")
+      .then((res) => setPublicPlans(res.plans))
+      .catch(() => setPublicPlans([]));
     void refreshPlans().catch((e) => setMessage(e instanceof Error ? e.message : "error"));
   }, [refreshPlans]);
 
   useEffect(() => {
-    void refreshPublicAndSubs();
-  }, [refreshPublicAndSubs]);
+    void refreshSubscriptions();
+  }, [refreshSubscriptions]);
 
   useEffect(() => {
+    if (!classic) return;
     let cancelled = false;
     void loadOpenDevotionalsFromUrl()
       .then(() => {
@@ -181,84 +190,113 @@ export function PlansPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [classic]);
 
-  useEffect(() => {
-    const sub =
-      activeSubs.find((s) => s.planId === activeSubPlanId) ?? activeSubs[0];
-    if (!sub) return;
-    if (sub.devotionStep && DEVOTION_STEPS.includes(sub.devotionStep)) {
-      setStep(sub.devotionStep);
-    }
-    if (sub.devotionMaterialId) {
-      setMaterialId(sub.devotionMaterialId);
-    }
-  }, [activeSubs, activeSubPlanId]);
-
-  async function persistDevotion(
-    nextStepValue: DevotionStep,
-    nextMaterialId?: string,
-    planIdOverride?: string,
-  ) {
-    const planId = planIdOverride ?? activeSub?.planId;
-    if (!planId || !getToken()) {
-      setStep(nextStepValue);
-      if (nextMaterialId) setMaterialId(nextMaterialId);
-      return;
-    }
-    setStep(nextStepValue);
-    if (nextMaterialId) setMaterialId(nextMaterialId);
+  async function persistDevotion(next: DevotionStep, nextMaterial?: string, sub = activeSub) {
+    if (!sub || busy) return false;
+    setBusy(true);
+    setMessage(null);
+    const material = nextMaterial ?? sub.devotionMaterialId ?? "morning-examen";
+    const guide = devotionMaterials.find((m) => m.id === material)?.steps ?? DEVOTION_STEPS;
+    const target = guide.includes(next) ? next : "pause";
     try {
-      await api(`/v1/plans/${encodeURIComponent(planId)}/devotion`, {
+      await api(`/v1/plans/${encodeURIComponent(sub.planId)}/devotion`, {
         method: "POST",
-        body: JSON.stringify({
-          step: nextStepValue,
-          materialId: nextMaterialId ?? materialId,
-        }),
+        body: JSON.stringify({ step: target, materialId: material, expectedDay: sub.progressDay }),
       });
-      setSubscriptions((prev) =>
-        (prev ?? []).map((s) =>
-          s.planId === planId
-            ? {
-                ...s,
-                devotionStep: nextStepValue,
-                devotionMaterialId: nextMaterialId ?? materialId,
-              }
-            : s,
-        ),
+      setSubscriptions(
+        (prev) =>
+          prev?.map((s) =>
+            s.planId === sub.planId ? { ...s, devotionStep: target, devotionMaterialId: material } : s,
+          ) ?? null,
       );
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : "error");
+      return true;
+    } catch {
+      setMessage("retry");
+      await refreshSubscriptions();
+      return false;
+    } finally {
+      setBusy(false);
     }
   }
 
-  /** Resume from Bible reader after finishing today's passage. */
   useEffect(() => {
-    if (searchParams.get("resume") !== "1") return;
-    const pid = searchParams.get("planId");
-    if (pid) setActiveSubPlanId(pid);
-    setTab("mine");
-    const targetPlan = pid ?? activeSubPlanId;
-    void (async () => {
-      const cur =
-        (subscriptions ?? []).find((s) => s.planId === targetPlan)?.devotionStep ?? step;
-      const next: DevotionStep =
-        cur === "pause" || cur === "read" ? "reflect" : nextStep(cur) ?? cur;
-      await persistDevotion(next, undefined, targetPlan ?? undefined);
+    if (searchParams.get("resume") !== "1") {
+      resumed.current = null;
+      return;
+    }
+    if (resumeDaily) {
+      setDailyFocus(resumeDaily);
       setSearchParams({}, { replace: true });
-    })();
-    // Intentionally run once when resume lands.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
-
-  function openReadingForSub(sub: Subscription) {
-    const day = todayDayForSub(sub);
-    const href = day ? bibleHrefFromPlanRef(day.ref, sub.planId) : null;
+      return;
+    }
+    if (!subscriptions || busy || resumed.current === searchParams.toString()) return;
+    const pid = searchParams.get("planId");
+    const sub = activeSubs.find((s) => s.planId === pid);
+    resumed.current = searchParams.toString();
+    setTab(doneSubs.some((s) => s.planId === pid) ? "done" : "mine");
+    setSearchParams(pid ? { planId: pid } : {}, { replace: true });
+    if (!sub || Number(searchParams.get("day")) !== sub.progressDay + 1) return;
     setActiveSubPlanId(sub.planId);
-    if (!href) return;
-    void persistDevotion("read", undefined, sub.planId).finally(() => {
-      navigate(href);
-    });
+    if (sub.devotionStep && !["pause", "read"].includes(sub.devotionStep)) return;
+    const guide = devotionMaterials.find((m) => m.id === sub.devotionMaterialId)?.steps;
+    void persistDevotion(nextStep("read", guide) ?? "reflect", undefined, sub);
+  }, [subscriptions, searchParams, busy, resumeDaily]);
+
+  async function openReadingForSub(sub: Subscription) {
+    if (busy) return;
+    const day = todayDayForSub(sub);
+    const href = day && readingPath(day.ref, "cuvs", { planId: sub.planId, day: sub.progressDay + 1 });
+    if (!href) {
+      setMessage("invalid_days");
+      return;
+    }
+    setActiveSubPlanId(sub.planId);
+    if (!sub.devotionStep || sub.devotionStep === "pause") {
+      if (!(await persistDevotion("read", undefined, sub))) return;
+    }
+    navigate(href);
+  }
+
+  const joined =
+    preview &&
+    subscriptions?.find(
+      (sub) =>
+        sub.title === preview.title &&
+        sub.days?.length === preview.days.length &&
+        sub.days.every((day, index) => day.ref === preview.days[index]?.ref),
+    );
+  async function startGuide() {
+    if (!preview || busy || !subscriptions) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const { id } = joined
+        ? { id: joined.planId }
+        : await api<{ id: string }>("/v1/plans", {
+            method: "POST",
+            body: JSON.stringify({
+              title: preview.title,
+              description: preview.description,
+              days: preview.days,
+              visibility: "private",
+              subscribe: true,
+            }),
+          });
+      setActiveSubPlanId(id);
+      setTab(joined && isSubscriptionComplete(joined) ? "done" : "mine");
+      setDailyFocus(null);
+      setPreview(null);
+      if (!joined) {
+        await refreshSubscriptions();
+        await refreshPlans();
+      }
+      document.querySelector(".app-main")?.scrollTo({ top: 0 });
+    } catch {
+      setMessage("retry");
+    } finally {
+      setBusy(false);
+    }
   }
 
   function selectPlan(id: string) {
@@ -272,6 +310,7 @@ export function PlansPage() {
       setMessage("login_required");
       return;
     }
+    setMessage(null);
     setSheet("actions");
   }
 
@@ -293,8 +332,9 @@ export function PlansPage() {
   }
 
   function closeSheet() {
+    if (busy) return;
+    setMessage(null);
     setSheet("none");
-    setBusy(false);
   }
 
   function updateDraftDay(index: number, patch: Partial<DraftDay>) {
@@ -321,19 +361,19 @@ export function PlansPage() {
       return;
     }
     const filled = draftDays
+      .filter((row) => row.ref.trim())
       .map((row, i) => ({
         day: i + 1,
         ref: row.ref.trim(),
         title: row.title.trim() || undefined,
-      }))
-      .filter((row) => row.ref.length > 0);
+      }));
     if (filled.length === 0) {
       setMessage("days_required");
       setCreateStep(2);
       return;
     }
     for (const row of filled) {
-      if (!parseRef(row.ref)) {
+      if (!passage(row.ref)) {
         setMessage("invalid_days");
         setCreateStep(2);
         return;
@@ -346,18 +386,11 @@ export function PlansPage() {
         body: JSON.stringify({
           title,
           description: createDescription.trim() || undefined,
+          subscribe: true,
           visibility: createVisibility,
           days: filled,
         }),
       });
-      try {
-        await api(`/v1/plans/${encodeURIComponent(res.id)}/subscribe`, {
-          method: "POST",
-          body: JSON.stringify({}),
-        });
-      } catch {
-        /* own plan may already be readable; subscription is best-effort */
-      }
       setMessage("created:ok");
       setCreateTitle("");
       setCreateDescription("");
@@ -366,8 +399,9 @@ export function PlansPage() {
       setCreateStep(1);
       setSheet("none");
       await refreshPlans();
-      await refreshPublicAndSubs();
+      await refreshSubscriptions();
       setSelectedId(res.id);
+      setDaysJson(JSON.stringify(filled, null, 2));
       setActiveSubPlanId(res.id);
       setTab("mine");
     } catch (e) {
@@ -385,27 +419,25 @@ export function PlansPage() {
     setBusy(true);
     try {
       const days = parsePlanCsv(csv);
+      if (!days.length || days.some((day) => !passage(day.ref))) {
+        setMessage("invalid_days");
+        return;
+      }
       const res = await api<{ id: string }>("/v1/plans", {
         method: "POST",
         body: JSON.stringify({
           title: createTitle.trim() || t("plans.untitled"),
+          subscribe: true,
           visibility: createVisibility,
           days,
         }),
       });
-      try {
-        await api(`/v1/plans/${encodeURIComponent(res.id)}/subscribe`, {
-          method: "POST",
-          body: JSON.stringify({}),
-        });
-      } catch {
-        /* best-effort */
-      }
       setMessage("created:ok");
       setSheet("none");
       await refreshPlans();
-      await refreshPublicAndSubs();
+      await refreshSubscriptions();
       setSelectedId(res.id);
+      setDaysJson(JSON.stringify(days, null, 2));
       setActiveSubPlanId(res.id);
       setTab("mine");
     } catch (e) {
@@ -428,12 +460,29 @@ export function PlansPage() {
       setMessage("invalid_json");
       return;
     }
-    await api(`/v1/plans/${encodeURIComponent(selectedId)}`, {
-      method: "PATCH",
-      body: JSON.stringify({ days }),
-    });
-    setMessage("saved");
-    await refreshPlans();
+    if (
+      !days.length ||
+      days.some(
+        (d) =>
+          !d || typeof d !== "object" || !("ref" in d) || typeof d.ref !== "string" || !passage(d.ref),
+      )
+    ) {
+      setMessage("invalid_days");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api(`/v1/plans/${encodeURIComponent(selectedId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ days }),
+      });
+      await Promise.all([refreshPlans(), refreshSubscriptions()]);
+      setMessage("saved");
+    } catch {
+      setMessage("retry");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function subscribe(idOverride?: string) {
@@ -452,7 +501,7 @@ export function PlansPage() {
       setMessage("subscribed:ok");
       setSubscribeId("");
       setSheet("none");
-      await refreshPublicAndSubs();
+      await refreshSubscriptions();
       setActiveSubPlanId(id);
       setTab("mine");
     } catch (e) {
@@ -467,17 +516,33 @@ export function PlansPage() {
       setMessage("login_required");
       return;
     }
+    if (busy) return;
+    setBusy(true);
+    setMessage(null);
     const next = currentDay + 1;
-    await api(`/v1/plans/${encodeURIComponent(planId)}/progress`, {
-      method: "POST",
-      body: JSON.stringify({ day: next }),
-    });
-    setMessage("progress:ok");
-    await refreshPublicAndSubs();
+    try {
+      await api(`/v1/plans/${encodeURIComponent(planId)}/progress`, {
+        method: "POST",
+        body: JSON.stringify({ day: next, expectedDay: currentDay }),
+      });
+      setSubscriptions(
+        (prev) =>
+          prev?.map((s) =>
+            s.planId === planId ? { ...s, progressDay: next, devotionStep: "pause" } : s,
+          ) ?? null,
+      );
+      if (next === (activeSub?.days?.length ?? 0)) setTab("done");
+      document.querySelector(".app-main")?.scrollTo({ top: 0 });
+    } catch {
+      setMessage("retry");
+      await refreshSubscriptions();
+    } finally {
+      setBusy(false);
+    }
   }
 
   function advance() {
-    const next = nextStep(step);
+    const next = nextStep(step, stepGuide);
     if (next) void persistDevotion(next);
   }
 
@@ -495,11 +560,74 @@ export function PlansPage() {
   const canCreateNext = createTitle.trim().length > 0;
   const canCreateSubmit = draftDays.some((d) => d.ref.trim().length > 0);
 
+  const notice = message && (
+    <p className="plans-notice" role="status">
+      {message === "invalid_days"
+        ? r("unavailable")
+        : message === "retry"
+          ? r("retry")
+          : humanizeStatus(t, message)}
+    </p>
+  );
+  const picks = (
+    <Picks
+      lang={lang}
+      onChoose={(guide) => {
+        setMessage(null);
+        setPreview(guide);
+      }}
+    />
+  );
+  const daily = <DailyCard lang={lang} resume={dailyFocus} />;
+  function schedule(sub: Subscription) {
+    return (
+      <details className="reading-schedule">
+        <summary>
+          {r("preview")} · {sub.progressDay} / {sub.days?.length}
+        </summary>
+        <ol>
+          {sub.days?.map((day, index) => {
+            const href = readingPath(day.ref, "cuvs", {
+              planId: sub.planId,
+              day: index + 1,
+              completed: isSubscriptionComplete(sub),
+            });
+            return (
+              <li key={index} aria-current={index === sub.progressDay ? "step" : undefined}>
+                <small>{t("plans.dayOf", { day: index + 1 })}</small>
+                {href ? <Link to={href}>{readingLabel(day.ref, lang)}</Link> : day.ref}
+                {index < sub.progressDay ? "✓" : index === sub.progressDay ? r("today") : ""}
+              </li>
+            );
+          })}
+        </ol>
+      </details>
+    );
+  }
   return (
-    <section className="fade-up plans-page app-folio" data-testid="plans-page">
-      <h1 className="page-title">{t("nav.plans")}</h1>
-      {message && <p className="muted">{humanizeStatus(t, message)}</p>}
-
+    <section className="plans-page app-folio" data-testid="plans-page">
+      <header className="reading-head">
+        <h1 className="page-title">{r("title")}</h1>
+        {loggedIn && (
+          <button
+            type="button"
+            data-testid="plans-fab"
+            aria-label={t("plans.fabLabel")}
+            onClick={openActionsSheet}
+          >
+            <IconPlus />
+          </button>
+        )}
+      </header>
+      {!preview && sheet === "none" && notice}
+      {loadError && (
+        <p role="alert">
+          {r("loadError")}{" "}
+          <button type="button" className="btn ghost" onClick={() => void refreshSubscriptions()}>
+            {t("reader.retry")}
+          </button>
+        </p>
+      )}
       {!loggedIn && (
         <div className="panel folio-gate" data-testid="plans-login-gate">
           <p className="muted" style={{ marginTop: 0 }}>
@@ -520,7 +648,10 @@ export function PlansPage() {
             aria-selected={tab === item.id}
             className={`plans-tab${tab === item.id ? " is-active" : ""}`}
             data-testid={`plans-tab-${item.id}`}
-            onClick={() => setTab(item.id)}
+            onClick={() => {
+              setTab(item.id);
+              setMessage(null);
+            }}
           >
             {item.label}
           </button>
@@ -529,13 +660,24 @@ export function PlansPage() {
 
       {tab === "mine" && (
         <div className="plans-tab-panel" data-testid="plans-panel-mine" role="tabpanel">
+          {loggedIn && !subscriptions && !loadError && <p role="status">{r("loading")}</p>}
+          {(!activeSub || dailyFocus) && daily}
           {activeSubs.length > 0 && activeSub ? (
             <div className="panel plans-today" data-testid="plans-devotion-today">
               <div className="plans-today-head">
-                <h2>{t("plans.devotionToday")}</h2>
+                <h2>
+                  <Icon name="plan" />
+                  {t("plans.dayOf", { day: activeSub.progressDay + 1 })} / {activeSub.days?.length}
+                </h2>
+                <progress
+                  value={activeSub.progressDay}
+                  max={activeSub.days?.length || 1}
+                  aria-label={r("title")}
+                />
                 {activeSubs.length > 1 && (
                   <select
                     className="plans-today-plan-select"
+                    disabled={busy}
                     value={activeSub.planId}
                     aria-label={t("plans.devotionPlan")}
                     onChange={(e) => setActiveSubPlanId(e.target.value)}
@@ -555,13 +697,18 @@ export function PlansPage() {
               {todayDay ? (
                 <p className="muted plans-today-ref-line" data-testid="plans-today-reading">
                   {t("plans.todayReading")}
-                  {todayDay.title ? ` · ${todayDay.title}` : ""} · <strong>{todayDay.ref}</strong>
+                  {todayDay.title ? ` · ${todayDay.title}` : ""} ·{" "}
+                  <strong>{readingLabel(todayDay.ref, lang)}</strong>
                 </p>
               ) : (
                 <p className="muted">{t("plans.noTodayReading")}</p>
               )}
 
-              <ol className="plans-timeline" data-testid="plans-timeline" aria-label={t("plans.devotion")}>
+              <ol
+                className="plans-timeline"
+                data-testid="plans-timeline"
+                aria-label={t("plans.devotion")}
+              >
                 {stepGuide.map((s, i) => {
                   const state = i < progress.index ? "done" : i === progress.index ? "current" : "todo";
                   return (
@@ -569,6 +716,7 @@ export function PlansPage() {
                       <button
                         type="button"
                         className="plans-timeline-node"
+                        disabled={busy}
                         data-testid={`plans-timeline-${s}`}
                         aria-current={state === "current" ? "step" : undefined}
                         onClick={() => void persistDevotion(s)}
@@ -576,7 +724,9 @@ export function PlansPage() {
                         <span className="plans-timeline-dot" aria-hidden="true" />
                         <span className="plans-timeline-label">{t(`devotion.${s}`)}</span>
                       </button>
-                      {i < stepGuide.length - 1 && <span className="plans-timeline-rail" aria-hidden="true" />}
+                      {i < stepGuide.length - 1 && (
+                        <span className="plans-timeline-rail" aria-hidden="true" />
+                      )}
                     </li>
                   );
                 })}
@@ -588,33 +738,23 @@ export function PlansPage() {
                     current: progress.index + 1,
                     total: stepGuide.length,
                   })}
-                  · {t(`devotion.${step}`)}
+                  {" · "}
+                  {t(`devotion.${step}`)}
                 </p>
-                {step === "pause" && (
+                {(step === "pause" || step === "read") && (
                   <>
-                    <p className="plans-stage-body">{t("plans.stagePauseHint")}</p>
+                    <p className="plans-stage-body">
+                      {t(step === "pause" ? "plans.stagePauseHint" : "plans.stageReadHint")}
+                    </p>
                     {todayDay && (
                       <button
                         type="button"
                         className="btn plans-read-cta"
+                        disabled={busy}
                         data-testid="plans-start-reading"
-                        onClick={() => openReadingForSub(activeSub)}
+                        onClick={() => void openReadingForSub(activeSub)}
                       >
-                        {t("plans.startReading")}
-                      </button>
-                    )}
-                  </>
-                )}
-                {step === "read" && (
-                  <>
-                    <p className="plans-stage-body">{t("plans.stageReadHint")}</p>
-                    {todayDay && (
-                      <button
-                        type="button"
-                        className="btn plans-read-cta"
-                        data-testid="plans-start-reading"
-                        onClick={() => openReadingForSub(activeSub)}
-                      >
+                        <Icon name="book" />
                         {t("plans.startReading")}
                       </button>
                     )}
@@ -622,52 +762,71 @@ export function PlansPage() {
                 )}
                 {step === "reflect" && (
                   <>
-                    <h3 className="plans-stage-title">{calendarDevotion.reflectTitle}</h3>
-                    <p className="plans-stage-body plans-stage-body--scroll">
-                      {calendarDevotion.reflectBody}
-                    </p>
-                    <p className="muted plans-stage-attr">{calendarDevotion.attribution.reflect}</p>
+                    <p className="plans-stage-body">{todayDay?.note || r("guide")}</p>
+                    {todayDay && (
+                      <Journal
+                        key={activeSub.planId + "." + activeSub.progressDay}
+                        reference={todayDay.ref}
+                        lang={lang}
+                      />
+                    )}
                   </>
                 )}
                 {step === "pray" && (
                   <>
-                    <h3 className="plans-stage-title">{calendarDevotion.prayTitle}</h3>
-                    <p className="plans-stage-body plans-stage-body--scroll">
-                      {calendarDevotion.prayBody}
-                    </p>
-                    <p className="muted plans-stage-attr">{calendarDevotion.attribution.pray}</p>
+                    <p className="plans-stage-body">{response.prayer}</p>
+                    <p className="muted">{r("prayer")}</p>
                   </>
                 )}
                 {step === "act" && (
-                  <p className="plans-stage-body">{t("plans.stageActHint")}</p>
+                  <p className="plans-stage-body">{response.action ?? t("plans.stageActHint")}</p>
                 )}
-              </div>
-
-              <div className="toolbar plans-today-toolbar">
-                {!progress.done ? (
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={advance}
-                    data-testid="plans-next-step"
-                  >
-                    {step === "read" ? t("plans.continueReading") : t("plans.nextStep")}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={!activeSub}
-                    data-testid="plans-advance-day"
-                    onClick={() => {
-                      if (!activeSub) return;
-                      void advancePlanDay(activeSub.planId, activeSub.progressDay);
+                {(step === "reflect" || step === "pray") && (
+                  <details
+                    key={step}
+                    className="classic-reading"
+                    onToggle={(e) => {
+                      if (e.currentTarget.open) setClassic(true);
                     }}
                   >
-                    {t("plans.nextDayContent")}
-                  </button>
+                    <summary>{r("classic")}</summary>
+                    <h3>
+                      {step === "reflect" ? calendarDevotion.reflectTitle : calendarDevotion.prayTitle}
+                    </h3>
+                    <p className="plans-stage-body plans-stage-body--scroll">
+                      {step === "reflect" ? calendarDevotion.reflectBody : calendarDevotion.prayBody}
+                    </p>
+                    <p className="muted plans-stage-attr">{calendarDevotion.attribution[step]}</p>
+                  </details>
                 )}
               </div>
+              {step !== "pause" && (
+                <div className="toolbar plans-today-toolbar">
+                  {!progress.done ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className={"btn" + (step === "read" ? " ghost" : "")}
+                      onClick={advance}
+                      data-testid="plans-next-step"
+                    >
+                      {t("plans.nextStep")} · {t("devotion." + nextStep(step, stepGuide))}
+                      <Icon name="arrow" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy}
+                      data-testid="plans-advance-day"
+                      onClick={() => void advancePlanDay(activeSub.planId, activeSub.progressDay)}
+                    >
+                      {r("completed")}
+                    </button>
+                  )}
+                </div>
+              )}
+              {schedule(activeSub)}
               <details className="plans-advanced plans-today-more">
                 <summary>{t("plans.devotionMore")}</summary>
                 <p className="muted plans-stage-attr" data-testid="plans-devotion-source">
@@ -692,13 +851,10 @@ export function PlansPage() {
               </details>
             </div>
           ) : (
-            <div className="panel plans-empty-mine" data-testid="plans-empty-mine">
-              <p className="plans-empty-lead">{t("plans.emptyMine")}</p>
-              <p className="muted">{t("plans.emptyMineHint")}</p>
-            </div>
+            (subscriptions || !loggedIn) && <div data-testid="plans-empty-mine">{picks}</div>
           )}
-
-          {activeSubs.length > 0 && (
+          {activeSub && !dailyFocus && daily}
+          {activeSubs.length > 1 && (
             <div className="panel" data-testid="plans-subscriptions">
               <h2>{t("plans.subscriptions")}</h2>
               <p className="muted" style={{ marginTop: 0 }}>
@@ -724,7 +880,7 @@ export function PlansPage() {
                             {total > 0
                               ? ` · ${t("plans.dayOf", { day: Math.min((s.progressDay ?? 0) + 1, total) })} / ${total}`
                               : ` · ${t("plans.dayOf", { day: s.progressDay ?? 0 })}`}
-                            {day ? ` · ${day.ref}` : ""}
+                            {day ? ` · ${readingLabel(day.ref, lang)}` : ""}
                           </span>
                         </span>
                         <span className="plans-sub-row-cta">{t("plans.openReading")}</span>
@@ -777,16 +933,17 @@ export function PlansPage() {
 
       {tab === "discover" && (
         <div className="plans-tab-panel" data-testid="plans-panel-discover" role="tabpanel">
+          {picks}
           <div className="panel">
             <h2>{t("plans.public")}</h2>
             <p className="muted">{t("plans.discoverHint")}</p>
             <ul className="list">
-              {(publicPlans ?? []).length === 0 && <li className="muted">{t("plans.emptyDiscover")}</li>}
+              {(publicPlans ?? []).length === 0 && (
+                <li className="muted">{t("plans.emptyDiscover")}</li>
+              )}
               {(publicPlans ?? []).map((p) => {
                 const desc = (p.description ?? "").trim();
-                const showDesc =
-                  desc.length > 0 &&
-                  !/smoke|fixture|demo|test|样例|テスト/i.test(desc);
+                const showDesc = desc.length > 0 && !/smoke|fixture|demo|test|样例|テスト/i.test(desc);
                 return (
                   <li key={p.id}>
                     <strong>{p.title}</strong>
@@ -828,8 +985,9 @@ export function PlansPage() {
       {tab === "done" && (
         <div className="plans-tab-panel" data-testid="plans-panel-done" role="tabpanel">
           <div className="panel">
-            <h2>{t("plans.tabDone")}</h2>
-            <p className="muted">{t("plans.doneHint")}</p>
+            <h2>
+              <Icon name="plan" /> {t("plans.tabDone")} · {doneSubs.length}
+            </h2>
             <ul className="list">
               {doneSubs.length === 0 && <li className="muted">{t("plans.emptyDone")}</li>}
               {doneSubs.map((s) => {
@@ -840,8 +998,8 @@ export function PlansPage() {
                     <div className="muted">
                       {t("plans.completedBadge")}
                       {total > 0 ? ` · ${t("plans.daysCount", { count: total })}` : ""}
-                      {` · ${t("plans.dayOf", { day: s.progressDay ?? 0 })}`}
                     </div>
+                    {schedule(s)}
                   </li>
                 );
               })}
@@ -850,16 +1008,63 @@ export function PlansPage() {
         </div>
       )}
 
-      {loggedIn && sheet === "none" && (
-        <button
-          type="button"
-          className="comms-fab"
-          data-testid="plans-fab"
-          aria-label={t("plans.fabLabel")}
-          onClick={openActionsSheet}
+      {preview && (
+        <dialog
+          ref={dialog}
+          className="guide-dialog"
+          aria-labelledby="guide-title"
+          onCancel={(e) => {
+            if (busy) e.preventDefault();
+          }}
+          onClose={() => setPreview(null)}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busy) setPreview(null);
+          }}
         >
-          +
-        </button>
+          <div>
+            <button
+              type="button"
+              className="guide-close"
+              aria-label={r("close")}
+              disabled={busy}
+              onClick={() => setPreview(null)}
+            >
+              <Icon name="close" />
+            </button>
+            <Scenery theme={preview.id} />
+            <h2 id="guide-title">{preview.title}</h2>
+            <p className="muted">{preview.description}</p>
+            <ol>
+              {preview.days.map((day) => (
+                <li key={day.day}>
+                  <small>{t("plans.dayOf", { day: day.day })}</small>
+                  {readingLabel(day.ref, lang)}
+                </li>
+              ))}
+            </ol>
+            <p>{preview.days[0]?.note}</p>
+            {notice}
+            {loadError && (
+              <button type="button" onClick={() => void refreshSubscriptions()}>
+                {r("loadError")}
+              </button>
+            )}
+            <button
+              className="btn"
+              type="button"
+              disabled={busy || !subscriptions}
+              data-testid="guide-start"
+              onClick={() => void startGuide()}
+            >
+              {joined
+                ? isSubscriptionComplete(joined)
+                  ? t("plans.tabDone")
+                  : t("plans.continueReading")
+                : r("ready")}
+              <Icon name="arrow" />
+            </button>
+          </div>
+        </dialog>
       )}
 
       {sheet === "actions" && (
@@ -874,6 +1079,7 @@ export function PlansPage() {
               onClick={(e) => e.stopPropagation()}
             >
               <div className="sheet-handle" aria-hidden />
+              {notice}
               <div className="chat-sheet-head">
                 <h3 id="plans-actions-sheet-title" style={{ margin: 0 }}>
                   {t("plans.fabLabel")}
@@ -918,6 +1124,7 @@ export function PlansPage() {
               onClick={(e) => e.stopPropagation()}
             >
               <div className="sheet-handle" aria-hidden />
+              {notice}
               <div className="chat-sheet-head">
                 <h3 id="plans-create-sheet-title" style={{ margin: 0 }}>
                   {t("plans.newPlan")}
@@ -1094,6 +1301,7 @@ export function PlansPage() {
               onClick={(e) => e.stopPropagation()}
             >
               <div className="sheet-handle" aria-hidden />
+              {notice}
               <div className="chat-sheet-head">
                 <h3 id="plans-add-sheet-title" style={{ margin: 0 }}>
                   {t("plans.addPlan")}

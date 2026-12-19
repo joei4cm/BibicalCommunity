@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { VoiceRecorder } from "../components/VoiceRecorder";
+import type { VoiceNote } from "../lib/voice-message";
+import { watchChat } from "../lib/chat-updates";
+import { ChatAttachment } from "../components/ChatAttachment";
+import { byMessageTime, mergeMessagePage, type MessageCursor } from "../lib/chat-timeline";
+import { MessageActions } from "../components/MessageActions";
+import { MessageSearch } from "../components/MessageSearch";
+import { Fragment, useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import {
-  decryptSessionPayload,
-  deriveSessionKey,
-  encryptSessionPayload,
-} from "@logoshome/crypto";
+import { decryptSessionPayload, deriveSessionKey, encryptSessionPayload } from "@logoshome/crypto";
 import { isCoworkerAssemblyConversationTitle, messageReceiptState } from "@logoshome/shared";
 import { api, apiUrl, getToken } from "../lib/api";
 import { decryptChatMessage, encryptChatMessage, ensureRatchet } from "../lib/secure-chat";
@@ -15,7 +18,6 @@ import {
   readChatPreviews,
   readPlainSync,
   readThread,
-  writeCachedConversations,
   writeChatPreview,
   writePlainSync,
   writeThread,
@@ -23,7 +25,7 @@ import {
 import { fetchConversationsList } from "../lib/conversations-fetch";
 import { encryptGroupFanout } from "../lib/group-fanout";
 import { humanizeStatus, isLoadFailureNote, normalizeErrorCode } from "../lib/status";
-import { peerHasProductKeys } from "../lib/product-signal-chat";
+import { peerHasProductKeys, isProductRatchetHeader } from "../lib/product-signal-chat";
 import { hasLocalDeviceKeys, uploadDeviceKeyBundle } from "../lib/upload-device-keys";
 import { SheetPortal } from "../components/SheetPortal";
 import { EmojiPicker } from "../components/EmojiPicker";
@@ -32,13 +34,14 @@ import { CommsLoginGate, isAuthBlocked } from "../components/CommsLoginGate";
 import { CommsLoadError } from "../components/CommsLoadError";
 import { useCall } from "./CallProvider";
 import {
+  Icon,
   IconCheck,
   IconCheckRead,
   IconChevronLeft,
   IconEmoji,
   IconMore,
-  IconPaperclip,
   IconPhone,
+  IconVideo,
   IconPlus,
   IconSearch,
   IconSend,
@@ -50,11 +53,7 @@ import {
   payloadPreview,
   type ChatPayload,
 } from "../lib/chat-payload";
-import {
-  labelFromPeer,
-  loadPeerLabelCache,
-  mergePeerLabels,
-} from "../lib/peer-labels";
+import { labelFromPeer, loadPeerLabelCache, mergePeerLabels } from "../lib/peer-labels";
 
 function readerTranslationId(): string {
   try {
@@ -108,17 +107,13 @@ async function sessionKeyFor(conversationId: string) {
 }
 
 export function ChatPanel({
-  initialPeer,
-  onPeerConsumed,
   onThreadOpenChange,
   onBadgesMaybeChanged,
 }: {
-  initialPeer?: string | null;
-  onPeerConsumed?: () => void;
   onThreadOpenChange?: (open: boolean) => void;
   onBadgesMaybeChanged?: () => void;
 } = {}) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { startOutboundCall, shareScreen, endScreen, screenShareReady, callSessionActive } = useCall();
   const [searchParams, setSearchParams] = useSearchParams();
   const [conversations, setConversations] = useState<Conversation[]>(() =>
@@ -134,16 +129,53 @@ export function ChatPanel({
   const [kind, setKind] = useState<ConversationKind>("dm");
   const [title, setTitle] = useState("");
   const [groupPick, setGroupPick] = useState<string[]>([]);
-  const [draft, setDraft] = useState("");
+  // Keep unsent text in memory only, keyed by conversation.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draft = selectedId ? (drafts[selectedId] ?? "") : "";
+  function setDraft(value: string | ((prev: string) => string)) {
+    if (!selectedId) return;
+    setDrafts((prev) => {
+      const next = { ...prev };
+      const text = typeof value === "function" ? value(prev[selectedId] ?? "") : value;
+      if (text) next[selectedId] = text;
+      else delete next[selectedId];
+      return next;
+    });
+  }
+  const [replies, setReplies] = useState<Record<string, string | undefined>>({});
+  const replyId = selectedId ? replies[selectedId] : undefined;
+  const [actions, setActions] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [flash, setFlash] = useState<string | null>(null);
+  const swipe = useRef<{ x: number; y: number } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [favorites, setFavorites] = useState<
     { id: string; messageId: string; preview?: string; createdAt?: number }[]
   >([]);
   const [favoriteBusyId, setFavoriteBusyId] = useState<string | null>(null);
-  const [selfUserId, setSelfUserId] = useState<string | null>(null);
-  const [listTab, setListTab] = useState<"dm" | "group" | "archived">("dm");
+  const [selfUserId, setSelfUserId] = useState(() => localStorage.getItem("lh.userId"));
+  const pinsKey = "lh.chat.pins." + selfUserId;
+  const [pins, setPins] = useState<string[]>(() => {
+    try {
+      const value = JSON.parse(localStorage.getItem(pinsKey) ?? "[]");
+      return Array.isArray(value) ? value.filter((id) => typeof id === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  function togglePin(id: string) {
+    const next = pins.includes(id) ? pins.filter((p) => p !== id) : [id, ...pins];
+    try {
+      localStorage.setItem(pinsKey, JSON.stringify(next));
+      setPins(next);
+    } catch {
+      setFlash("chat.pinError");
+    }
+  }
+  const [listTab, setListTab] = useState<"all" | "dm" | "group" | "archived">("all");
   const [sheet, setSheet] = useState<"none" | "discover" | "compose">("none");
+  const [searched, setSearched] = useState(false);
   const [discoverQ, setDiscoverQ] = useState("");
   const [composeFilter, setComposeFilter] = useState("");
   const [discoverHits, setDiscoverHits] = useState<
@@ -154,7 +186,6 @@ export function ChatPanel({
     { userId: string; uid: string | null; nickname: string | null }[]
   >([]);
   const [emojiOpen, setEmojiOpen] = useState(false);
-  const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({});
   const [listQuery, setListQuery] = useState("");
   const [previews, setPreviews] = useState(readChatPreviews);
   const [friendIds, setFriendIds] = useState<Set<string>>(new Set());
@@ -166,19 +197,30 @@ export function ChatPanel({
   const selectedIdRef = useRef<string | null>(null);
   const onBadgesRef = useRef(onBadgesMaybeChanged);
   onBadgesRef.current = onBadgesMaybeChanged;
+  const cursorRef = useRef<MessageCursor | null>(null);
+  const oldestRef = useRef<MessageCursor | null>(null);
+  const [history, setHistory] = useState<"end" | "available" | "loading" | "failed">("end");
+  const fetchOlder = useRef<() => void>(() => {});
+  const anchor = useRef<{ height: number; top: number } | null>(null);
+  const [unreadStart, setUnreadStart] = useState<string | null>(null);
   const loadedThreadRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
+  const [awayFromBottom, setAwayFromBottom] = useState(false);
   const stickToBottomRef = useRef(true);
-  const prevMsgSigRef = useRef("");
-  const mediaLoadedRef = useRef<Set<string>>(new Set());
+  const readingPositions = useRef(new Map<string, number>());
+  const restoreDistance = useRef<number | undefined>(undefined);
+  const cacheIds = useRef<string[]>([]);
+  const fetchedThread = useRef<string | null>(null);
   const selfDeviceId = useMemo(() => localStorage.getItem("lh.deviceId"), []);
 
   function scrollMessagesToBottom(force = false) {
     const el = messagesRef.current;
     if (!el) return;
     if (!force && !stickToBottomRef.current) return;
+    stickToBottomRef.current = true;
+    setAwayFromBottom(false);
     el.scrollTop = el.scrollHeight;
   }
 
@@ -186,7 +228,14 @@ export function ChatPanel({
     const el = messagesRef.current;
     if (!el) return;
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-    stickToBottomRef.current = dist < 96;
+    if (el.scrollTop < 55 && dist > 120 && history === "available") fetchOlder.current();
+    const near = dist < 96;
+    if (selectedId) {
+      if (near) readingPositions.current.delete(selectedId);
+      else readingPositions.current.set(selectedId, dist);
+    }
+    if (near !== stickToBottomRef.current) setAwayFromBottom(!near);
+    stickToBottomRef.current = near;
   }
 
   const selected = useMemo(
@@ -196,7 +245,6 @@ export function ChatPanel({
 
   const [keyBusy, setKeyBusy] = useState(false);
   const [localKeysReady, setLocalKeysReady] = useState(false);
-  const keysPromptedRef = useRef(false);
 
   async function refreshLocalKeysReady() {
     const has = await hasLocalDeviceKeys();
@@ -231,7 +279,7 @@ export function ChatPanel({
         setNote("chat_degraded_awaiting_peer");
       }
     } catch (e) {
-      setNote(e instanceof Error ? e.message : "keys_failed");
+      setNote("keys_failed");
     } finally {
       setKeyBusy(false);
     }
@@ -240,16 +288,20 @@ export function ChatPanel({
   function renderNote(code: string) {
     const text = humanizeStatus(t, code);
     const showUpload =
-      code === "chat_degraded_soft" && !localKeysReady && !keyBusy;
+      ["chat_degraded_soft", "chat_keys_required", "keys_failed"].includes(code) && !localKeysReady;
     if (!showUpload) {
       return (
-        <p className="muted im-note" data-testid={code.startsWith("chat_degraded") ? "chat-keys-tip" : undefined}>
+        <p
+          role="status"
+          className="muted im-note"
+          data-testid={code.startsWith("chat_degraded") ? "chat-keys-tip" : undefined}
+        >
           {text}
         </p>
       );
     }
     return (
-      <p className="muted im-note" data-testid="chat-keys-tip">
+      <p role="status" className="muted im-note" data-testid="chat-keys-tip">
         {text}{" "}
         <button
           type="button"
@@ -265,25 +317,21 @@ export function ChatPanel({
   }
 
   useEffect(() => {
-    void refreshLocalKeysReady();
-  }, [selectedId]);
-
-  // Opening a thread without local keys: soft banner only — never block with confirm().
-  useEffect(() => {
-    if (!selectedId || !getToken() || keysPromptedRef.current || keyBusy) return;
+    if (!selectedId || !getToken()) return;
     let cancelled = false;
-    void (async () => {
-      const has = await hasLocalDeviceKeys();
-      if (cancelled) return;
-      setLocalKeysReady(has);
-      if (has || keysPromptedRef.current) return;
-      keysPromptedRef.current = true;
-      setNote("chat_degraded_soft");
-    })();
+    void hasLocalDeviceKeys()
+      .then((has) => {
+        if (cancelled) return;
+        setLocalKeysReady(has);
+        if (!has) setNote((prev) => prev ?? "chat_degraded_soft");
+      })
+      .catch(() => {
+        if (!cancelled) setNote("keys_failed");
+      });
     return () => {
       cancelled = true;
     };
-  }, [selectedId, keyBusy]);
+  }, [selectedId]);
 
   useEffect(() => {
     onThreadOpenChange?.(Boolean(selectedId));
@@ -300,6 +348,7 @@ export function ChatPanel({
   );
   const filteredActive = useMemo(() => {
     if (listTab === "archived") return [];
+    if (listTab === "all") return activeConversations;
     if (listTab === "group") {
       // Seminars are calendar items now; legacy seminar chats still appear under groups.
       return activeConversations.filter((c) => c.kind === "group" || c.kind === "seminar");
@@ -307,7 +356,7 @@ export function ChatPanel({
     return activeConversations.filter((c) => c.kind === listTab);
   }, [activeConversations, listTab]);
 
-  const refreshConversations = useCallback(async (opts?: { quiet?: boolean }) => {
+  const refreshConversations = useCallback(async (opts?: { quiet?: boolean; force?: boolean }) => {
     if (!getToken()) {
       setListHydrated(true);
       if (!opts?.quiet) setNote("login_required");
@@ -315,10 +364,9 @@ export function ChatPanel({
     }
     try {
       // Share CallProvider's in-flight/fresh snapshot — don't force a second GET.
-      const list = (await fetchConversationsList()) as Conversation[];
+      const list = (await fetchConversationsList({ force: opts?.force })) as Conversation[];
       conversationsRef.current = list;
       setConversations(list);
-      writeCachedConversations(list);
       const fromPeers: Record<string, string> = {};
       for (const c of list) {
         for (const p of c.peers ?? []) {
@@ -328,7 +376,7 @@ export function ChatPanel({
       if (Object.keys(fromPeers).length > 0) {
         setPeerLabels((prev) => mergePeerLabels(prev, fromPeers));
       }
-      if (!opts?.quiet) setNote(null);
+      if (!opts?.quiet) setNote((prev) => (isLoadFailureNote(prev) ? null : prev));
     } catch (e) {
       if (!opts?.quiet) setNote(normalizeErrorCode(e));
     } finally {
@@ -337,7 +385,7 @@ export function ChatPanel({
   }, []);
 
   useEffect(() => {
-    if (!getToken()) return;
+    if (selfUserId || !getToken()) return;
     void api<{ id?: string; userId?: string }>("/v1/me")
       .then((me) => setSelfUserId(me.id ?? me.userId ?? null))
       .catch(() => setSelfUserId(null));
@@ -399,93 +447,54 @@ export function ChatPanel({
   const peerFromQuery = searchParams.get("peer");
   const conversationFromQuery = searchParams.get("conversation");
   useEffect(() => {
-    if (!peerFromQuery || !getToken()) return;
+    if ((!peerFromQuery && !conversationFromQuery) || !getToken()) return;
     let cancelled = false;
     void (async () => {
       try {
-        const resList = await api<{ conversations: Conversation[] }>("/v1/chat/conversations");
+        let list = (await fetchConversationsList()) as Conversation[];
         if (cancelled) return;
-        setConversations(resList.conversations);
-        const existing = resList.conversations.find(
-          (c) => c.kind === "dm" && (c.peerUserIds ?? []).includes(peerFromQuery),
+        let found = list.find((c) =>
+          peerFromQuery
+            ? c.kind === "dm" && c.peerUserIds?.includes(peerFromQuery)
+            : c.id === conversationFromQuery,
         );
-        if (existing) {
-          setSelectedId(existing.id);
-          setListTab("dm");
-        } else {
-          const res = await api<{ id: string }>("/v1/chat/conversations", {
-            method: "POST",
-            body: JSON.stringify({ kind: "dm", memberIds: [peerFromQuery] }),
-          });
+        if (!found) {
+          let id = conversationFromQuery;
+          if (peerFromQuery) {
+            const result = await api<{ id: string }>("/v1/chat/conversations", {
+              method: "POST",
+              body: JSON.stringify({ kind: "dm", memberIds: [peerFromQuery] }),
+            });
+            id = result.id;
+          }
+          list = (await fetchConversationsList({ force: true })) as Conversation[];
           if (cancelled) return;
-          const again = await api<{ conversations: Conversation[] }>("/v1/chat/conversations");
-          if (cancelled) return;
-          setConversations(again.conversations);
-          setSelectedId(res.id);
-          setListTab("dm");
+          found = list.find((c) => c.id === id);
         }
-        onPeerConsumed?.();
-        setSearchParams(
-          (prev) => {
-            const next = new URLSearchParams(prev);
-            next.delete("peer");
-            return next;
-          },
-          { replace: true },
-        );
+        if (!found) throw new Error("chat.notFound");
+        conversationsRef.current = list;
+        setConversations(list);
+        setListTab(found.membership.archived ? "archived" : "all");
+        setSelectedId(found.id);
       } catch (e) {
-        if (!cancelled) setNote(e instanceof Error ? e.message : "error");
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [peerFromQuery, setSearchParams, onPeerConsumed]);
-
-  // Allow parent to nudge a peer open without relying solely on the URL effect race.
-  useEffect(() => {
-    if (!initialPeer || peerFromQuery) return;
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.set("peer", initialPeer);
-        return next;
-      },
-      { replace: true },
-    );
-  }, [initialPeer, peerFromQuery, setSearchParams]);
-
-  useEffect(() => {
-    if (!conversationFromQuery || !getToken()) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const resList = await api<{ conversations: Conversation[] }>("/v1/chat/conversations");
-        if (cancelled) return;
-        setConversations(resList.conversations);
-        const found = resList.conversations.find((c) => c.id === conversationFromQuery);
-        if (found) {
-          setSelectedId(conversationFromQuery);
-          setListTab(
-            found.kind === "dm" ? "dm" : found.kind === "group" || found.kind === "seminar" ? "group" : "dm",
+        if (!cancelled) setNote(normalizeErrorCode(e));
+      } finally {
+        if (!cancelled)
+          setSearchParams(
+            (prev) => {
+              const next = new URLSearchParams(prev);
+              next.delete("peer");
+              next.delete("conversation");
+              return next;
+            },
+            { replace: true },
           );
-        }
-        setSearchParams(
-          (prev) => {
-            const next = new URLSearchParams(prev);
-            next.delete("conversation");
-            return next;
-          },
-          { replace: true },
-        );
-      } catch (e) {
-        if (!cancelled) setNote(e instanceof Error ? e.message : "error");
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [conversationFromQuery, setSearchParams]);
+  }, [peerFromQuery, conversationFromQuery, setSearchParams]);
 
   const peersFor = useCallback(
     (conversationId: string | null) => {
@@ -500,7 +509,7 @@ export function ChatPanel({
   useEffect(() => {
     plaintextsRef.current = plaintexts;
   }, [plaintexts]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     messageRowsRef.current = messages;
   }, [messages]);
   useEffect(() => {
@@ -508,28 +517,65 @@ export function ChatPanel({
   }, [selfUserId]);
 
   const loadMessages = useCallback(
-    async (conversationId: string, mode: "full" | "incremental" = "full") => {
+    async (conversationId: string, mode: "full" | "incremental" | "older", signal: AbortSignal) => {
       const hadUnread =
         (conversationsRef.current.find((c) => c.id === conversationId)?.unreadCount ?? 0) > 0;
-      const known = mode === "incremental" ? messageRowsRef.current : [];
-      const durableKnown = known.filter((m) => !m.id.startsWith("temp_"));
-      const after =
-        durableKnown.length > 0
-          ? durableKnown.reduce((max, m) => Math.max(max, m.createdAt), 0)
-          : 0;
-      // First open: recent page only. Incremental: after-cursor without re-pulling history.
-      const qs =
-        after > 0 ? `?after=${after}&limit=100` : mode === "full" ? "?limit=50" : "?limit=100";
+      const initialRows = messageRowsRef.current;
+      const older = mode === "older";
+      const cursor = older ? oldestRef.current : mode === "incremental" ? cursorRef.current : null;
+      const initial = loadedThreadRef.current !== conversationId;
+      const direction = older ? "before" : "after";
+      const qs = new URLSearchParams({ limit: cursor && !older ? "100" : "50" });
+      if (cursor) {
+        qs.set(direction, String(cursor.createdAt));
+        qs.set(direction + "Id", cursor.id);
+      }
       const res = await api<{
         messages: ChatMessage[];
+        lastReadAt?: number;
         peerLastReadAt?: number | null;
-      }>(`/v1/chat/conversations/${conversationId}/messages${qs}`);
-      if (selectedIdRef.current !== conversationId) return;
+        hasMore?: boolean;
+      }>(`/v1/chat/conversations/${conversationId}/messages?${qs}`, { signal });
+      if (signal.aborted || selectedIdRef.current !== conversationId) return;
       const now = Date.now();
+      fetchedThread.current = conversationId;
+      const lastServer = res.messages.at(-1);
+      if (!older && lastServer) cursorRef.current = lastServer;
+      if (!older && (initial || !oldestRef.current)) {
+        oldestRef.current = res.messages[0] ?? null;
+        setHistory(res.hasMore && oldestRef.current ? "available" : "end");
+      }
+      if (initial && hadUnread) {
+        const row = conversationsRef.current.find((c) => c.id === conversationId);
+        const first = res.messages.find(
+          (m) =>
+            m.createdAt > (row?.membership.lastReadAt ?? 0) && m.senderUserId !== selfUserIdRef.current,
+        );
+        if (first) setUnreadStart(first.id);
+      }
+      const after = !older && cursor != null;
       const incoming = res.messages.filter((m) => m.expiresAt == null || m.expiresAt > now);
+      const durableKnown = initialRows.filter((m) => !m.id.startsWith("temp_"));
       const knownIds = new Set(durableKnown.map((m) => m.id));
-      const fresh = after > 0 ? incoming.filter((m) => !knownIds.has(m.id)) : incoming;
-      if (after > 0 && fresh.length === 0) {
+      const fresh = after ? incoming.filter((m) => !knownIds.has(m.id)) : incoming;
+      const unchanged = after
+        ? !incoming.length
+        : !older &&
+          !initial &&
+          incoming.length <= initialRows.length &&
+          (res.hasMore || incoming.length === initialRows.length) &&
+          incoming.every(
+            (m, i) =>
+              m.id === initialRows[initialRows.length - incoming.length + i]?.id &&
+              m.ciphertext === initialRows[initialRows.length - incoming.length + i]?.ciphertext &&
+              plaintextsRef.current[m.id] &&
+              plaintextsRef.current[m.id] !== "[ciphertext]",
+          );
+      if (
+        unchanged &&
+        !hadUnread &&
+        !durableKnown.some((m) => m.expiresAt != null && m.expiresAt <= now)
+      ) {
         if (res.peerLastReadAt !== undefined) {
           setConversations((prev) => {
             const cur = prev.find((c) => c.id === conversationId);
@@ -543,65 +589,65 @@ export function ChatPanel({
         }
         return;
       }
-      // Keep in-flight optimistic rows (temp_*) unless a durable self message already covers them.
-      const pendingTemps = (after > 0 ? known : messageRowsRef.current).filter((m) =>
-        m.id.startsWith("temp_"),
-      );
-      const liveBase =
-        after > 0
-          ? [
-              ...durableKnown.filter((m) => m.expiresAt == null || m.expiresAt > now),
-              ...fresh,
-            ]
-          : incoming;
       const me = selfUserIdRef.current;
-      const deviceId = localStorage.getItem("lh.deviceId");
-      const keptTemps = pendingTemps.filter((t) => {
-        return !liveBase.some(
-          (m) =>
-            ((me && m.senderUserId === me) || (deviceId && m.senderDeviceId === deviceId)) &&
-            Math.abs(m.createdAt - t.createdAt) < 20_000,
+      const startedWith = new Set(initialRows.map((m) => m.id));
+      if (initial) for (const id of cacheIds.current) startedWith.add(id);
+      const mergePage = () =>
+        mergeMessagePage(
+          messageRowsRef.current,
+          incoming,
+          older ? "older" : initial ? "initial" : after ? "incremental" : "refresh",
+          Boolean(res.hasMore),
+          startedWith,
+          now,
         );
-      });
-      const liveIds = new Set(liveBase.map((m) => m.id));
-      const live = [...liveBase, ...keptTemps.filter((m) => !liveIds.has(m.id))].sort(
-        (a, b) => a.createdAt - b.createdAt,
-      );
-      setMessages((prev) => {
-        if (
-          prev.length === live.length &&
-          prev.every((m, i) => m.id === live[i]?.id && m.ciphertext === live[i]?.ciphertext)
-        ) {
-          return prev;
-        }
-        return live;
-      });
-      // GET messages marks the thread read when something new arrived.
-      setConversations((prev) => {
-        const next = prev.map((c) =>
-          c.id === conversationId
-            ? {
-                ...c,
-                unreadCount: 0,
-                peerLastReadAt:
-                  res.peerLastReadAt !== undefined ? res.peerLastReadAt : c.peerLastReadAt,
-                membership: { ...c.membership, lastReadAt: now },
-                lastMessageAt: live[live.length - 1]?.createdAt ?? c.lastMessageAt,
-              }
-            : c,
-        );
-        conversationsRef.current = next;
-        return next;
-      });
-      if (hadUnread) onBadgesRef.current?.();
+      const live = older ? initialRows : mergePage();
+      if (!older) {
+        setMessages((prev) => {
+          if (
+            prev.length === live.length &&
+            prev.every(
+              (m, i) =>
+                m.id === live[i]?.id &&
+                m.createdAt === live[i]?.createdAt &&
+                m.ciphertext === live[i]?.ciphertext,
+            )
+          ) {
+            return prev;
+          }
+          return live;
+        });
+        // GET messages marks the thread read when something new arrived.
+        setConversations((prev) => {
+          const next = prev.map((c) =>
+            c.id === conversationId
+              ? {
+                  ...c,
+                  unreadCount: 0,
+                  peerLastReadAt:
+                    res.peerLastReadAt !== undefined ? res.peerLastReadAt : c.peerLastReadAt,
+                  membership: {
+                    ...c.membership,
+                    lastReadAt: res.lastReadAt ?? c.membership.lastReadAt,
+                  },
+                  lastMessageAt: live[live.length - 1]?.createdAt ?? c.lastMessageAt,
+                }
+              : c,
+          );
+          conversationsRef.current = next;
+          return next;
+        });
+        if (hadUnread || (after && fresh.some((m) => m.senderUserId !== me))) onBadgesRef.current?.();
+      }
       const convo = conversationsRef.current.find((c) => c.id === conversationId);
       const peer = (convo?.peerUserIds ?? []).find(Boolean) ?? null;
       const prevPt = plaintextsRef.current;
-      const toDecode = after > 0 ? fresh : live;
+      const toDecode = after ? fresh : incoming;
       const decoded: Record<string, string> = {};
       const pending: ChatMessage[] = [];
       for (const m of toDecode) {
-        const cached = prevPt[m.id] && prevPt[m.id] !== "[ciphertext]" ? prevPt[m.id] : readPlainSync(m.id);
+        const cached =
+          prevPt[m.id] && prevPt[m.id] !== "[ciphertext]" ? prevPt[m.id] : readPlainSync(m.id);
         if (cached) {
           decoded[m.id] = cached;
         } else {
@@ -625,6 +671,7 @@ export function ChatPanel({
             const text = await decodeStoredChatMessage({
               conversationId,
               messageId: m.id,
+              expiresAt: m.expiresAt,
               ratchetHeader: m.ratchetHeader,
               ciphertext: m.ciphertext,
               peerUserId: peer,
@@ -633,21 +680,55 @@ export function ChatPanel({
             return [m.id, text] as const;
           }),
         );
+        if (signal.aborted || selectedIdRef.current !== conversationId) return;
         for (const [id, text] of parts) decoded[id] = text;
         // Progressive paint so the thread isn't blank until the last message decrypts.
-        if (i + CONCURRENCY < pending.length) {
+        if (!older && i + CONCURRENCY < pending.length) {
           setPlaintexts((prev) => ({ ...prev, ...Object.fromEntries(parts) }));
         }
       }
-      for (const [id, text] of Object.entries(decoded)) writePlainSync(id, text);
+      if (signal.aborted || selectedIdRef.current !== conversationId) return;
+      if (
+        incoming.some(
+          (message) =>
+            message.senderUserId !== me &&
+            isProductRatchetHeader(message.ratchetHeader) &&
+            decoded[message.id] &&
+            decoded[message.id] !== "[ciphertext]",
+        )
+      ) {
+        setNote((prev) =>
+          prev === "chat_degraded_awaiting_peer" || prev === "keys_uploaded" ? null : prev,
+        );
+      }
+      if (older) {
+        // Prepend only after decrypting: the final bubble heights determine
+        // how far to adjust the scroll position.
+        const el = messagesRef.current;
+        if (el) {
+          anchor.current = { height: el.scrollHeight, top: el.scrollTop };
+          stickToBottomRef.current = false;
+        }
+        oldestRef.current = res.messages[0] ?? null;
+        setHistory(res.hasMore && oldestRef.current ? "available" : "end");
+        setMessages(mergePage());
+        setPlaintexts((prev) => ({ ...prev, ...decoded }));
+        return;
+      }
       void writeThread(conversationId, peer, live).catch(() => {});
       const last = live[live.length - 1];
-      const lastText = last ? decoded[last.id] ?? readPlainSync(last.id) : null;
-      if (last && lastText && lastText !== "[ciphertext]") {
+      const lastText = last ? (decoded[last.id] ?? readPlainSync(last.id)) : null;
+      if (
+        last &&
+        last.expiresAt == null &&
+        !last.id.startsWith("temp_") &&
+        lastText &&
+        lastText !== "[ciphertext]"
+      ) {
         writeChatPreview(conversationId, payloadPreview(lastText, lastText), last.createdAt);
         window.dispatchEvent(new Event("lh:chat-previews"));
       }
-      if (after > 0) {
+      if (after) {
         if (Object.keys(decoded).length === 0) return;
         setPlaintexts((prev) => ({ ...prev, ...decoded }));
       } else {
@@ -655,13 +736,15 @@ export function ChatPanel({
         setPlaintexts((prev) => {
           const prevKeys = Object.keys(prev);
           const nextKeys = Object.keys(decoded);
-          if (
-            prevKeys.length === nextKeys.length &&
-            nextKeys.every((k) => prev[k] === decoded[k])
-          ) {
+          if (prevKeys.length === nextKeys.length && nextKeys.every((k) => prev[k] === decoded[k])) {
             return prev;
           }
-          return decoded;
+          // Keep optimistic sends that were committed during decryption.
+          const next = { ...decoded };
+          for (const m of messageRowsRef.current) {
+            if (prev[m.id] && !(m.id in next)) next[m.id] = prev[m.id]!;
+          }
+          return next;
         });
       }
     },
@@ -672,7 +755,13 @@ export function ChatPanel({
     if (!getToken()) return;
     try {
       const res = await api<{
-        favorites: { id: string; messageId: string; ciphertext: string; iv: string; createdAt: number }[];
+        favorites: {
+          id: string;
+          messageId: string;
+          ciphertext: string;
+          iv: string;
+          createdAt: number;
+        }[];
       }>("/v1/chat/favorites");
       const key = await sessionKeyFor("fav");
       const decoded = await Promise.all(
@@ -745,70 +834,192 @@ export function ChatPanel({
     return () => window.removeEventListener("lh:chat-previews", onPreviews);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     selectedIdRef.current = selectedId;
+    cursorRef.current = null;
+    oldestRef.current = null;
+    anchor.current = null;
+    setHistory("end");
+    setUnreadStart(null);
+    setSearchOpen(false);
+    setActions(null);
+    setFlash(null);
     loadedThreadRef.current = null;
+    setEmojiOpen(false);
+    setNote(null);
+    messageRowsRef.current = [];
+    plaintextsRef.current = {};
     setMessages([]);
     setPlaintexts({});
-    prevMsgSigRef.current = "";
+    restoreDistance.current = selectedId ? readingPositions.current.get(selectedId) : undefined;
+    fetchedThread.current = null;
+    cacheIds.current = [];
+    setAwayFromBottom(false);
     if (!selectedId) return;
     stickToBottomRef.current = true;
     const id = selectedId;
+    let disposed = false;
     void readThread(id)
       .then((cached) => {
-        if (!cached || selectedIdRef.current !== id || loadedThreadRef.current === id) return;
+        if (disposed || !cached || fetchedThread.current === id || messageRowsRef.current.length)
+          return;
+        cacheIds.current = cached.messages.map((m) => m.id);
         const plains: Record<string, string> = {};
         for (const message of cached.messages) {
           const text = readPlainSync(message.id);
           if (text) plains[message.id] = text;
         }
-        setMessages(cached.messages);
+        setMessages(
+          cached.messages
+            .slice(-50)
+            .filter(
+              (m) => !m.id.startsWith("temp_") && (m.expiresAt == null || m.expiresAt > Date.now()),
+            ),
+        );
         if (Object.keys(plains).length > 0) setPlaintexts(plains);
       })
       .catch(() => {});
-    void loadMessages(selectedId, "full").catch((e) => setNote(e instanceof Error ? e.message : "error"));
+    return () => {
+      disposed = true;
+      selectedIdRef.current = null;
+    };
   }, [selectedId, loadMessages]);
 
-  // Stick to bottom when the thread grows (send or receive), unless user scrolled up.
-  useEffect(() => {
-    if (!selectedId) return;
-    const sig = `${messages.length}:${messages[messages.length - 1]?.id ?? ""}`;
-    const changed = sig !== prevMsgSigRef.current;
-    const wasEmpty = prevMsgSigRef.current === "" || prevMsgSigRef.current.startsWith("0:");
-    prevMsgSigRef.current = sig;
-    if (!changed) return;
-    requestAnimationFrame(() => {
-      scrollMessagesToBottom(wasEmpty || stickToBottomRef.current);
-    });
-  }, [messages, plaintexts, selectedId]);
+  useLayoutEffect(() => {
+    const el = messagesRef.current;
+    if (el && anchor.current) {
+      el.scrollTop = anchor.current.top + el.scrollHeight - anchor.current.height;
+      anchor.current = null;
+    }
+  }, [messages]);
 
-  /** Soft realtime: incremental poll of the open thread (full resync every ~20s). */
+  // Restore the reading position before paint, then follow new messages only
+  // when the reader is near the bottom.
+  useLayoutEffect(() => {
+    const el = messagesRef.current;
+    if (!el || !messages.length || messages !== messageRowsRef.current) return;
+    const distance = restoreDistance.current;
+    if (distance !== undefined && el.scrollHeight > el.clientHeight) {
+      restoreDistance.current = undefined;
+      el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - distance);
+      stickToBottomRef.current = false;
+      setAwayFromBottom(true);
+    } else scrollMessagesToBottom();
+  }, [messages, plaintexts]);
+
+  // Expiration must not depend on network availability or polling frequency.
+  useEffect(() => {
+    const next = messages.reduce((time, m) => Math.min(time, m.expiresAt ?? Infinity), Infinity);
+    if (!Number.isFinite(next)) return;
+    const timer = window.setTimeout(
+      () => {
+        const now = Date.now();
+        setMessages((rows) => rows.filter((m) => m.expiresAt == null || m.expiresAt > now));
+        setPlaintexts((prev) => {
+          const current = { ...prev };
+          for (const m of messages) if (m.expiresAt != null && m.expiresAt <= now) delete current[m.id];
+          return current;
+        });
+      },
+      Math.min(2147483647, Math.max(1, next - Date.now())),
+    );
+    return () => window.clearTimeout(timer);
+  }, [messages]);
+  const [syncState, setSyncState] = useState<"loading" | "ready" | "offline">("loading");
+  // Only one thread request at a time. Back off on failure, resume on reconnect.
   useEffect(() => {
     if (!selectedId) return;
-    const POLL_MS = 2_500;
-    let ticks = 0;
-    const tick = () => {
-      if (document.visibilityState !== "visible") return;
-      ticks += 1;
-      const ready = loadedThreadRef.current === selectedId;
-      const mode = ready && ticks % 8 !== 0 ? "incremental" : "full";
-      void loadMessages(selectedId, mode).catch(() => {
-        /* keep last good snapshot while offline */
-      });
+    let loading = false;
+    let disposed = false;
+    const controller = new AbortController();
+    let failures = 0;
+    let lastFull = 0;
+    let connected = false;
+    let queuedUpdate = false;
+    let lastRequest = 0;
+    let timer: number;
+    let queuedHistory = false;
+    const tick = async () => {
+      if (disposed || loading || document.visibilityState !== "visible") return;
+      window.clearTimeout(timer);
+      loading = true;
+      lastRequest = Date.now();
+      const older = queuedHistory;
+      if (!older) queuedUpdate = false;
+      queuedHistory = false;
+      try {
+        const full = loadedThreadRef.current !== selectedId || Date.now() - lastFull >= 30000;
+        await loadMessages(
+          selectedId,
+          older ? "older" : full ? "full" : "incremental",
+          controller.signal,
+        );
+        if (!disposed) {
+          if (full && !older) lastFull = Date.now();
+          failures = 0;
+          setSyncState("ready");
+        }
+      } catch {
+        if (older) {
+          if (!disposed) setHistory("failed");
+          return;
+        }
+        failures++;
+        if (!disposed) setSyncState("offline");
+      } finally {
+        loading = false;
+        if (!disposed) {
+          const delay = failures ? 2500 * 2 ** Math.min(failures, 3) : connected ? 10000 : 2500;
+          timer = window.setTimeout(tick, queuedHistory ? 0 : queuedUpdate ? 650 : delay);
+        }
+      }
     };
-    const timer = window.setInterval(tick, POLL_MS);
+    setSyncState("loading");
+    fetchOlder.current = () => {
+      if (!oldestRef.current || queuedHistory) return;
+      queuedHistory = true;
+      setHistory("loading");
+      void tick();
+    };
+    // Coalesce bursts without losing notifications received during decryption.
+    function changed() {
+      if (disposed || document.hidden) return;
+      if (loading) {
+        queuedUpdate = true;
+        return;
+      }
+      window.clearTimeout(timer);
+      timer = window.setTimeout(tick, Math.max(50, 650 - (Date.now() - lastRequest)));
+    }
+    const stopUpdates = watchChat(
+      selectedId,
+      (open) => {
+        if (open !== connected) {
+          connected = open;
+          changed();
+        }
+      },
+      changed,
+    );
+    timer = window.setTimeout(tick, 0);
+    window.addEventListener("online", tick);
     const onVis = () => {
       if (document.visibilityState === "visible") tick();
     };
     const onControl = (ev: Event) => {
       const id = (ev as CustomEvent<{ conversationId?: string }>).detail?.conversationId;
-      if (id && id === selectedId) tick();
+      if (id && id === selectedId) changed();
     };
     window.addEventListener("focus", tick);
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("lh:chat-messages", onControl);
     return () => {
-      window.clearInterval(timer);
+      fetchOlder.current = () => {};
+      disposed = true;
+      stopUpdates();
+      controller.abort();
+      window.clearTimeout(timer);
+      window.removeEventListener("online", tick);
       window.removeEventListener("focus", tick);
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("lh:chat-messages", onControl);
@@ -852,9 +1063,9 @@ export function ChatPanel({
       setGroupPick([]);
       setTitle("");
       setSheet("none");
-      await refreshConversations();
+      await refreshConversations({ force: true });
       setSelectedId(res.id);
-      setListTab(useKind === "seminar" ? "group" : useKind === "group" ? "group" : "dm");
+      setListTab("all");
       setNote(null);
     } catch (e) {
       setNote(e instanceof Error ? e.message : "error");
@@ -869,7 +1080,7 @@ export function ChatPanel({
       return;
     }
     const q = discoverQ.trim();
-    if (!q) {
+    if (!q || busy) {
       setDiscoverHits([]);
       return;
     }
@@ -878,10 +1089,24 @@ export function ChatPanel({
       const res = await api<{ results: { id: string; uid: string; nickname: string | null }[] }>(
         `/v1/me/search?q=${encodeURIComponent(q)}`,
       );
+      setSearched(true);
       setDiscoverHits(res.results);
       setNote(null);
     } catch (e) {
       setNote(e instanceof Error ? e.message : "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function requestFriend(userId: string) {
+    setBusy(true);
+    try {
+      await api("/v1/friends/request", { method: "POST", body: JSON.stringify({ userId }) });
+      setSheet("none");
+      setNote("friend_request_sent");
+    } catch (e) {
+      setNote(normalizeErrorCode(e));
     } finally {
       setBusy(false);
     }
@@ -898,7 +1123,7 @@ export function ChatPanel({
     if (existing) {
       setSelectedId(existing.id);
       setSheet("none");
-      setListTab("dm");
+      setListTab("all");
       return;
     }
     await createConversation([userId], "dm");
@@ -928,18 +1153,6 @@ export function ChatPanel({
     messageRowsRef.current = [...messageRowsRef.current, row];
     setPlaintexts((prev) => ({ ...prev, [tempId]: plaintext }));
     plaintextsRef.current = { ...plaintextsRef.current, [tempId]: plaintext };
-    if (selectedId) {
-      const preview = payloadPreview(plaintext);
-      writeChatPreview(selectedId, preview, createdAt);
-      setPreviews((prev) => ({ ...prev, [selectedId]: { text: preview, at: createdAt } }));
-      setConversations((prev) => {
-        const next = prev.map((c) =>
-          c.id === selectedId ? { ...c, lastMessageAt: createdAt } : c,
-        );
-        conversationsRef.current = next;
-        return next;
-      });
-    }
   }
 
   function dropOptimisticMessage(tempId: string) {
@@ -958,19 +1171,39 @@ export function ChatPanel({
   function commitOptimisticMessage(
     tempId: string,
     serverId: string,
+    at: number,
+    expiresAt: number | undefined,
     plaintext: string,
     ratchetHeader: string,
     ciphertext: string,
   ) {
-    writePlainSync(serverId, plaintext);
-    localStorage.setItem(`lh.msg.${serverId}`, plaintext);
+    writePlainSync(serverId, plaintext, expiresAt);
+    if (selectedId) {
+      const text = payloadPreview(plaintext);
+      if (expiresAt == null) {
+        writeChatPreview(selectedId, text, at);
+        setPreviews((prev) => ({ ...prev, [selectedId]: { text, at } }));
+      }
+      setConversations((prev) =>
+        prev.map((c) => (c.id === selectedId ? { ...c, lastMessageAt: at } : c)),
+      );
+    }
+    if (selectedIdRef.current !== selectedId) return;
     const promote = (rows: ChatMessage[]) => {
       const base = rows.find((m) => m.id === tempId) ?? rows.find((m) => m.id === serverId);
       const rest = rows.filter((m) => m.id !== tempId && m.id !== serverId);
       if (!base) return rows;
-      return [...rest, { ...base, id: serverId, ratchetHeader, ciphertext }].sort(
-        (a, b) => a.createdAt - b.createdAt,
-      );
+      return [
+        ...rest,
+        {
+          ...base,
+          id: serverId,
+          createdAt: at,
+          expiresAt: expiresAt ?? null,
+          ratchetHeader,
+          ciphertext,
+        },
+      ].sort(byMessageTime);
     };
     setMessages((prev) => promote(prev));
     messageRowsRef.current = promote(messageRowsRef.current);
@@ -989,7 +1222,9 @@ export function ChatPanel({
   async function sendEncryptedPayload(payload: ChatPayload) {
     if (!selectedId) return;
     const conversationId = selectedId;
-    const plaintext = encodeChatPayload(payload);
+    const plaintext = encodeChatPayload(
+      payload.kind !== "call" && replyId ? { ...payload, replyTo: replyId } : payload,
+    );
     const peers = peersFor(conversationId);
     const expiresAt = selected?.disappearingTtlSec
       ? Date.now() + selected.disappearingTtlSec * 1000
@@ -1015,58 +1250,66 @@ export function ChatPanel({
         ciphertext = fanout.ciphertext;
         mode = fanout.degradedPeers.length > 0 ? "degraded" : "group-fanout";
       } else {
-        const enc = await encryptChatMessage(
-          conversationId,
-          plaintext,
-          peers[0] ?? null,
-          selfUserId,
-        );
+        const enc = await encryptChatMessage(conversationId, plaintext, peers[0] ?? null, selfUserId);
         ratchetHeader = enc.ratchetHeader;
         ciphertext = enc.ciphertext;
         mode = enc.mode;
       }
 
       // Show the bubble as soon as ciphertext is ready — do not wait for POST or reload.
-      paintOptimisticMessage(tempId, plaintext, { expiresAt, ratchetHeader, ciphertext });
-      painted = true;
-      requestAnimationFrame(() => scrollMessagesToBottom(true));
+      if (selectedIdRef.current === conversationId) {
+        paintOptimisticMessage(tempId, plaintext, { expiresAt, ratchetHeader, ciphertext });
+        painted = true;
+        requestAnimationFrame(() => {
+          if (selectedIdRef.current === selectedId) scrollMessagesToBottom(true);
+        });
+      }
 
-      const res = await api<{ id: string }>(`/v1/chat/conversations/${conversationId}/messages`, {
-        method: "POST",
-        body: JSON.stringify({
-          ratchetHeader,
-          ciphertext,
-          contentType: "msg",
-          expiresAt,
-        }),
-      });
-      commitOptimisticMessage(tempId, res.id, plaintext, ratchetHeader, ciphertext);
+      const res = await api<{ id: string; createdAt?: number; expiresAt?: number }>(
+        `/v1/chat/conversations/${conversationId}/messages`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            ratchetHeader,
+            ciphertext,
+            contentType: "msg",
+            expiresAt,
+          }),
+        },
+      );
+      commitOptimisticMessage(
+        tempId,
+        res.id,
+        res.createdAt ?? Date.now(),
+        res.expiresAt ?? expiresAt,
+        plaintext,
+        ratchetHeader,
+        ciphertext,
+      );
+      if (replyId)
+        setReplies((prev) =>
+          prev[conversationId] === replyId ? { ...prev, [conversationId]: undefined } : prev,
+        );
+      if (selectedIdRef.current !== conversationId) return;
       // Degraded still decrypts peer-to-peer after v2 seed fix; tip depends on who still needs keys.
       if (mode === "degraded") {
-        await noteAfterDegraded(peers[0] ?? null);
+        void noteAfterDegraded(peers[0] ?? null).catch(() => {});
       } else {
         setNote(null);
       }
-      // Do not await a full thread reload — the bubble is already on screen.
-      if (selectedIdRef.current === conversationId) {
-        void loadMessages(conversationId, "incremental");
-      }
     } catch (e) {
-      if (painted) dropOptimisticMessage(tempId);
+      if (painted && selectedIdRef.current === conversationId) dropOptimisticMessage(tempId);
       throw e;
     }
   }
 
   async function sendMessage() {
-    if (!selectedId || !draft.trim()) return;
-    if (
-      selected?.kind === "dm" &&
-      selected.peerUserIds?.[0] &&
-      !friendIds.has(selected.peerUserIds[0])
-    ) {
+    if (busy || !selectedId || !draft.trim()) return;
+    if (dmPeerBlocked) {
       setNote("friends_required");
       return;
     }
+    setBusy(true);
     const text = draft.trim();
     setDraft("");
     setEmojiOpen(false);
@@ -1074,13 +1317,18 @@ export function ChatPanel({
     try {
       await sendEncryptedPayload({ v: 1, kind: "text", text });
     } catch (e) {
-      setDraft((cur) => (cur.trim() ? cur : text));
-      setNote(e instanceof Error ? e.message : "error");
+      setDraft((cur) => (cur ? text + "\n" + cur : text));
+      if (selectedIdRef.current === selectedId) {
+        const code = normalizeErrorCode(e);
+        setNote(isLoadFailureNote(code) ? "send_failed_draft" : code);
+      }
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function sendAttachment(file: File) {
-    if (!selectedId || !getToken()) return;
+  async function sendAttachment(file: File, voice?: VoiceNote) {
+    if (!selectedId || !getToken() || busy || dmPeerBlocked) return false;
     setBusy(true);
     let caption = "";
     let clearedDraft = false;
@@ -1100,11 +1348,13 @@ export function ChatPanel({
         body: ciphertext,
       });
       if (!putRes.ok) throw new Error("media_upload_failed");
-      caption = draft.trim();
-      setDraft("");
+      caption = voice ? "" : draft.trim();
+      setDraft((cur) => (cur === draft ? "" : cur));
       clearedDraft = true;
-      setEmojiOpen(false);
-      stickToBottomRef.current = true;
+      if (selectedIdRef.current === selectedId) {
+        setEmojiOpen(false);
+        stickToBottomRef.current = true;
+      }
       await sendEncryptedPayload({
         v: 1,
         kind: "media",
@@ -1112,12 +1362,18 @@ export function ChatPanel({
         mime: file.type || "application/octet-stream",
         name: file.name || "file",
         text: caption || undefined,
+        voice,
         enc: contentKey,
       });
-      requestAnimationFrame(() => scrollMessagesToBottom(true));
+      requestAnimationFrame(() => {
+        if (selectedIdRef.current === selectedId) scrollMessagesToBottom(true);
+      });
+      return true;
     } catch (e) {
-      if (clearedDraft) setDraft((cur) => (cur.trim() ? cur : caption));
-      setNote(e instanceof Error ? e.message : "error");
+      if (voice) return false;
+      if (clearedDraft && caption) setDraft((cur) => (cur ? caption + "\n" + cur : caption));
+      if (selectedIdRef.current === selectedId) setNote(e instanceof Error ? e.message : "error");
+      return false;
     } finally {
       setBusy(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -1156,52 +1412,6 @@ export function ChatPanel({
     });
   }
 
-  useEffect(() => {
-    const mediaPayloads = Object.values(plaintexts)
-      .map((raw) => parseChatPayload(raw))
-      .filter((p): p is Extract<ChatPayload, { kind: "media" }> => p?.kind === "media");
-    const byKey = new Map<string, Extract<ChatPayload, { kind: "media" }>>();
-    for (const p of mediaPayloads) {
-      if (!byKey.has(p.mediaKey)) byKey.set(p.mediaKey, p);
-    }
-    const keys = [...byKey.keys()].filter((k) => !mediaLoadedRef.current.has(k));
-    if (keys.length === 0 || !getToken() || !selectedId) return;
-    let cancelled = false;
-    void (async () => {
-      const { decryptMediaBlob } = await import("../lib/media-crypto");
-      for (const key of keys) {
-        mediaLoadedRef.current.add(key);
-        const payload = byKey.get(key)!;
-        try {
-          const q = `?conversationId=${encodeURIComponent(selectedId)}`;
-          const res = await fetch(apiUrl(`/v1/media/${encodeURIComponent(key)}${q}`), {
-            headers: { Authorization: `Bearer ${getToken()}` },
-          });
-          if (!res.ok || cancelled) continue;
-          const buf = await res.arrayBuffer();
-          if (cancelled) return;
-          let bytes = buf;
-          if (payload.enc) {
-            try {
-              bytes = await decryptMediaBlob(buf, payload.enc);
-            } catch {
-              // Legacy plaintext uploads (no enc) still render as-is.
-              bytes = buf;
-            }
-          }
-          const blob = new Blob([bytes], { type: payload.mime || "application/octet-stream" });
-          const url = URL.createObjectURL(blob);
-          setMediaUrls((prev) => ({ ...prev, [key]: url }));
-        } catch {
-          mediaLoadedRef.current.delete(key);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [plaintexts, selectedId]);
-
   async function toggleFavoriteMessage(m: ChatMessage) {
     if (favoriteBusyId === m.id || m.id.startsWith("temp_")) return;
     const existing = favorites.find((f) => f.messageId === m.id);
@@ -1227,6 +1437,7 @@ export function ChatPanel({
         }),
       });
       await loadFavorites();
+      if (selectedIdRef.current === selectedId) setFlash("chat.favorited");
     } catch (e) {
       setNote(e instanceof Error ? e.message : "error");
     } finally {
@@ -1255,7 +1466,7 @@ export function ChatPanel({
         method: "PATCH",
         body: JSON.stringify({ disappearingTtlSec: ttl }),
       });
-      await refreshConversations();
+      await refreshConversations({ force: true });
     } catch (e) {
       setNote(e instanceof Error ? e.message : "error");
     } finally {
@@ -1265,11 +1476,19 @@ export function ChatPanel({
 
   async function archiveConversation(archived: boolean) {
     if (!selectedId) return;
-    await api(`/v1/chat/conversations/${selectedId}`, {
-      method: "PATCH",
-      body: JSON.stringify({ archived }),
-    });
-    await refreshConversations();
+    try {
+      await api(`/v1/chat/conversations/${selectedId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ archived }),
+      });
+      await refreshConversations({ force: true });
+      if (selectedIdRef.current === selectedId) {
+        setSelectedId(null);
+        setListTab(archived ? "archived" : "all");
+      }
+    } catch (e) {
+      setNote(normalizeErrorCode(e));
+    }
   }
 
   function kindLabel(k: ConversationKind) {
@@ -1295,25 +1514,315 @@ export function ChatPanel({
     const d = new Date(ts);
     const now = new Date();
     if (d.toDateString() === now.toDateString()) {
-      return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+      return d.toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" });
     }
-    return d.toLocaleDateString();
+    return d.toLocaleDateString(i18n.language);
   }
 
   function avatarLetter(label: string) {
     const s = label.trim();
-    return s ? s.slice(0, 1).toUpperCase() : "?";
+    return Array.from(s)[0]?.toUpperCase() || "?";
   }
+
+  const favoriteIds = useMemo(() => new Set(favorites.map((f) => f.messageId)), [favorites]);
+  const renderedMessages = useMemo(() => {
+    const calls = new Set<string>();
+    return messages.flatMap((message) => {
+      const payload = parseChatPayload(plaintexts[message.id]);
+      if (payload?.kind === "call" && payload.callId) {
+        if (calls.has(payload.callId)) return [];
+        calls.add(payload.callId);
+      }
+      return [{ message, payload }];
+    });
+  }, [messages, plaintexts]);
+
+  const visibleText = useMemo(
+    () =>
+      renderedMessages.flatMap(({ message, payload }) => {
+        if (!payload || payload.kind === "call" || plaintexts[message.id] === "[ciphertext]") return [];
+        return [
+          {
+            id: message.id,
+            text: payload.kind === "media" ? payload.text || payload.name : payload.text,
+            message,
+          },
+        ];
+      }),
+    [renderedMessages, plaintexts],
+  );
+  const byId = useMemo(() => new Map(visibleText.map((row) => [row.id, row])), [visibleText]);
+  const actionItem = actions && byId.get(actions.id);
+  const jump = useCallback((id: string) => {
+    const target = document.getElementById("bubble-" + id);
+    if (!target) return;
+    target.scrollIntoView({ block: "center" });
+    target.animate(
+      [{ boxShadow: "0 0 0 3px var(--lh-accent)" }, { boxShadow: "0 0 0 3px transparent" }],
+      { duration: 1600 },
+    );
+  }, []);
+  function reply(id: string) {
+    if (!selectedId) return;
+    setReplies((prev) => ({ ...prev, [selectedId]: id }));
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }
+  function quote(id: string) {
+    const row = byId.get(id);
+    if (!row || (row.message.expiresAt && row.message.expiresAt <= Date.now())) {
+      return <span className="im-quote">{t("chat.replyMissing")}</span>;
+    }
+    const author =
+      row.message.senderUserId === selfUserId
+        ? t("chat.me")
+        : peerLabels[row.message.senderUserId ?? ""] || (selected && convoLabel(selected));
+    return (
+      <button type="button" className="im-quote" onClick={() => jump(id)}>
+        <strong>{author}</strong>
+        <span>{row.text.slice(0, 160)}</span>
+      </button>
+    );
+  }
+  useEffect(() => {
+    if (!flash) return;
+    const timer = window.setTimeout(() => setFlash(null), 2200);
+    return () => clearTimeout(timer);
+  }, [flash]);
+  useEffect(() => {
+    if (!selectedId || sheet !== "none" || actions) return;
+    const menu = document.querySelector<HTMLDetailsElement>(".im-thread .im-more");
+    function dismiss(e: PointerEvent) {
+      if (menu?.open && !menu.contains(e.target as Node)) menu.open = false;
+    }
+    function key(e: KeyboardEvent) {
+      if (e.isComposing || e.defaultPrevented) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        if (searchOpen) document.querySelector<HTMLInputElement>(".im-find input")?.select();
+        setSearchOpen(true);
+      }
+      if (e.key === "Escape") {
+        if (menu?.open) menu.open = false;
+        else if (searchOpen) setSearchOpen(false);
+        else if (emojiOpen) setEmojiOpen(false);
+        else if (replyId && selectedId) setReplies((prev) => ({ ...prev, [selectedId]: undefined }));
+        else setSelectedId(null);
+      }
+    }
+    window.addEventListener("keydown", key);
+    window.addEventListener("pointerdown", dismiss);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("pointerdown", dismiss);
+    };
+  }, [selectedId, sheet, actions, searchOpen, emojiOpen, replyId]);
+
+  // Typing and toggling menus should not rebuild the whole message history.
+  const messageBubbles = useMemo(() => {
+    if (!selected) return null;
+    const translationId = readerTranslationId();
+    const clock = new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" });
+    return renderedMessages.map(({ message: m, payload }, idx) => {
+      const loading = plaintexts[m.id] == null;
+      const previous = renderedMessages[idx - 1]?.message;
+      const showDate =
+        !previous ||
+        new Date(previous.createdAt).toDateString() !== new Date(m.createdAt).toDateString();
+      if (!loading && payload?.kind === "call") {
+        return (
+          <div
+            key={m.id}
+            className="chat-call-record"
+            data-testid="chat-call-record"
+            data-call-event={payload.event}
+          >
+            <IconPhone className="ui-icon-inline" />
+            <span>{callRecordLabel(payload)}</span>
+            <time dateTime={new Date(m.createdAt).toISOString()}>{clock.format(m.createdAt)}</time>
+          </div>
+        );
+      }
+      const unlocked = byId.has(m.id) && !m.id.startsWith("temp_") && m.contentType !== "control";
+      const mine = Boolean(
+        (selfUserId && m.senderUserId && m.senderUserId === selfUserId) ||
+          (selfDeviceId && m.senderDeviceId === selfDeviceId),
+      );
+      const isRead = mine && messageReceiptState(m.createdAt, selected?.peerLastReadAt) === "read";
+      return (
+        <Fragment key={m.id}>
+          {showDate && (
+            <time className="im-day">
+              {new Date(m.createdAt).toLocaleDateString(i18n.language, {
+                month: "short",
+                day: "numeric",
+                weekday: "short",
+              })}
+            </time>
+          )}
+          {m.id === unreadStart && <span className="im-unread">{t("chat.unreadLine")}</span>}
+          <div
+            id={"bubble-" + m.id}
+            className={`chat-bubble${mine ? " is-mine" : " is-peer"}`}
+            onContextMenu={(e) => {
+              if (
+                !unlocked ||
+                window.getSelection()?.toString() ||
+                (e.target as HTMLElement).closest("a,video,audio")
+              )
+                return;
+              e.preventDefault();
+              setActions({ id: m.id, x: e.clientX, y: e.clientY });
+            }}
+            onTouchStart={(e) => {
+              const touch = e.touches[0];
+              swipe.current =
+                unlocked && touch && e.touches.length === 1
+                  ? { x: touch.clientX, y: touch.clientY }
+                  : null;
+            }}
+            onTouchEnd={(e) => {
+              const touch = e.changedTouches[0];
+              if (
+                touch &&
+                swipe.current &&
+                Math.abs(touch.clientY - swipe.current.y) < 30 &&
+                Math.abs(touch.clientX - swipe.current.x) > 68
+              )
+                reply(m.id);
+              swipe.current = null;
+            }}
+            onDoubleClick={(e) => {
+              if (unlocked && !(e.target as HTMLElement).closest("a,button,audio,video")) reply(m.id);
+            }}
+          >
+            {payload && payload.kind !== "call" && payload.replyTo && quote(payload.replyTo)}
+            {!mine && selected.kind !== "dm" && m.senderUserId && (
+              <strong className="im-author">
+                {peerLabels[m.senderUserId] ?? m.senderUserId.slice(0, 10)}
+              </strong>
+            )}
+            {loading && <p className="chat-bubble-text">{t("common.loading")}</p>}
+            {!loading && payload?.kind === "media" && (
+              <div className="chat-media">
+                <ChatAttachment
+                  conversationId={selected.id}
+                  payload={payload}
+                  onResize={() => scrollMessagesToBottom()}
+                />
+                {payload.text ? (
+                  <ChatVerseText text={payload.text} translationId={translationId} />
+                ) : null}
+              </div>
+            )}
+            {!loading && payload?.kind === "text" && (
+              <ChatVerseText
+                text={plaintexts[m.id] === "[ciphertext]" ? t("chat.locked") : payload.text}
+                translationId={translationId}
+              />
+            )}
+            {!loading && !payload && (
+              <ChatVerseText
+                text={plaintexts[m.id] ?? ""}
+                translationId={translationId}
+                className="chat-bubble-text muted"
+              />
+            )}
+            <div className="muted im-bubble-meta">
+              <span className="im-bubble-time">
+                {clock.format(m.createdAt)}
+                {m.expiresAt
+                  ? ` · ${t("chat.disappearing")} ${new Date(m.expiresAt).toLocaleString()}`
+                  : ""}
+              </span>
+              {unlocked && (
+                <button
+                  type="button"
+                  className="im-action-trigger"
+                  aria-label={t("chat.actions")}
+                  data-testid={"message-actions-" + m.id}
+                  onClick={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setActions({ id: m.id, x: rect.left, y: rect.bottom + 4 });
+                  }}
+                >
+                  {favoriteIds.has(m.id) ? <Icon name="star" /> : <IconMore />}
+                </button>
+              )}
+              {mine && m.contentType !== "control" && (
+                <span
+                  className={`im-receipt${isRead ? " is-read" : ""}`}
+                  data-testid={
+                    m.id.startsWith("temp_")
+                      ? "chat-receipt-sending"
+                      : isRead
+                        ? "chat-receipt-read"
+                        : "chat-receipt-sent"
+                  }
+                  title={
+                    m.id.startsWith("temp_")
+                      ? t("chat.sending")
+                      : isRead
+                        ? t("chat.receiptRead")
+                        : t("chat.receiptSent")
+                  }
+                  aria-label={
+                    m.id.startsWith("temp_")
+                      ? t("chat.sending")
+                      : isRead
+                        ? t("chat.receiptRead")
+                        : t("chat.receiptSent")
+                  }
+                >
+                  {m.id.startsWith("temp_") ? (
+                    "…"
+                  ) : isRead ? (
+                    <IconCheckRead className="ui-icon-receipt" />
+                  ) : (
+                    <IconCheck className="ui-icon-receipt" />
+                  )}
+                </span>
+              )}
+            </div>
+          </div>
+        </Fragment>
+      );
+    });
+  }, [
+    renderedMessages,
+    selected,
+    plaintexts,
+    i18n.language,
+    t,
+    byId,
+    unreadStart,
+    peerLabels,
+    selfUserId,
+    selfDeviceId,
+    favoriteIds,
+  ]);
 
   const visibleConversations = useMemo(() => {
     const q = listQuery.trim().toLowerCase();
     const rows = listTab === "archived" ? archivedConversations : filteredActive;
-    if (!q) return rows;
-    return rows.filter((c) => {
+    const sorted = [...rows].sort(
+      (a, b) =>
+        Number(pins.includes(b.id)) - Number(pins.includes(a.id)) ||
+        (b.lastMessageAt ?? b.createdAt) - (a.lastMessageAt ?? a.createdAt),
+    );
+    if (!q) return sorted;
+    return sorted.filter((c) => {
       const label = convoLabel(c).toLowerCase();
-      return label.includes(q);
+      return label.includes(q) || c.peers?.some((p) => p.uid?.toLowerCase().includes(q));
     });
-  }, [archivedConversations, filteredActive, listQuery, listTab, peerLabels, t]);
+  }, [archivedConversations, filteredActive, listQuery, listTab, peerLabels, pins, t]);
+
+  const matches = useMemo(() => {
+    const q = composeFilter.trim().toLowerCase();
+    if (!q) return directory;
+    return directory.filter((c) =>
+      [c.nickname, c.uid].some((value) => value?.toLowerCase().includes(q)),
+    );
+  }, [directory, composeFilter]);
 
   const dmPeerBlocked =
     friendsReady &&
@@ -1324,18 +1833,14 @@ export function ChatPanel({
   const authBlocked = isAuthBlocked(note);
   const loadFailed = isLoadFailureNote(note);
   const listNote =
-    note &&
-    !["login_required", "unauthorized", "401"].includes(note) &&
-    !loadFailed
-      ? note
-      : null;
+    note && !["login_required", "unauthorized", "401"].includes(note) && !loadFailed ? note : null;
 
   return (
     <div className={`chat-home im-shell${selected ? " is-thread" : ""}`} data-testid="home-chat-panel">
-      {listNote && !selected && !authBlocked && renderNote(listNote)}
+      {listNote && sheet === "none" && !selected && !authBlocked && renderNote(listNote)}
 
       {selected ? (
-        <div className="im-thread" data-testid="im-thread">
+        <div className="im-thread" key={selected.id} data-testid="im-thread">
           <header className="im-thread-bar">
             <button
               type="button"
@@ -1352,45 +1857,55 @@ export function ChatPanel({
               </span>
               <div className="im-thread-title">
                 <strong>{convoLabel(selected)}</strong>
-                {selected.kind !== "dm" && (
-                  <span className="muted">{kindLabel(selected.kind)}</span>
-                )}
+                {selected.kind !== "dm" && <span className="muted">{kindLabel(selected.kind)}</span>}
               </div>
             </div>
-            {selected.kind === "dm" ? (
-              <button
-                type="button"
-                className="btn ghost im-call-btn"
-                data-testid="chat-call"
-                disabled={busy || dmPeerBlocked}
-                aria-label={t("chat.call")}
-                title={t("chat.call")}
-                onClick={() => {
-                  if (!selectedId) return;
-                  startOutboundCall(selectedId, {
-                    peerLabel: selected ? convoLabel(selected) : undefined,
-                  });
-                }}
-              >
-                <IconPhone />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn ghost im-call-btn"
-                data-testid="chat-call-dm-only"
-                disabled
-                aria-label={t("chat.callDmOnly")}
-                title={t("chat.callDmOnly")}
-              >
-                <IconPhone />
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn ghost"
+              data-testid="chat-find"
+              aria-label={t("chat.find")}
+              title={t("chat.find")}
+              aria-expanded={searchOpen}
+              onClick={() => setSearchOpen(!searchOpen)}
+            >
+              <IconSearch />
+            </button>
+            {selected.kind === "dm"
+              ? [true, false].map((video) => (
+                  <button
+                    key={String(video)}
+                    type="button"
+                    className="btn ghost im-call-btn"
+                    data-testid={video ? "chat-call-video" : "chat-call"}
+                    disabled={busy || dmPeerBlocked || callSessionActive}
+                    aria-label={t(video ? "chat.callVideo" : "chat.callAudio")}
+                    title={t(video ? "chat.callVideo" : "chat.callAudio")}
+                    onClick={() =>
+                      startOutboundCall(selected.id, { video, peerLabel: convoLabel(selected) })
+                    }
+                  >
+                    {video ? <IconVideo /> : <IconPhone />}
+                  </button>
+                ))
+              : null}
             <details className="im-more">
               <summary className="btn ghost" aria-label={t("chat.more")}>
                 <IconMore />
               </summary>
               <div className="im-more-menu">
+                <button
+                  type="button"
+                  className="btn ghost"
+                  data-testid="pin-chat"
+                  onClick={(e) => {
+                    togglePin(selected.id);
+                    e.currentTarget.closest("details")?.removeAttribute("open");
+                  }}
+                >
+                  <Icon name="pin" />
+                  {t(pins.includes(selected.id) ? "chat.unpin" : "chat.pin")}
+                </button>
                 <div className="field">
                   <label>{t("chat.disappearing")}</label>
                   <select
@@ -1439,6 +1954,25 @@ export function ChatPanel({
             </details>
           </header>
 
+          {searchOpen && (
+            <MessageSearch items={visibleText} jump={jump} close={() => setSearchOpen(false)} />
+          )}
+          {syncState === "offline" && (
+            <div role="status" className="im-banner">
+              {t("chat.offline")}{" "}
+              <button
+                className="im-note-action"
+                type="button"
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent("lh:chat-messages", { detail: { conversationId: selectedId } }),
+                  )
+                }
+              >
+                {t("reader.retry")}
+              </button>
+            </div>
+          )}
           {dmPeerBlocked && (
             <p className="im-banner" data-testid="chat-friends-required">
               {t("chat.friendsRequired")}
@@ -1449,611 +1983,636 @@ export function ChatPanel({
             className="im-messages chat-thread"
             ref={messagesRef}
             data-testid="chat-messages"
+            role="log"
+            aria-label={t("chat.tabChats")}
             onScroll={onMessagesScroll}
           >
-            {messages.length === 0 && <p className="muted im-empty">{t("chat.noMessages")}</p>}
-            {messages.map((m, idx) => {
-              const payload = parseChatPayload(plaintexts[m.id]);
-              const loading = plaintexts[m.id] == null;
-              // Dedupe call records both sides may post for the same callId.
-              if (payload?.kind === "call" && payload.callId) {
-                const seen = messages.slice(0, idx).some((prev) => {
-                  const p = parseChatPayload(plaintexts[prev.id]);
-                  return p?.kind === "call" && p.callId === payload.callId;
-                });
-                if (seen) return null;
-              }
-              if (!loading && payload?.kind === "call") {
-                return (
-                  <div
-                    key={m.id}
-                    className="chat-call-record"
-                    data-testid="chat-call-record"
-                    data-call-event={payload.event}
-                  >
-                    <IconPhone className="ui-icon-inline" />
-                    <span>{callRecordLabel(payload)}</span>
-                    <time dateTime={new Date(m.createdAt).toISOString()}>
-                      {new Date(m.createdAt).toLocaleString()}
-                    </time>
-                  </div>
-                );
-              }
-              const mine = Boolean(
-                (selfUserId && m.senderUserId && m.senderUserId === selfUserId) ||
-                  (selfDeviceId && m.senderDeviceId === selfDeviceId),
-              );
-              const isRead =
-                mine && messageReceiptState(m.createdAt, selected?.peerLastReadAt) === "read";
-              return (
-                <div key={m.id} className={`chat-bubble${mine ? " is-mine" : " is-peer"}`}>
-                  {loading && <p className="chat-bubble-text">{t("common.loading")}</p>}
-                  {!loading && payload?.kind === "media" && (
-                    <div className="chat-media">
-                      {payload.mime.startsWith("image/") && mediaUrls[payload.mediaKey] ? (
-                        <img
-                          className="chat-media-image"
-                          src={mediaUrls[payload.mediaKey]}
-                          alt={payload.name}
-                        />
-                      ) : payload.mime.startsWith("audio/") && mediaUrls[payload.mediaKey] ? (
-                        <audio className="chat-media-audio" controls src={mediaUrls[payload.mediaKey]} />
-                      ) : payload.mime.startsWith("video/") && mediaUrls[payload.mediaKey] ? (
-                        <video className="chat-media-video" controls src={mediaUrls[payload.mediaKey]} />
-                      ) : (
-                        <a
-                          className="chat-media-file"
-                          href={mediaUrls[payload.mediaKey] || `#`}
-                          download={payload.name}
-                          onClick={(e) => {
-                            if (!mediaUrls[payload.mediaKey]) e.preventDefault();
-                          }}
-                        >
-                          <IconPaperclip className="ui-icon-inline" /> {payload.name}
-                        </a>
-                      )}
-                      {payload.text ? (
-                        <ChatVerseText text={payload.text} translationId={readerTranslationId()} />
-                      ) : null}
-                    </div>
-                  )}
-                  {!loading && payload?.kind === "text" && (
-                    <ChatVerseText text={payload.text} translationId={readerTranslationId()} />
-                  )}
-                  {!loading && !payload && (
-                    <ChatVerseText
-                      text={plaintexts[m.id] ?? ""}
-                      translationId={readerTranslationId()}
-                      className="chat-bubble-text muted"
-                    />
-                  )}
-                  <div className="muted im-bubble-meta">
-                    <span className="im-bubble-time">
-                      {new Date(m.createdAt).toLocaleString()}
-                      {m.expiresAt
-                        ? ` · ${t("chat.disappearing")} ${new Date(m.expiresAt).toLocaleString()}`
-                        : ""}
-                    </span>
-                    {!loading && m.contentType !== "control" && (
-                      <button
-                        type="button"
-                        className={`btn ghost im-fav-btn${
-                          favorites.some((f) => f.messageId === m.id) ? " is-active" : ""
-                        }`}
-                        data-testid={`chat-favorite-${m.id}`}
-                        disabled={m.id.startsWith("temp_") || favoriteBusyId === m.id}
-                        aria-pressed={favorites.some((f) => f.messageId === m.id)}
-                        aria-label={
-                          favorites.some((f) => f.messageId === m.id)
-                            ? t("chat.unfavorite")
-                            : t("chat.favorite")
-                        }
-                        title={
-                          favorites.some((f) => f.messageId === m.id)
-                            ? t("chat.unfavorite")
-                            : t("chat.favorite")
-                        }
-                        onClick={() => void toggleFavoriteMessage(m)}
-                      >
-                        ★
-                      </button>
-                    )}
-                    {mine && m.contentType !== "control" && (
-                      <span
-                        className={`im-receipt${isRead ? " is-read" : ""}`}
-                        data-testid={
-                          m.id.startsWith("temp_")
-                            ? "chat-receipt-sending"
-                            : isRead
-                              ? "chat-receipt-read"
-                              : "chat-receipt-sent"
-                        }
-                        title={isRead ? t("chat.receiptRead") : t("chat.receiptSent")}
-                        aria-label={isRead ? t("chat.receiptRead") : t("chat.receiptSent")}
-                      >
-                        {isRead ? (
-                          <IconCheckRead className="ui-icon-receipt" />
-                        ) : (
-                          <IconCheck className="ui-icon-receipt" />
-                        )}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+            {history !== "end" && (
+              <button
+                className="im-history"
+                data-testid="chat-older"
+                type="button"
+                disabled={history === "loading"}
+                onClick={() => fetchOlder.current()}
+              >
+                {t(
+                  history === "loading"
+                    ? "common.loading"
+                    : history === "failed"
+                      ? "chat.olderFailed"
+                      : "chat.older",
+                )}
+              </button>
+            )}
+            {messages.length === 0 && syncState !== "offline" && (
+              <p className="muted im-empty">
+                {t(syncState === "loading" ? "common.loading" : "chat.noMessages")}
+              </p>
+            )}
+            {messageBubbles}
           </div>
 
+          {actions && actionItem && (
+            <MessageActions
+              position={actions}
+              favorite={favoriteIds.has(actions.id)}
+              close={() => setActions(null)}
+              reply={() => reply(actions.id)}
+              copy={async () => {
+                try {
+                  await navigator.clipboard.writeText(actionItem.text);
+                  setFlash("reader.copied");
+                } catch {
+                  setFlash("chat.copyFailed");
+                }
+              }}
+              toggleFavorite={() => void toggleFavoriteMessage(actionItem.message)}
+            />
+          )}
           <footer className="im-composer">
+            {flash && (
+              <span role="status" className="im-flash">
+                {t(flash)}
+              </span>
+            )}
+            {replyId && (
+              <div className="im-reply-draft" data-testid="reply-draft">
+                <Icon name="reply" />
+                {quote(replyId)}
+                <button
+                  type="button"
+                  aria-label={t("chat.replyCancel")}
+                  onClick={() => setReplies((prev) => ({ ...prev, [selected.id]: undefined }))}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            )}
+            {awayFromBottom && (
+              <button
+                type="button"
+                className="jump-latest"
+                onClick={() => scrollMessagesToBottom(true)}
+              >
+                <Icon name="down" />
+                {t("chat.latest")}
+              </button>
+            )}
             {note && renderNote(note)}
-            <div className="im-composer-tools">
-              <button
-                type="button"
-                className="btn ghost im-tool"
-                data-testid="chat-attach-open"
-                aria-label={t("chat.attach")}
-                disabled={busy || dmPeerBlocked}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <IconPlus />
-              </button>
-              <button
-                type="button"
-                className={`btn ghost im-tool${emojiOpen ? " is-active" : ""}`}
-                data-testid="chat-emoji-open"
-                aria-label={t("chat.emoji")}
-                aria-expanded={emojiOpen}
-                disabled={dmPeerBlocked}
-                onClick={() => setEmojiOpen((v) => !v)}
-              >
-                <IconEmoji />
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                className="sr-only"
-                accept="image/*,audio/*,video/*,.pdf,.txt,.doc,.docx"
-                data-testid="chat-attach-input"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void sendAttachment(f);
-                }}
-              />
-            </div>
             {emojiOpen && <EmojiPicker onPick={insertEmoji} />}
             <div className="im-composer-row">
+              <div className="im-composer-tools">
+                <button
+                  type="button"
+                  className="btn ghost im-tool"
+                  data-testid="chat-attach-open"
+                  aria-label={t("chat.attach")}
+                  disabled={busy || dmPeerBlocked}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <IconPlus />
+                </button>
+                <button
+                  type="button"
+                  className={`btn ghost im-tool${emojiOpen ? " is-active" : ""}`}
+                  data-testid="chat-emoji-open"
+                  aria-label={t("chat.emoji")}
+                  aria-expanded={emojiOpen}
+                  disabled={dmPeerBlocked}
+                  onClick={() => setEmojiOpen((v) => !v)}
+                >
+                  <IconEmoji />
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  className="sr-only"
+                  accept="image/*,audio/*,video/*,.pdf,.txt,.doc,.docx"
+                  data-testid="chat-attach-input"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void sendAttachment(f);
+                  }}
+                />
+              </div>
               <textarea
                 ref={composerRef}
                 rows={1}
                 className="im-composer-input"
                 value={draft}
+                aria-label={t("chat.message")}
                 placeholder={t("chat.message")}
                 disabled={dmPeerBlocked}
                 data-testid="chat-composer"
                 onChange={(e) => setDraft(e.target.value)}
-                onInput={resizeComposer}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing &&
+                    e.keyCode !== 229
+                  ) {
                     e.preventDefault();
                     void sendMessage();
                   }
                 }}
               />
-              <button
-                type="button"
-                className="btn im-send"
-                disabled={busy || dmPeerBlocked || !draft.trim()}
-                aria-label={t("chat.send")}
-                onClick={() => void sendMessage()}
-              >
-                <IconSend />
-                <span className="im-send-label">{t("chat.send")}</span>
-              </button>
+              {!draft.trim() ? (
+                <VoiceRecorder
+                  disabled={busy || dmPeerBlocked || callSessionActive}
+                  send={sendAttachment}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="btn im-send"
+                  disabled={busy || dmPeerBlocked || !draft.trim()}
+                  aria-label={t("chat.send")}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => void sendMessage()}
+                >
+                  <IconSend />
+                  <span className="im-send-label">{t("chat.send")}</span>
+                </button>
+              )}
             </div>
           </footer>
         </div>
-      ) : authBlocked ? (
-        <CommsLoginGate titleKey="chat.loginGate" testIdPrefix="chat" />
       ) : (
-        <>
-          <div className="im-list-head">
-            <h2 className="im-list-title">{t("chat.tabChats")}</h2>
-          </div>
-          {listHydrated && loadFailed && visibleConversations.length === 0 ? (
-            <CommsLoadError
-              testId="chat-list-error"
-              onRetry={() => void refreshConversations()}
-            />
-          ) : (
-            <>
-              <label className="im-search">
-                <IconSearch className="im-search-icon" />
-                <input
-                  value={listQuery}
-                  onChange={(e) => setListQuery(e.target.value)}
-                  placeholder={t("chat.search")}
-                  data-testid="chat-search"
-                />
-              </label>
-              <div className="im-kind-tabs manage-subtabs" role="tablist" data-testid="chat-list-tabs">
-                {(
-                  [
-                    ["dm", "chat.dm"],
-                    ["group", "chat.group"],
-                    ["archived", "chat.tabArchived"],
-                  ] as const
-                ).map(([id, key]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={listTab === id}
-                    className={`manage-subtab${listTab === id ? " is-active" : ""}`}
-                    data-testid={`chat-tab-${id}`}
-                    onClick={() => setListTab(id)}
-                  >
-                    {t(key)}
-                  </button>
-                ))}
-              </div>
-
-              <ul
-                className="list im-convo-list"
-                data-testid={listTab === "archived" ? "chat-archived-list" : "chat-active-list"}
-              >
-                {!listHydrated && visibleConversations.length === 0 && (
-                  <li className="im-list-skeleton" aria-busy="true" data-testid="chat-list-loading">
-                    <div className="im-skel-item" aria-hidden>
-                      <span className="im-skel-avatar" />
-                      <span className="im-skel-lines">
-                        <span className="im-skel-line is-title" />
-                        <span className="im-skel-line is-sub" />
-                      </span>
-                    </div>
-                    <div className="im-skel-item" aria-hidden>
-                      <span className="im-skel-avatar" />
-                      <span className="im-skel-lines">
-                        <span className="im-skel-line is-title" />
-                        <span className="im-skel-line is-sub" />
-                      </span>
-                    </div>
-                    <div className="im-skel-item" aria-hidden>
-                      <span className="im-skel-avatar" />
-                      <span className="im-skel-lines">
-                        <span className="im-skel-line is-title" />
-                        <span className="im-skel-line is-sub" />
-                      </span>
-                    </div>
-                    <p className="muted im-skel-label">{t("chat.loadingList")}</p>
-                  </li>
-                )}
-                {listHydrated && visibleConversations.length === 0 && (
-                  <li className="comms-empty" data-testid="chat-list-empty">
-                    <strong>
-                      {listTab === "archived" ? t("chat.archivedEmpty") : t("chat.empty")}
-                    </strong>
-                    {listTab !== "archived" ? (
-                      <p className="muted">{t("chat.emptyHint")}</p>
-                    ) : null}
-                  </li>
-                )}
-                {visibleConversations.map((c) => {
-                  const label = convoLabel(c);
-                  const unread = c.unreadCount ?? 0;
-                  const preview = previews[c.id]?.text;
-                  return (
-                    <li key={c.id}>
-                      <button
-                        type="button"
-                        className={`convo-row convo-row-rich${unread > 0 ? " is-unread" : ""}`}
-                        onClick={() => setSelectedId(c.id)}
-                      >
-                        <span className="im-avatar" aria-hidden>
-                          {avatarLetter(label)}
-                        </span>
-                        <span className="convo-row-main">
-                          <strong>{label}</strong>
-                          <span className="muted convo-row-preview">
-                            {preview
-                              ? preview
-                              : unread > 0
-                                ? t("chat.unreadPreview", { count: unread })
-                                : listTab === "archived"
-                                  ? t("chat.archived")
-                                  : c.kind !== "dm"
-                                    ? kindLabel(c.kind)
-                                    : t("chat.noMessages")}
-                          </span>
-                        </span>
-                        <span className="convo-row-meta">
-                          {unread > 0 ? (
-                            <span className="nav-badge" data-testid="chat-convo-badge">
-                              {unread > 99 ? "99+" : unread}
-                            </span>
-                          ) : null}
-                          <span className="muted convo-row-time">
-                            {formatConvoWhen(c.lastMessageAt ?? c.createdAt)}
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-                {listTab === "archived" && (
-                  <li className="chat-favorites-block" data-testid="chat-favorites-list">
-                    <strong className="chat-favorites-heading">{t("chat.favorites")}</strong>
-                    {favorites.length === 0 ? (
-                      <p className="muted" style={{ margin: "0.35rem 0 0" }}>
-                        {t("chat.favoritesEmpty")}
-                      </p>
-                    ) : (
-                      <ul className="chat-favorites-items">
-                        {favorites.map((f) => (
-                          <li key={f.id} data-testid={`chat-favorite-item-${f.id}`}>
-                            <span className="chat-favorite-preview">
-                              {f.preview?.trim() || t("chat.favoriteEncrypted")}
-                            </span>
-                            <span className="chat-favorite-actions">
-                              {f.createdAt ? (
-                                <span className="muted convo-row-time">
-                                  {formatConvoWhen(f.createdAt)}
-                                </span>
-                              ) : null}
-                              <button
-                                type="button"
-                                className="btn ghost chat-favorite-remove"
-                                data-testid={`chat-favorite-remove-${f.id}`}
-                                disabled={favoriteBusyId === f.messageId}
-                                aria-label={t("chat.unfavorite")}
-                                title={t("chat.unfavorite")}
-                                onClick={() => void removeFavoriteByMessageId(f.messageId)}
-                              >
-                                {t("chat.unfavorite")}
-                              </button>
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </li>
-                )}
-              </ul>
-
+        <div className="im-welcome">
+          <span>{t("chat.pick")}</span>
+        </div>
+      )}
+      <aside className="im-sidebar" aria-label={t("chat.tabChats")}>
+        {authBlocked ? (
+          <CommsLoginGate titleKey="chat.loginGate" testIdPrefix="chat" />
+        ) : (
+          <>
+            <div className="im-list-head">
+              <h2 className="im-list-title">{t("chat.tabChats")}</h2>
               <button
                 type="button"
-                className="comms-fab"
+                className="comms-action"
                 data-testid="chat-compose-open"
                 aria-label={t("comms.newChat")}
                 onClick={() => {
                   setKind(listTab === "group" ? "group" : "dm");
+                  setNote(null);
                   setComposeFilter("");
                   setSheet("compose");
                   void loadDirectory();
                 }}
               >
-                +
-              </button>
-            </>
-          )}
-            </>
-          )}
-
-      {sheet !== "none" && (
-        <SheetPortal>
-        <div
-          className="sheet-backdrop"
-          role="presentation"
-          onClick={() => setSheet("none")}
-        >
-          <div
-            className="sheet-panel"
-            role="dialog"
-            aria-modal="true"
-            data-testid={sheet === "discover" ? "chat-discover-sheet" : "chat-compose-sheet"}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="sheet-handle" aria-hidden />
-            <div className="chat-sheet-head">
-              <h3 style={{ margin: 0 }}>
-                {sheet === "discover" ? t("chat.discoverFriends") : t("comms.newChat")}
-              </h3>
-              <button type="button" className="btn ghost" onClick={() => setSheet("none")}>
-                ✕
+                <Icon name="compose" /> {t("comms.newChat")}
               </button>
             </div>
-
-            {sheet === "discover" && (
+            {listHydrated && loadFailed && visibleConversations.length === 0 ? (
+              <CommsLoadError testId="chat-list-error" onRetry={() => void refreshConversations()} />
+            ) : (
               <>
-                <p className="muted">{t("chat.discoverHint")}</p>
-                <div className="field">
-                  <label>{t("me.searchUid")}</label>
+                <label className="im-search">
+                  <IconSearch className="im-search-icon" />
                   <input
-                    value={discoverQ}
-                    onChange={(e) => setDiscoverQ(e.target.value)}
-                    placeholder={t("me.searchUid")}
-                    data-testid="chat-discover-input"
+                    type="search"
+                    aria-label={t("chat.search")}
+                    value={listQuery}
+                    onChange={(e) => setListQuery(e.target.value)}
+                    placeholder={t("chat.search")}
+                    data-testid="chat-search"
                   />
+                </label>
+                <div
+                  className="im-kind-tabs manage-subtabs"
+                  role="tablist"
+                  data-testid="chat-list-tabs"
+                >
+                  {(
+                    [
+                      ["all", "chat.all"],
+                      ["dm", "chat.dm"],
+                      ["group", "chat.group"],
+                      ["archived", "chat.tabArchived"],
+                    ] as const
+                  ).map(([id, key]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={listTab === id}
+                      className={`manage-subtab${listTab === id ? " is-active" : ""}`}
+                      data-testid={`chat-tab-${id}`}
+                      onClick={() => setListTab(id)}
+                    >
+                      {t(key)}
+                    </button>
+                  ))}
                 </div>
-                <button type="button" className="btn" disabled={busy} onClick={() => void discoverUsers()}>
-                  {t("me.search")}
-                </button>
-                <ul className="list" style={{ marginTop: "0.75rem" }}>
-                  {discoverHits.length === 0 && (
-                    <li className="comms-empty">
-                      <strong>{t("chat.discoverEmpty")}</strong>
+
+                <ul
+                  className="list im-convo-list"
+                  data-testid={listTab === "archived" ? "chat-archived-list" : "chat-active-list"}
+                >
+                  {!listHydrated && visibleConversations.length === 0 && (
+                    <li className="im-list-skeleton" aria-busy="true" data-testid="chat-list-loading">
+                      <div className="im-skel-item" aria-hidden>
+                        <span className="im-skel-avatar" />
+                        <span className="im-skel-lines">
+                          <span className="im-skel-line is-title" />
+                          <span className="im-skel-line is-sub" />
+                        </span>
+                      </div>
+                      <div className="im-skel-item" aria-hidden>
+                        <span className="im-skel-avatar" />
+                        <span className="im-skel-lines">
+                          <span className="im-skel-line is-title" />
+                          <span className="im-skel-line is-sub" />
+                        </span>
+                      </div>
+                      <div className="im-skel-item" aria-hidden>
+                        <span className="im-skel-avatar" />
+                        <span className="im-skel-lines">
+                          <span className="im-skel-line is-title" />
+                          <span className="im-skel-line is-sub" />
+                        </span>
+                      </div>
+                      <p className="muted im-skel-label">{t("chat.loadingList")}</p>
                     </li>
                   )}
-                  {discoverHits.map((hit) => (
-                    <li key={hit.id}>
-                      <button
-                        type="button"
-                        className="convo-row convo-row-rich"
-                        data-testid={`chat-discover-hit-${hit.uid}`}
-                        onClick={() => void openOrStartDm(hit.id)}
-                      >
-                        <span className="im-avatar" aria-hidden>
-                          {(hit.nickname || hit.uid || "?").trim().charAt(0).toUpperCase()}
-                        </span>
-                        <span className="convo-row-main">
-                          <strong>{hit.nickname || hit.uid}</strong>
-                          <span className="muted convo-row-preview">UID {hit.uid}</span>
-                        </span>
-                      </button>
+                  {listHydrated && visibleConversations.length === 0 && (
+                    <li className="comms-empty" data-testid="chat-list-empty">
+                      <strong>
+                        {listQuery.trim()
+                          ? t("chat.noMatch")
+                          : listTab === "archived"
+                            ? t("chat.archivedEmpty")
+                            : t("chat.empty")}
+                      </strong>
+                      {listQuery.trim() ? (
+                        <button
+                          type="button"
+                          className="im-note-action"
+                          onClick={() => setListQuery("")}
+                        >
+                          {t("chat.clearSearch")}
+                        </button>
+                      ) : listTab !== "archived" ? (
+                        <>
+                          <p className="muted">{t("chat.emptyHint")}</p>
+                          <button
+                            type="button"
+                            className="im-note-action"
+                            onClick={() => setSearchParams({ tab: "contacts" })}
+                          >
+                            <Icon name="people" /> {t("comms.contacts")} <Icon name="arrow" />
+                          </button>
+                        </>
+                      ) : null}
                     </li>
-                  ))}
+                  )}
+                  {visibleConversations.map((c) => {
+                    const label = convoLabel(c);
+                    const unread = c.unreadCount ?? 0;
+                    const preview = drafts[c.id] ? t("chat.draft") : previews[c.id]?.text;
+                    return (
+                      <li key={c.id}>
+                        <button
+                          type="button"
+                          className={`convo-row convo-row-rich${unread > 0 ? " is-unread" : ""}`}
+                          aria-current={selectedId === c.id ? "true" : undefined}
+                          onClick={() => setSelectedId(c.id)}
+                        >
+                          <span className="im-avatar" aria-hidden>
+                            {avatarLetter(label)}
+                          </span>
+                          <span className="convo-row-main">
+                            <strong>
+                              {pins.includes(c.id) && <Icon name="pin" />}
+                              {label}
+                            </strong>
+                            <span className="muted convo-row-preview">
+                              {preview
+                                ? preview
+                                : unread > 0
+                                  ? t("chat.unreadPreview", { count: unread })
+                                  : listTab === "archived"
+                                    ? t("chat.archived")
+                                    : c.kind !== "dm"
+                                      ? kindLabel(c.kind)
+                                      : t("chat.noMessages")}
+                            </span>
+                          </span>
+                          <span className="convo-row-meta">
+                            {unread > 0 ? (
+                              <span className="nav-badge" data-testid="chat-convo-badge">
+                                {unread > 99 ? "99+" : unread}
+                              </span>
+                            ) : null}
+                            <span className="muted convo-row-time">
+                              {formatConvoWhen(c.lastMessageAt ?? c.createdAt)}
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {listTab === "archived" && (
+                    <li className="chat-favorites-block" data-testid="chat-favorites-list">
+                      <strong className="chat-favorites-heading">{t("chat.favorites")}</strong>
+                      {favorites.length === 0 ? (
+                        <p className="muted" style={{ margin: "0.35rem 0 0" }}>
+                          {t("chat.favoritesEmpty")}
+                        </p>
+                      ) : (
+                        <ul className="chat-favorites-items">
+                          {favorites.map((f) => (
+                            <li key={f.id} data-testid={`chat-favorite-item-${f.id}`}>
+                              <span className="chat-favorite-preview">
+                                {f.preview?.trim() || t("chat.favoriteEncrypted")}
+                              </span>
+                              <span className="chat-favorite-actions">
+                                {f.createdAt ? (
+                                  <span className="muted convo-row-time">
+                                    {formatConvoWhen(f.createdAt)}
+                                  </span>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className="btn ghost chat-favorite-remove"
+                                  data-testid={`chat-favorite-remove-${f.id}`}
+                                  disabled={favoriteBusyId === f.messageId}
+                                  aria-label={t("chat.unfavorite")}
+                                  title={t("chat.unfavorite")}
+                                  onClick={() => void removeFavoriteByMessageId(f.messageId)}
+                                >
+                                  {t("chat.unfavorite")}
+                                </button>
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  )}
                 </ul>
               </>
             )}
+          </>
+        )}
+      </aside>
+      {sheet !== "none" && (
+        <SheetPortal>
+          <div className="sheet-backdrop" role="presentation" onClick={() => setSheet("none")}>
+            <div
+              className="sheet-panel"
+              role="dialog"
+              aria-modal="true"
+              data-testid={sheet === "discover" ? "chat-discover-sheet" : "chat-compose-sheet"}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setSheet("none");
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="sheet-handle" aria-hidden />
+              <div className="chat-sheet-head">
+                <h3 style={{ margin: 0 }}>
+                  {sheet === "discover" ? t("chat.discoverFriends") : t("comms.newChat")}
+                </h3>
+                <button type="button" className="btn ghost" onClick={() => setSheet("none")}>
+                  ✕
+                </button>
+              </div>
 
-            {sheet === "compose" && (
-              <>
-                {kind === "dm" ? (
-                  <>
-                    <label className="im-search" style={{ marginTop: "0.2rem" }}>
-                      <IconSearch className="im-search-icon" />
-                      <input
-                        value={composeFilter}
-                        onChange={(e) => setComposeFilter(e.target.value)}
-                        placeholder={t("chat.composeSearch")}
-                        data-testid="chat-compose-filter"
-                        autoFocus
-                      />
-                    </label>
-                    <div className="chat-compose-secondary" data-testid="chat-compose-kind">
-                      <button
-                        type="button"
-                        className="btn ghost"
-                        data-testid="chat-compose-search-switch"
-                        onClick={() => {
-                          setDiscoverQ(composeFilter.trim());
-                          setSheet("discover");
-                        }}
-                      >
-                        {t("chat.discoverFriends")}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn ghost"
-                        data-testid="chat-compose-kind-group"
-                        onClick={() => setKind("group")}
-                      >
-                        {t("chat.composeAsGroup")}
-                      </button>
-                    </div>
-                    <ul className="list" data-testid="chat-compose-contacts">
-                      {directory.length === 0 && (
-                        <li className="comms-empty" data-testid="chat-compose-empty">
-                          <strong>{t("chat.composeEmpty")}</strong>
-                          <p className="muted">{t("chat.composeEmptyHint")}</p>
-                        </li>
-                      )}
-                      {directory
-                        .filter((c) => {
-                          const q = composeFilter.trim().toLowerCase();
-                          if (!q) return true;
-                          const hay = `${c.nickname || ""} ${c.uid || ""}`.toLowerCase();
-                          return hay.includes(q);
-                        })
-                        .map((c) => (
-                        <li key={c.userId}>
-                          <button
-                            type="button"
-                            className="convo-row convo-row-rich"
-                            data-testid={`chat-compose-contact-${c.uid || c.userId}`}
-                            onClick={() => void openOrStartDm(c.userId)}
-                          >
-                            <span className="im-avatar" aria-hidden>
-                              {(c.nickname || c.uid || "?").trim().charAt(0).toUpperCase()}
-                            </span>
-                            <span className="convo-row-main">
-                              <strong>{c.nickname || c.uid || c.userId.slice(0, 10)}</strong>
-                              {c.uid ? <span className="muted convo-row-preview">UID {c.uid}</span> : null}
-                            </span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                ) : (
-                  <div className="chat-compose-group">
-                    <button
-                      type="button"
-                      className="btn ghost"
-                      data-testid="chat-compose-kind-dm"
-                      onClick={() => setKind("dm")}
-                      style={{ marginBottom: "0.35rem" }}
-                    >
-                      ← {t("chat.dm")}
-                    </button>
-                    <div className="field">
-                      <label>{t("chat.title")}</label>
-                      <input
-                        value={title}
-                        onChange={(e) => setTitle(e.target.value)}
-                        placeholder={kind === "seminar" ? t("comms.seminarTitleHint") : undefined}
-                      />
-                    </div>
-                    <div className="field" style={{ marginBottom: 0 }}>
-                      <label>{t("chat.members")}</label>
-                      <p className="muted" style={{ marginTop: 0 }}>
-                        {t("chat.pickMembers")}
-                      </p>
-                      <ul className="list chat-compose-members" data-testid="chat-compose-members">
-                        {directory.length === 0 && (
-                          <li className="muted">{t("chat.discoverEmpty")}</li>
-                        )}
-                        {directory.map((c) => {
-                          const checked = groupPick.includes(c.userId);
-                          const label = c.nickname || c.uid || c.userId.slice(0, 10);
-                          return (
-                            <li key={c.userId}>
-                              <label className="check-row chat-compose-member-row">
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  data-testid={`chat-compose-member-${c.uid || c.userId}`}
-                                  onChange={() =>
-                                    setGroupPick((prev) =>
-                                      checked
-                                        ? prev.filter((id) => id !== c.userId)
-                                        : [...prev, c.userId],
-                                    )
-                                  }
-                                />
-                                <span className="im-avatar" aria-hidden>
-                                  {label.trim().charAt(0).toUpperCase()}
-                                </span>
-                                <span className="convo-row-main">
-                                  <strong>{label}</strong>
-                                  {c.uid ? (
-                                    <span className="muted convo-row-preview">UID {c.uid}</span>
-                                  ) : null}
-                                </span>
-                              </label>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
-                    <div className="chat-compose-sticky-actions">
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={busy || groupPick.length === 0}
-                        data-testid="chat-compose-create"
-                        onClick={() => void createConversation(groupPick, "group")}
-                      >
-                        {groupPick.length > 0
-                          ? t("chat.createWithCount", { count: groupPick.length })
-                          : t("chat.create")}
-                      </button>
-                    </div>
+              {listNote && renderNote(listNote)}
+              {sheet === "discover" && (
+                <>
+                  <p className="muted">{t("chat.discoverHint")}</p>
+                  <div className="field">
+                    <label htmlFor="discover-input">{t("me.searchUid")}</label>
+                    <input
+                      id="discover-input"
+                      autoFocus
+                      disabled={busy}
+                      value={discoverQ}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) void discoverUsers();
+                      }}
+                      onChange={(e) => {
+                        setDiscoverQ(e.target.value);
+                        setSearched(false);
+                        setDiscoverHits([]);
+                        setNote(null);
+                      }}
+                      placeholder={t("me.searchUid")}
+                      data-testid="chat-discover-input"
+                    />
                   </div>
-                )}
-              </>
-            )}
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy || !discoverQ.trim()}
+                    onClick={() => void discoverUsers()}
+                  >
+                    {t("me.search")}
+                  </button>
+                  <ul className="list" style={{ marginTop: "0.75rem" }}>
+                    {searched && discoverHits.length === 0 && (
+                      <li className="comms-empty">
+                        <strong>{t("chat.discoverEmpty")}</strong>
+                      </li>
+                    )}
+                    {discoverHits.map((hit) => (
+                      <li key={hit.id}>
+                        <button
+                          type="button"
+                          className="convo-row convo-row-rich"
+                          data-testid={`chat-discover-hit-${hit.uid}`}
+                          disabled={busy || hit.id === selfUserId}
+                          onClick={() =>
+                            friendIds.has(hit.id)
+                              ? void openOrStartDm(hit.id)
+                              : void requestFriend(hit.id)
+                          }
+                        >
+                          <span className="im-avatar" aria-hidden>
+                            {(hit.nickname || hit.uid || "?").trim().charAt(0).toUpperCase()}
+                          </span>
+                          <span className="convo-row-main">
+                            <strong>{hit.nickname || hit.uid}</strong>
+                            <span className="muted convo-row-preview">UID {hit.uid}</span>
+                          </span>
+                          <span>
+                            {t(
+                              hit.id === selfUserId
+                                ? "nav.me"
+                                : friendIds.has(hit.id)
+                                  ? "comms.openChat"
+                                  : "comms.sendRequest",
+                            )}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+
+              {sheet === "compose" && (
+                <>
+                  {kind === "dm" ? (
+                    <>
+                      <label className="im-search" style={{ marginTop: "0.2rem" }}>
+                        <IconSearch className="im-search-icon" />
+                        <input
+                          value={composeFilter}
+                          onChange={(e) => setComposeFilter(e.target.value)}
+                          placeholder={t("chat.composeSearch")}
+                          data-testid="chat-compose-filter"
+                          autoFocus
+                        />
+                      </label>
+                      <div className="chat-compose-secondary" data-testid="chat-compose-kind">
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          data-testid="chat-compose-search-switch"
+                          onClick={() => {
+                            setDiscoverHits([]);
+                            setSearched(false);
+                            setDiscoverQ(composeFilter.trim());
+                            setSheet("discover");
+                          }}
+                        >
+                          {t("chat.discoverFriends")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          data-testid="chat-compose-kind-group"
+                          onClick={() => setKind("group")}
+                        >
+                          {t("chat.composeAsGroup")}
+                        </button>
+                      </div>
+                      <ul className="list" data-testid="chat-compose-contacts">
+                        {directory.length === 0 && (
+                          <li className="comms-empty" data-testid="chat-compose-empty">
+                            <strong>{t("chat.composeEmpty")}</strong>
+                            <p className="muted">{t("chat.composeEmptyHint")}</p>
+                          </li>
+                        )}
+                        {directory.length > 0 && !matches.length && (
+                          <li className="comms-empty">{t("chat.noMatch")}</li>
+                        )}
+                        {matches.map((c) => (
+                          <li key={c.userId}>
+                            <button
+                              type="button"
+                              className="convo-row convo-row-rich"
+                              data-testid={`chat-compose-contact-${c.uid || c.userId}`}
+                              disabled={busy}
+                              onClick={() =>
+                                friendIds.has(c.userId)
+                                  ? void openOrStartDm(c.userId)
+                                  : void requestFriend(c.userId)
+                              }
+                            >
+                              <span className="im-avatar" aria-hidden>
+                                {(c.nickname || c.uid || "?").trim().charAt(0).toUpperCase()}
+                              </span>
+                              <span className="convo-row-main">
+                                <strong>{c.nickname || c.uid || c.userId.slice(0, 10)}</strong>
+                                {c.uid ? (
+                                  <span className="muted convo-row-preview">UID {c.uid}</span>
+                                ) : null}
+                              </span>
+                              <span>
+                                {t(friendIds.has(c.userId) ? "comms.openChat" : "comms.sendRequest")}
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : (
+                    <div className="chat-compose-group">
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        data-testid="chat-compose-kind-dm"
+                        onClick={() => setKind("dm")}
+                        style={{ marginBottom: "0.35rem" }}
+                      >
+                        ← {t("chat.dm")}
+                      </button>
+                      <div className="field">
+                        <label>{t("chat.title")}</label>
+                        <input
+                          value={title}
+                          onChange={(e) => setTitle(e.target.value)}
+                          placeholder={kind === "seminar" ? t("comms.seminarTitleHint") : undefined}
+                        />
+                      </div>
+                      <div className="field" style={{ marginBottom: 0 }}>
+                        <label>{t("chat.members")}</label>
+                        <p className="muted" style={{ marginTop: 0 }}>
+                          {t("chat.pickMembers")}
+                        </p>
+                        <ul className="list chat-compose-members" data-testid="chat-compose-members">
+                          {directory.length === 0 && (
+                            <li className="muted">{t("chat.discoverEmpty")}</li>
+                          )}
+                          {directory.map((c) => {
+                            const checked = groupPick.includes(c.userId);
+                            const label = c.nickname || c.uid || c.userId.slice(0, 10);
+                            return (
+                              <li key={c.userId}>
+                                <label className="check-row chat-compose-member-row">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    data-testid={`chat-compose-member-${c.uid || c.userId}`}
+                                    onChange={() =>
+                                      setGroupPick((prev) =>
+                                        checked
+                                          ? prev.filter((id) => id !== c.userId)
+                                          : [...prev, c.userId],
+                                      )
+                                    }
+                                  />
+                                  <span className="im-avatar" aria-hidden>
+                                    {label.trim().charAt(0).toUpperCase()}
+                                  </span>
+                                  <span className="convo-row-main">
+                                    <strong>{label}</strong>
+                                    {c.uid ? (
+                                      <span className="muted convo-row-preview">UID {c.uid}</span>
+                                    ) : null}
+                                  </span>
+                                </label>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                      <div className="chat-compose-sticky-actions">
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={busy || groupPick.length === 0}
+                          data-testid="chat-compose-create"
+                          onClick={() => void createConversation(groupPick, "group")}
+                        >
+                          {groupPick.length > 0
+                            ? t("chat.createWithCount", { count: groupPick.length })
+                            : t("chat.create")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           </div>
-        </div>
         </SheetPortal>
       )}
     </div>

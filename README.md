@@ -17,3 +17,9 @@ Hard product/security rules are executable — not prose:
 - Corpus smokes: `scripts/smoke-corpus-inventory.sh`, `scripts/smoke-translation-resolve.sh`
 
 Human ops only (not agent root context): [`docs/DEPLOY.md`](docs/DEPLOY.md), [`docs/ios-personal-developer.md`](docs/ios-personal-developer.md). Ablation scorecard: `artifacts/agent-docs-ablation/scorecard.json`.
+
+## Applications
+
+- [Phone and desktop build matrix, local builds and CI artifacts](docs/apps-ci.md)
+- [Reading and offline content](docs/reading.md)
+- [Voice and video calls](docs/mobile-calls.md)

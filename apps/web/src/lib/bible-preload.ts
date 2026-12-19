@@ -7,6 +7,7 @@ import {
   readLocalChapter,
 } from "./bible-local-db";
 import { scheduleCorpusRevisionCheck } from "./bible-corpus-revision";
+import { localText } from "./reading";
 import { loadReaderPlace } from "./reader-place";
 
 type CorpusPage = {
@@ -105,7 +106,7 @@ async function maybeWarmBootCorpus(): Promise<void> {
     needsWarm = true;
   }
 
-  if (needsWarm) {
+  if (needsWarm && !(await localText().catch(() => null))) {
     await warmPdBooksInParallel(BOOT_PRELOAD_TID, 2);
     try {
       const pack = await fetchCorpusPackPaged(BOOT_PRELOAD_TID);

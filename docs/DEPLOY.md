@@ -1,6 +1,6 @@
 # Deploy runbook
 
-Short path from zero to production for LogosHome API (Workers + D1 + R2 + CallRoom DO) and web (Pages).
+Short path from zero to production for LogosHome API (Workers + D1 + R2 + call and chat Durable Objects) and web (Pages).
 
 API-focused readiness notes (dry-run / blockers): [`apps/api/DEPLOY.md`](../apps/api/DEPLOY.md).
 
@@ -105,7 +105,7 @@ For CI deploy, also add the same names as **GitHub Actions secrets** so `.github
 
 **Sessions / JWT:** Auth uses opaque Bearer session tokens hashed in D1 (`sessions.token_hash`). There is **no** `JWT_SECRET` (or similar) to configure. Identity hashing uses `HANDLE_PEPPER`; field encryption uses `KEK_MASTER`.
 
-**Bindings (must exist in production toml):** `DB` (D1), `MEDIA` (R2), `CALL_ROOM` → `CallRoomDO`.
+**Bindings (must exist in production toml):** `DB` (D1), `MEDIA` (R2), `CALL_ROOM` → `CallRoomDO`, `CHAT_UPDATES` → `ChatUpdatesDO`.
 
 **Calls / TURN:** Set `TURN_URIS` to include `turn:` / `turns:` hosts (with matching `TURN_SECRET` for coturn HMAC), **or** set `TURN_CF_KEY_ID` + `TURN_CF_API_TOKEN` for Cloudflare Calls TURN (Realtime → TURN keys in the Cloudflare dashboard). STUN-only configs work for LAN/same-NAT demos but fail on many mobile networks.
 
@@ -193,7 +193,7 @@ Point the app’s API base at the production Worker (env / `app.json` extra).
 - [ ] D1 migrations applied remote
 - [ ] `HANDLE_PEPPER`, `KEK_MASTER`, `TURN_SECRET` set (no JWT secret)
 - [ ] `PARTNER_SSO_MOCK=false`; SSO flags off until partners ready
-- [ ] Bindings live: `DB`, `MEDIA`, `CALL_ROOM`
+- [ ] Bindings live: `DB`, `MEDIA`, `CALL_ROOM`, `CHAT_UPDATES`
 - [ ] Worker `/health` OK
 - [ ] R2 sample / licensed chapters seeded
 - [ ] Pages build has correct `VITE_API_BASE`

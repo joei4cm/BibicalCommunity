@@ -1,3 +1,4 @@
+import { CallLink, iceRecovery, recoveryVideo } from "@logoshome/shared";
 /**
  * Mobile call session — mirrors apps/web/src/lib/call-session.ts using RN WebRTC.
  * Caller sends ring + offer; callee answers an existing / buffered offer (no second offer).
@@ -31,6 +32,7 @@ function parseSignal(data: unknown): {
   sdp?: string;
   candidate?: Record<string, unknown> | null;
   peers?: number;
+  resume?: boolean;
 } {
   if (typeof data === "string") {
     try {
@@ -39,6 +41,7 @@ function parseSignal(data: unknown): {
         sdp?: string;
         candidate?: Record<string, unknown> | null;
         peers?: number;
+        resume?: boolean;
       };
     } catch {
       return {};
@@ -50,6 +53,7 @@ function parseSignal(data: unknown): {
       sdp?: string;
       candidate?: Record<string, unknown> | null;
       peers?: number;
+      resume?: boolean;
     };
   }
   return {};
@@ -67,6 +71,7 @@ function iceToJson(
 export async function startCallSession(opts: {
   wsUrl: string | null;
   iceServers: IceServerConfig[];
+  refreshIce?: () => Promise<IceServerConfig[]>;
   /** caller sends offer; callee waits for remote offer then answers. */
   role?: "caller" | "callee";
   video?: boolean;
@@ -77,23 +82,46 @@ export async function startCallSession(opts: {
   onRemoteStream?: (stream: RnMediaStream) => void;
   onNote?: (msg: string) => void;
 }): Promise<CallSession> {
-  const channel = openSignalingChannel(opts.wsUrl);
   const sendSignal = (msg: SignalingMessage | object) => channel.send(msg);
   const role = opts.role ?? "caller";
 
+  let credentialsAt = Date.now();
+  async function refreshIce() {
+    if (!opts.refreshIce || Date.now() - credentialsAt < 240000) return;
+    const iceServers = await opts.refreshIce();
+    if (!closed) {
+      pc.setConfiguration({ iceServers });
+      credentialsAt = Date.now();
+    }
+  }
+  const quality = recoveryVideo(() => pc.getSenders().find((sender) => sender.track?.kind === "video"));
   let gotRemoteAnswer = false;
+  const recovery = iceRecovery(async () => {
+    if (closed || role !== "caller" || !gotRemoteAnswer || reofferInFlight) return;
+    reofferInFlight = true;
+    try {
+      await refreshIce();
+      if (closed) return;
+      const offer = await pc.createOffer({ iceRestart: true });
+      if (closed) return;
+      await pc.setLocalDescription(offer);
+      if (!closed) callbacks.onLocalDescription?.(offer);
+    } finally {
+      reofferInFlight = false;
+    }
+  });
   let reofferInFlight = false;
   const pendingRemoteIce: Array<Record<string, unknown> | null> = [
     ...(opts.initialIceCandidates ?? []),
   ];
 
-  const session: CallSession = {
+  const session = {
     pc: null as unknown as ReturnType<typeof createPeerConnection>,
     localStream: null as unknown as RnMediaStream,
     remoteStream: null,
-    channel,
+    channel: null as unknown as SignalingChannel,
     close: () => undefined,
-  };
+  } as CallSession;
 
   const callbacks: PeerCallbacks = {
     onLocalDescription: (desc) => {
@@ -115,7 +143,11 @@ export async function startCallSession(opts: {
       session.remoteStream = stream;
       opts.onRemoteStream?.(stream);
     },
-    onConnectionStateChange: (state) => opts.onNote?.(`pc:${state}`),
+    onConnectionStateChange: (state) => {
+      opts.onNote?.(`pc:${state}`);
+      if (state === "connected") recovery.stop();
+      else if (state === "disconnected" || state === "failed") recovery.schedule(state);
+    },
   };
 
   const pc = createPeerConnection(callbacks, { iceServers: opts.iceServers });
@@ -123,7 +155,12 @@ export async function startCallSession(opts: {
   const localStream = await attachLocalMedia(pc, {
     audio: true,
     video: opts.video ?? false,
+  }).catch((e) => {
+    pc.close();
+    throw e;
   });
+  const channel = opts.wsUrl ? new CallLink(opts.wsUrl, opts.onNote) : openSignalingChannel(null);
+  session.channel = channel;
   session.pc = pc;
   session.localStream = localStream;
 
@@ -140,8 +177,18 @@ export async function startCallSession(opts: {
   }
 
   async function applyRemoteOffer(sdp: string) {
-    if (pc.remoteDescription) return;
+    if (pc.remoteDescription?.sdp === sdp) {
+      if (pc.localDescription?.type === "answer")
+        sendSignal({ type: "answer", sdp: pc.localDescription.sdp });
+      return;
+    }
+    const restarting = !!pc.remoteDescription;
+    if (restarting) {
+      await refreshIce();
+      if (closed) return;
+    }
     await handleRemoteOffer(pc, { type: "offer", sdp }, callbacks);
+    if (restarting) quality.negotiated();
     await flushPendingIce();
     opts.onNote?.("answered-remote-offer");
   }
@@ -172,6 +219,10 @@ export async function startCallSession(opts: {
     const raw = ev.data ?? ev.detail;
     const msg = parseSignal(raw);
     if (!msg.type) return;
+    if (msg.resume && (msg.type === "peer-joined" || msg.type === "joined") && gotRemoteAnswer) {
+      recovery.schedule("resume");
+      return;
+    }
     if (msg.type === "offer" && msg.sdp) {
       if (role === "caller" && pc.localDescription) {
         // Glare — ignore peer offers while we are the outbound caller.
@@ -181,8 +232,11 @@ export async function startCallSession(opts: {
     } else if (msg.type === "screen-offer" && msg.sdp) {
       await applyRemoteOffer(msg.sdp);
     } else if ((msg.type === "answer" || msg.type === "screen-answer") && msg.sdp) {
-      gotRemoteAnswer = true;
+      if (pc.signalingState !== "have-local-offer") return;
       await handleRemoteAnswer(pc, { type: "answer", sdp: msg.sdp });
+      if (gotRemoteAnswer && msg.type === "answer") quality.negotiated();
+      gotRemoteAnswer = true;
+      if (pc.connectionState === "connected") recovery.stop();
       await flushPendingIce();
       opts.onNote?.(msg.type === "screen-answer" ? "got-screen-answer" : "got-remote-answer");
     } else if (msg.type === "ice") {
@@ -194,29 +248,56 @@ export async function startCallSession(opts: {
       opts.onNote?.("peer-ring");
     } else if (msg.type === "peer-joined") {
       opts.onNote?.("peer-joined");
-      await maybeReoffer("peer-joined");
+      if (!gotRemoteAnswer && !reofferTimer)
+        reofferTimer = setTimeout(() => {
+          reofferTimer = undefined;
+          if (!closed) void maybeReoffer("peer-joined");
+        }, 1600);
     } else if (msg.type === "joined" && typeof msg.peers === "number" && msg.peers >= 2) {
-      await maybeReoffer("joined-multi");
+      // The initial offer already goes to every present listener.
     }
   };
 
-  channel.addEventListener("message", (ev) => void onMessage(ev));
-
-  if (role === "caller") {
-    sendSignal({ type: "ring" });
-    await createOffer(pc, callbacks);
-  } else if (opts.initialOfferSdp) {
-    await applyRemoteOffer(opts.initialOfferSdp);
-  }
-
-  opts.onNote?.(channel.kind === "ws" ? "signaling=ws" : "signaling=mock");
-
+  let reofferTimer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
   session.close = () => {
-    sendSignal({ type: "hangup" });
-    for (const t of localStream.getTracks()) t.stop();
+    if (closed) return;
+    closed = true;
+    quality.stop();
+    if (reofferTimer) clearTimeout(reofferTimer);
+    recovery.stop();
+    try {
+      sendSignal({ type: "hangup" });
+    } catch {
+      /* already disconnected */
+    }
+    for (const track of localStream.getTracks()) track.stop();
     pc.close();
     channel.close();
   };
-
+  let queue = (async () => {
+    if (role === "caller") {
+      sendSignal({ type: "ring", video: !!opts.video });
+      await createOffer(pc, callbacks);
+    } else if (opts.initialOfferSdp) await applyRemoteOffer(opts.initialOfferSdp);
+  })();
+  channel.addEventListener("message", (ev) => {
+    queue = queue
+      .then(() => {
+        if (!closed) return onMessage(ev);
+      })
+      .catch(() => {
+        if (!closed) opts.onNote?.("signal-error");
+      });
+  });
+  channel.addEventListener("close", () => {
+    if (!closed) opts.onNote?.("signal-closed");
+  });
+  try {
+    await queue;
+  } catch (e) {
+    session.close();
+    throw e;
+  }
   return session;
 }

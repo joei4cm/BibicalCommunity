@@ -1,8 +1,5 @@
 import { api, getToken } from "./api";
-import {
-  EMPTY_COMMS_BADGES,
-  type CommsBadges,
-} from "./comms-badges-format";
+import { EMPTY_COMMS_BADGES, type CommsBadges } from "./comms-badges-format";
 
 export type { CommsBadges };
 export { EMPTY_COMMS_BADGES, formatBadgeCount } from "./comms-badges-format";
@@ -20,14 +17,16 @@ const POLL_MS = 60_000;
 
 /** Notify TabBar / ChatPage to refetch badge counts after read/accept actions. */
 export function notifyCommsBadgesChanged() {
-  for (const fn of listeners) fn();
+  void fetchCommsBadges({ force: true }).catch(() => {
+    /* retry on next poll */
+  });
 }
 
 function ensureSharedPoll() {
   if (typeof window === "undefined" || pollTimer != null) return;
   pollTimer = window.setInterval(() => {
-    if (!getToken() || listeners.size === 0) return;
-    void fetchCommsBadges({ force: true }).then(() => notifyCommsBadgesChanged());
+    if (document.hidden || !getToken() || listeners.size === 0) return;
+    notifyCommsBadgesChanged();
   }, POLL_MS);
 }
 
@@ -36,6 +35,10 @@ export function subscribeCommsBadges(fn: Listener): () => void {
   ensureSharedPoll();
   return () => {
     listeners.delete(fn);
+    if (!listeners.size && pollTimer != null) {
+      window.clearInterval(pollTimer);
+      pollTimer = null;
+    }
   };
 }
 
@@ -64,6 +67,7 @@ export async function fetchCommsBadges(opts?: { force?: boolean }): Promise<Comm
         total: Number(res.total ?? 0),
       };
       cachedAt = Date.now();
+      for (const fn of listeners) fn();
       return cached;
     } finally {
       inflight = null;

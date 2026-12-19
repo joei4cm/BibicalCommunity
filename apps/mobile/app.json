@@ -7,11 +7,12 @@
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "platforms": ["ios", "android"],
-    "plugins": ["expo-router"],
+    "plugins": ["expo-router", "expo-notifications"],
     "ios": {
       "bundleIdentifier": "app.logoshome.mobile",
       "supportsTablet": true,
       "infoPlist": {
+        "UIBackgroundModes": ["audio"],
         "NSCameraUsageDescription": "LogosHome needs the camera for video calls.",
         "NSMicrophoneUsageDescription": "LogosHome needs the microphone for voice and video calls."
       }
@@ -19,6 +20,7 @@
     "android": {
       "package": "app.logoshome.mobile",
       "permissions": [
+        "android.permission.POST_NOTIFICATIONS",
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",

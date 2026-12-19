@@ -7,7 +7,7 @@
     "androidScheme": "https"
   },
   "android": {
-    "allowMixedContent": true,
+    "allowMixedContent": false,
     "zoomEnabled": false,
     "backgroundColor": "#1c3d48",
     "adjustMarginsForEdgeToEdge": "force"

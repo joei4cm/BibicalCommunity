@@ -70,10 +70,7 @@ export function IconVideo(props: IconProps) {
   return (
     <Svg {...props}>
       <rect {...stroke} x="2.5" y="6.5" width="13.5" height="11" rx="2" />
-      <path
-        {...stroke}
-        d="m16 10.2 4.4-2.75a.6.6 0 0 1 .9.52v8.06a.6.6 0 0 1-.9.52L16 13.8"
-      />
+      <path {...stroke} d="m16 10.2 4.4-2.75a.6.6 0 0 1 .9.52v8.06a.6.6 0 0 1-.9.52L16 13.8" />
     </Svg>
   );
 }
@@ -81,18 +78,9 @@ export function IconVideo(props: IconProps) {
 export function IconVideoOff(props: IconProps) {
   return (
     <Svg {...props}>
-      <path
-        {...stroke}
-        d="M10.66 6.5H16a2 2 0 0 1 2 2v.34"
-      />
-      <path
-        {...stroke}
-        d="M16 10.2v3.6l4.4 2.75a.6.6 0 0 0 .9-.52V7.97a.6.6 0 0 0-.9-.52L16 10.2z"
-      />
-      <path
-        {...stroke}
-        d="M2.5 8.5v7a2 2 0 0 0 2 2H14"
-      />
+      <path {...stroke} d="M10.66 6.5H16a2 2 0 0 1 2 2v.34" />
+      <path {...stroke} d="M16 10.2v3.6l4.4 2.75a.6.6 0 0 0 .9-.52V7.97a.6.6 0 0 0-.9-.52L16 10.2z" />
+      <path {...stroke} d="M2.5 8.5v7a2 2 0 0 0 2 2H14" />
       <path {...stroke} d="m3 4 17 14" />
     </Svg>
   );
@@ -188,6 +176,41 @@ export function IconCheckRead(props: IconProps) {
     <Svg {...props}>
       <path {...stroke} d="m2.5 12.5 4.2 4.2L15.5 7" strokeWidth={2} />
       <path {...stroke} d="m8.5 12.5 4.2 4.2L21.5 7" strokeWidth={2} />
+    </Svg>
+  );
+}
+
+const paths = {
+  bookmark: "M6 3h12v18l-6-4-6 4z",
+  reply: "M9 5 2 12l7 7v-4c6 0 10 0 13 5-1-8-5-11-13-11z",
+  pin: "m15 3 6 6m-2-2-6 7v4l-7-7h4l7-6M9 15l-6 6",
+  up: "m6 15 6-6 6 6",
+  star: "m12 2 3 6.5 7 1-5 5 1 7-6-3.5-6 3.5 1-7-5-5 7-1Z",
+  compose: "M12 4H5Q3 4 3 6v13q0 2 2 2h13q2 0 2-2v-7M9 15l1-4 9-9 3 3-9 9Z",
+  book: "M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1v14",
+  plan: "M4 5h16v16H4z M8 3v4m8-4v4M4 10h16m-11 5 2 2 4-4",
+  chat: "M21 11a9 8 0 0 1-12 7.6L3 21l1.6-5.5A9 8 0 1 1 21 11ZM8 11h.1M12 11h.1M16 11h.1",
+  people: "M15 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM3 20c0-8 16-8 16 0M18 5q5 3 0 6m1 4q3 1 3 4",
+  person: "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21c0-9 16-9 16 0",
+  globe: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM2 12h20M12 2c-6 6-6 14 0 20 6-6 6-14 0-20",
+  sun: "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4",
+  down: "M6 9l6 6 6-6",
+  arrow: "M3 12h17m-7-7 7 7-7 7",
+  copy: "M9 8h12v13H9zM5 16H3V3h12v2",
+  mic: "M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 11a7 7 0 0 0 14 0m-7 7v4m-3 0h6",
+  micOff:
+    "M3 3l18 18M9 10v2a3 3 0 0 0 5 2M9 5a3 3 0 0 1 6 1v4M5 11a7 7 0 0 0 11 6m2-3 1-3m-7 7v4m-3 0h6",
+  flip: "M3 10a9 9 0 0 1 15-4l2 2m0-5v5h-5M21 14a9 9 0 0 1-15 4l-2-2m0 5v-5h5M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
+  close: "M5 5l14 14M19 5 5 19",
+  eye: "M2 12Q12-3 22 12 12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
+  eyeOff: "M3 3l18 18M9 5.2Q16 3 22 12l-3 4M6 7l-4 5q6 9 14 6",
+  leaf: "M3 22 15 10M6 19C-3 4 16 7 21 2c0 12-1 19-15 17Z",
+};
+export function Icon({ name }: { name: keyof typeof paths }) {
+  return (
+    <Svg>
+      <path {...stroke} d={paths[name]} />
     </Svg>
   );
 }

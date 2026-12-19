@@ -1,12 +1,8 @@
+import { outputControl } from "../lib/call-output";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatCallDuration } from "../lib/call-duration";
-import {
-  IconPhoneAccept,
-  IconPhoneHangup,
-  IconVideo,
-  IconVideoOff,
-} from "./icons";
+import { Icon, IconPhoneAccept, IconPhoneHangup, IconVideo, IconVideoOff } from "./icons";
 
 export type CallPhase = "idle" | "outgoing" | "incoming" | "connecting" | "connected";
 
@@ -24,6 +20,10 @@ export function CallOverlay({
   onHangup,
   onToggleMic,
   onToggleVideo,
+  cameraOn,
+  facing,
+  switching,
+  onFlipCamera,
 }: {
   open: boolean;
   phase: CallPhase;
@@ -38,7 +38,10 @@ export function CallOverlay({
   onAccept: () => void;
   onHangup: () => void;
   onToggleMic?: () => void;
-  /** Omitted mid-call — video track renegotiation is not wired yet. */
+  cameraOn: boolean;
+  facing: "user" | "environment";
+  switching: boolean;
+  onFlipCamera: () => void;
   onToggleVideo?: () => void;
 }) {
   const { t } = useTranslation();
@@ -48,33 +51,102 @@ export function CallOverlay({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false);
 
-  // Remote media: use a dedicated <audio> in audio-only mode. Mobile browsers
-  // often mute <video> when CSS sets display:none (previous audio-call path).
+  const [route, setRoute] = useState<"speaker" | "earpiece" | "external" | null>(null);
+  const [routeBusy, setRouteBusy] = useState(false);
+  const [routeError, setRouteError] = useState(false);
+  const output = useRef<Awaited<ReturnType<typeof outputControl>>>(null);
+  const mediaReady = open && !!localStream;
   useEffect(() => {
-    const videoEl = remoteRef.current;
-    const audioEl = remoteAudioRef.current;
-    setNeedsAudioUnlock(false);
-    if (videoEl) {
-      videoEl.srcObject = remoteStream ?? null;
-      // In audio mode the visible surface is the audio element; keep video muted.
-      videoEl.muted = !video;
-      if (remoteStream && video) {
-        void videoEl.play().catch(() => setNeedsAudioUnlock(true));
+    const audio = remoteAudioRef.current;
+    if (!mediaReady || !audio) return;
+    let active = true;
+    setRouteBusy(false);
+    setRouteError(false);
+    setRoute(null);
+    void outputControl(audio, video)
+      .then(async (controller) => {
+        if (!active || !controller) return;
+        output.current = controller;
+        try {
+          const initial = await controller.start();
+          if (active) setRoute(initial);
+        } catch {
+          if (active) {
+            setRoute("external");
+            setRouteError(true);
+          }
+        }
+      })
+      .catch(() => {
+        if (active) setRouteError(true);
+      });
+    return () => {
+      active = false;
+      void output.current?.reset().catch(() => {});
+      output.current = null;
+    };
+  }, [mediaReady, video]);
+  const toggleOutput = async () => {
+    const controller = output.current;
+    if (!controller || routeBusy) return;
+    setRouteBusy(true);
+    try {
+      const next = await controller.switchTo(route !== "speaker");
+      if (output.current === controller) {
+        setRoute(next);
+        setRouteError(false);
       }
+    } catch (error) {
+      if (output.current === controller && (error as Error).name !== "AbortError") setRouteError(true);
+    } finally {
+      if (output.current === controller) setRouteBusy(false);
     }
-    if (audioEl) {
-      if (!video && remoteStream) {
-        audioEl.srcObject = remoteStream;
-        void audioEl.play().catch(() => setNeedsAudioUnlock(true));
-      } else {
-        audioEl.srcObject = null;
-      }
-    }
-  }, [remoteStream, video]);
+  };
 
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [hasVideo, setHasVideo] = useState(false);
   useEffect(() => {
-    if (localRef.current) localRef.current.srcObject = localStream ?? null;
-  }, [localStream]);
+    if (!open) return;
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, [open]);
+  // Keep audio independent from the video element. Switching cameras or a
+  // muted video track must never interrupt the remote voice.
+  useEffect(() => {
+    const audio = remoteAudioRef.current;
+    const display = remoteRef.current;
+    if (!audio || !display) return;
+    let active = true;
+    setNeedsAudioUnlock(false);
+    setHasVideo(false);
+    if (remoteStream) {
+      audio.srcObject = remoteStream;
+      display.srcObject = remoteStream;
+      void audio.play().catch(() => {
+        if (active) setNeedsAudioUnlock(true);
+      });
+      void display.play().catch(() => {});
+    }
+    const track = remoteStream?.getVideoTracks()[0];
+    const update = () => setHasVideo(!!track && !track.muted && track.readyState === "live");
+    update();
+    for (const event of ["mute", "unmute", "ended"]) track?.addEventListener(event, update);
+    return () => {
+      active = false;
+      for (const event of ["mute", "unmute", "ended"]) track?.removeEventListener(event, update);
+      display.srcObject = null;
+      audio.srcObject = null;
+    };
+  }, [remoteStream, open]);
+  useEffect(() => {
+    const local = localRef.current;
+    if (!local) return;
+    local.srcObject = cameraOn ? (localStream ?? null) : null;
+    return () => {
+      local.srcObject = null;
+    };
+  }, [localStream, cameraOn, open]);
 
   useEffect(() => {
     if (phase !== "connected" || !connectedAt) {
@@ -98,133 +170,166 @@ export function CallOverlay({
           ? t("chat.callConnected")
           : t("chat.callCalling");
 
-  const unlockAudio = () => {
-    const audioEl = remoteAudioRef.current;
-    const videoEl = remoteRef.current;
-    void (async () => {
-      try {
-        if (!video && audioEl) await audioEl.play();
-        if (video && videoEl) await videoEl.play();
-        setNeedsAudioUnlock(false);
-      } catch {
-        setNeedsAudioUnlock(true);
-      }
-    })();
-  };
-
+  const incoming = phase === "incoming";
+  const kind = t(video ? "chat.callVideo" : "chat.callAudio");
+  const endLabel = t(incoming ? "chat.decline" : "chat.hangup");
   return (
-    <div className="call-overlay" data-testid="call-overlay" role="dialog" aria-modal="true">
+    <dialog
+      ref={dialog}
+      className="call-overlay"
+      data-testid="call-overlay"
+      aria-label={peerLabel}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (incoming) onHangup();
+      }}
+    >
       <div className="call-overlay-bg" aria-hidden />
-      <div className="call-overlay-body">
-        <div className="call-peer-avatar" aria-hidden>
-          {(peerLabel || "?").slice(0, 1)}
-        </div>
-        <h2 className="call-peer-name">{peerLabel}</h2>
-        <p className="call-status" data-testid="call-status">
-          {status}
-        </p>
-        {phase === "connected" ? (
-          <p className="call-timer" data-testid="call-timer" aria-live="polite">
-            {formatCallDuration(elapsedSec)}
+      <div className={"call-overlay-body" + (hasVideo ? " has-video" : "")}>
+        <audio ref={remoteAudioRef} className="call-remote-audio" autoPlay playsInline />
+        <video ref={remoteRef} className="call-remote" autoPlay playsInline muted />
+        <video
+          ref={localRef}
+          data-testid="call-self"
+          className={"call-local " + facing}
+          hidden={!cameraOn}
+          autoPlay
+          playsInline
+          muted
+        />
+        <div className="call-info">
+          {!hasVideo && (
+            <div className="call-peer-avatar" aria-hidden>
+              {Array.from(peerLabel || "?")[0]}
+            </div>
+          )}
+          <h2 className="call-peer-name">{peerLabel}</h2>
+          <p className="call-status" role="status" data-testid="call-status">
+            {video ? <IconVideo /> : <IconPhoneAccept />}
+            {kind} · {status}
           </p>
-        ) : null}
-        {note ? <p className="call-note muted">{note}</p> : null}
-        {needsAudioUnlock ? (
-          <button
-            type="button"
-            className="btn call-audio-unlock"
-            data-testid="call-audio-unlock"
-            onClick={unlockAudio}
-          >
-            {t("chat.callTapToHear")}
-          </button>
-        ) : null}
-
-        <div className={`call-videos${video ? " is-video" : ""}`}>
-          {/* Always mounted — carries remote audio when video UI is hidden. */}
-          <audio ref={remoteAudioRef} className="call-remote-audio" autoPlay playsInline />
-          <video ref={remoteRef} className="call-remote" autoPlay playsInline />
-          <video ref={localRef} className="call-local" autoPlay playsInline muted />
-        </div>
-
-        <div className="call-actions">
-          {phase === "incoming" && (
+          {phase === "connected" && (
+            <time className="call-timer" data-testid="call-timer">
+              {formatCallDuration(elapsedSec)}
+            </time>
+          )}
+          {routeError && mediaReady && (
+            <p role="alert" className="call-note">
+              {t("chat.routeFailed")}
+            </p>
+          )}
+          {note && <p className="call-note">{note}</p>}
+          {needsAudioUnlock && (
             <button
               type="button"
-              className="call-btn accept"
-              onClick={onAccept}
-              aria-label={t("chat.callAccept")}
-              data-testid="call-accept"
+              className="call-audio-unlock"
+              data-testid="call-audio-unlock"
+              onClick={() =>
+                void remoteAudioRef.current
+                  ?.play()
+                  .then(() => setNeedsAudioUnlock(false))
+                  .catch(() => {})
+              }
             >
-              <IconPhoneAccept className="call-btn-icon" />
-              <span>{t("chat.callAccept")}</span>
+              {t("chat.callTapToHear")}
             </button>
           )}
-          {onToggleMic && phase !== "incoming" && phase !== "idle" ? (
+        </div>
+        <div className="call-actions">
+          {!incoming && onToggleMic && (
             <button
               type="button"
-              className={`call-btn ghost${micMuted ? " is-muted" : ""}`}
+              className={"call-btn" + (micMuted ? " active" : "")}
               onClick={onToggleMic}
               aria-pressed={micMuted}
-              aria-label={micMuted ? t("chat.callUnmute") : t("chat.callMute")}
               data-testid="call-mute"
             >
+              <Icon name={micMuted ? "micOff" : "mic"} />
+              <span>{t(micMuted ? "chat.callUnmute" : "chat.callMute")}</span>
+            </button>
+          )}
+          {!incoming && mediaReady && route && (
+            <button
+              type="button"
+              className={"call-btn" + (route === "speaker" ? " active" : "")}
+              data-testid="call-output"
+              aria-pressed={route === "speaker"}
+              disabled={routeBusy}
+              aria-label={t("chat.output")}
+              onClick={() => void toggleOutput()}
+            >
               <svg
-                className="call-btn-icon"
+                className="ui-icon"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
                 aria-hidden
               >
-                {micMuted ? (
-                  <>
-                    <path d="M9 9v3a3 3 0 0 0 5.12 2.12" />
-                    <path d="M15 9.34V5a3 3 0 0 0-5.94-.6" />
-                    <path d="M17 12a5 5 0 0 1-.3 1.7" />
-                    <path d="M12 19v3" />
-                    <path d="M8 22h8" />
-                    <path d="M2 2l20 20" />
-                  </>
-                ) : (
-                  <>
-                    <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" />
-                    <path d="M19 11a7 7 0 0 1-14 0" />
-                    <path d="M12 19v3" />
-                    <path d="M8 22h8" />
-                  </>
-                )}
+                <path d="M11 4 5 9H2v6h3l6 5Z" />
+                <path d="M15 9a4 4 0 0 1 0 6" />
+                {route === "speaker" && <path d="M18 5a9 9 0 0 1 0 14" />}
               </svg>
-              <span>{micMuted ? t("chat.callUnmute") : t("chat.callMute")}</span>
+              <span>
+                {t(
+                  route === "external"
+                    ? "chat.output"
+                    : route === "speaker"
+                      ? "chat.speaker"
+                      : "chat.earpiece",
+                )}
+              </span>
             </button>
-          ) : null}
-          {onToggleVideo ? (
-            <button
-              type="button"
-              className="call-btn ghost"
-              onClick={onToggleVideo}
-              aria-label={video ? t("chat.callAudio") : t("chat.callVideo")}
-            >
-              {video ? (
-                <IconVideoOff className="call-btn-icon" />
-              ) : (
-                <IconVideo className="call-btn-icon" />
-              )}
-              <span>{video ? t("chat.callAudio") : t("chat.callVideo")}</span>
-            </button>
-          ) : null}
+          )}
+          {!incoming && onToggleVideo && (
+            <>
+              <button
+                type="button"
+                data-testid="call-camera"
+                disabled={switching}
+                className={"call-btn" + (cameraOn ? "" : " active")}
+                onClick={onToggleVideo}
+                aria-pressed={cameraOn}
+              >
+                {cameraOn ? <IconVideo /> : <IconVideoOff />}
+                <span>{t(cameraOn ? "chat.cameraOff" : "chat.cameraOn")}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="call-flip"
+                disabled={switching || !cameraOn}
+                className="call-btn"
+                onClick={onFlipCamera}
+              >
+                <Icon name="flip" />
+                <span>{t("chat.flipCamera")}</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="call-btn hangup"
             onClick={onHangup}
-            aria-label={t("chat.hangup")}
             data-testid="call-hangup"
           >
-            <IconPhoneHangup className="call-btn-icon" />
-            <span>{t("chat.hangup")}</span>
+            <IconPhoneHangup />
+            <span>{endLabel}</span>
           </button>
+          {incoming && (
+            <button
+              type="button"
+              className="call-btn accept"
+              onClick={onAccept}
+              data-testid="call-accept"
+            >
+              {video ? <IconVideo /> : <IconPhoneAccept />}
+              <span>{t("chat.callAccept")}</span>
+            </button>
+          )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

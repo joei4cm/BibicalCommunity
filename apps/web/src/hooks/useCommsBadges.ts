@@ -29,7 +29,6 @@ export function useCommsBadges() {
     const boot = window.setTimeout(() => void refresh(false), 2_500);
     const unsub = subscribeCommsBadges(() => {
       setBadges(peekCommsBadges());
-      void refresh(false);
     });
     const onFocus = () => {
       void refresh(true);

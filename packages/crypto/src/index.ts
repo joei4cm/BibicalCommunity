@@ -14,3 +14,4 @@ export * from "./session-aes.js";
 export * from "./wipe.js";
 export * from "./x3dh.js";
 export * from "./double-ratchet.js";
+export * from "./media-crypto.js";

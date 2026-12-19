@@ -30,16 +30,13 @@ planRoutes.get("/subscriptions", async (c) => {
   const db = drizzle(c.env.DB, { schema });
   const userId = c.get("userId");
   const subs = await db
-    .select()
+    .select({ sub: schema.planSubscriptions, plan: schema.readingPlans })
     .from(schema.planSubscriptions)
+    .innerJoin(schema.readingPlans, eq(schema.planSubscriptions.planId, schema.readingPlans.id))
     .where(eq(schema.planSubscriptions.userId, userId));
 
   const plans = [];
-  for (const sub of subs) {
-    const plan = (
-      await db.select().from(schema.readingPlans).where(eq(schema.readingPlans.id, sub.planId)).limit(1)
-    )[0];
-    if (!plan) continue;
+  for (const { sub, plan } of subs) {
     plans.push({
       subscriptionId: sub.id,
       planId: plan.id,
@@ -77,11 +74,13 @@ planRoutes.get("/public", async (c) => {
 });
 
 planRoutes.post("/", async (c) => {
-  const body = readingPlanSchema.parse(await c.req.json());
+  const body = readingPlanSchema
+    .extend({ subscribe: z.boolean().optional() })
+    .parse(await c.req.json());
   const db = drizzle(c.env.DB, { schema });
   const now = Date.now();
   const id = createId("plan");
-  await db.insert(schema.readingPlans).values({
+  const insert = db.insert(schema.readingPlans).values({
     id,
     ownerId: c.get("userId"),
     title: body.title,
@@ -91,6 +90,21 @@ planRoutes.post("/", async (c) => {
     createdAt: now,
     updatedAt: now,
   });
+  if (body.subscribe) {
+    await db.batch([
+      insert,
+      db.insert(schema.planSubscriptions).values({
+        id: createId("psub"),
+        planId: id,
+        userId: c.get("userId"),
+        progressDay: 0,
+        devotionStep: "pause",
+        createdAt: now,
+      }),
+    ]);
+  } else {
+    await insert;
+  }
   return c.json({ id }, 201);
 });
 
@@ -136,6 +150,14 @@ planRoutes.post("/:id/subscribe", async (c) => {
       return c.json({ error: "forbidden" }, 403);
     }
   }
+  const [existing] = await db
+    .select({ id: schema.planSubscriptions.id })
+    .from(schema.planSubscriptions)
+    .where(
+      and(eq(schema.planSubscriptions.planId, planId), eq(schema.planSubscriptions.userId, userId)),
+    )
+    .limit(1);
+  if (existing) return c.json(existing);
   const id = createId("psub");
   await db.insert(schema.planSubscriptions).values({
     id,
@@ -150,12 +172,14 @@ planRoutes.post("/:id/subscribe", async (c) => {
 
 const progressSchema = z.object({
   day: z.number().int().nonnegative(),
+  expectedDay: z.number().int().nonnegative().optional(),
 });
 
 const DEVOTION_STEPS = ["pause", "read", "reflect", "pray", "act"] as const;
 
 const devotionSchema = z.object({
   step: z.enum(DEVOTION_STEPS),
+  expectedDay: z.number().int().nonnegative().optional(),
   materialId: z.string().min(1).max(128).optional().nullable(),
 });
 
@@ -164,21 +188,30 @@ planRoutes.post("/:id/progress", async (c) => {
   const db = drizzle(c.env.DB, { schema });
   const planId = c.req.param("id");
   const userId = c.get("userId");
-  const sub = (
-    await db
-      .select()
-      .from(schema.planSubscriptions)
-      .where(
-        and(eq(schema.planSubscriptions.planId, planId), eq(schema.planSubscriptions.userId, userId)),
-      )
-      .limit(1)
-  )[0];
+  const [sub] = await db
+    .select({ id: schema.planSubscriptions.id, days: schema.readingPlans.daysJson })
+    .from(schema.planSubscriptions)
+    .innerJoin(schema.readingPlans, eq(schema.planSubscriptions.planId, schema.readingPlans.id))
+    .where(
+      and(eq(schema.planSubscriptions.planId, planId), eq(schema.planSubscriptions.userId, userId)),
+    )
+    .limit(1);
   if (!sub) return c.json({ error: "not_subscribed" }, 404);
+  if (body.day > JSON.parse(sub.days).length) return c.json({ error: "invalid_day" }, 400);
 
-  await db
+  const updated = await db
     .update(schema.planSubscriptions)
-    .set({ progressDay: body.day })
-    .where(eq(schema.planSubscriptions.id, sub.id));
+    .set({ progressDay: body.day, devotionStep: "pause" })
+    .where(
+      and(
+        eq(schema.planSubscriptions.id, sub.id),
+        body.expectedDay == null
+          ? undefined
+          : eq(schema.planSubscriptions.progressDay, body.expectedDay),
+      ),
+    )
+    .returning({ id: schema.planSubscriptions.id });
+  if (!updated.length) return c.json({ error: "progress_changed" }, 409);
 
   return c.json({ ok: true, planId, progressDay: body.day });
 });
@@ -206,16 +239,26 @@ planRoutes.post("/:id/devotion", async (c) => {
     patch.devotionMaterialId = body.materialId;
   }
 
-  await db
+  const updated = await db
     .update(schema.planSubscriptions)
     .set(patch)
-    .where(eq(schema.planSubscriptions.id, sub.id));
+    .where(
+      and(
+        eq(schema.planSubscriptions.id, sub.id),
+        body.expectedDay == null
+          ? undefined
+          : eq(schema.planSubscriptions.progressDay, body.expectedDay),
+      ),
+    )
+    .returning({ id: schema.planSubscriptions.id });
+  if (!updated.length) return c.json({ error: "progress_changed" }, 409);
 
   return c.json({
     ok: true,
     planId,
     devotionStep: body.step,
-    devotionMaterialId: body.materialId === undefined ? (sub.devotionMaterialId ?? null) : body.materialId,
+    devotionMaterialId:
+      body.materialId === undefined ? (sub.devotionMaterialId ?? null) : body.materialId,
   });
 });
 

@@ -17,6 +17,11 @@ const MAX_CACHED_CONVOS = 80;
 
 /** In-memory snapshot shared by CallProvider ↔ ChatPanel (avoids duplicate cold fetches). */
 let conversationsMemory: unknown[] | null = null;
+let memoryOwner: string | null = null;
+
+function owner() {
+  return typeof localStorage === "undefined" ? null : localStorage.getItem("lh.userId");
+}
 
 export type StoredChatMessage = {
   id: string;
@@ -38,12 +43,9 @@ export type StoredThread = {
 
 export type ChatPreview = { text: string; at: number };
 
-export function trimThread(
-  messages: StoredChatMessage[],
-  now = Date.now(),
-): StoredChatMessage[] {
+export function trimThread(messages: StoredChatMessage[], now = Date.now()): StoredChatMessage[] {
   return messages
-    .filter((m) => m.id && (m.expiresAt == null || m.expiresAt > now))
+    .filter((m) => m.id && !m.id.startsWith("temp_") && (m.expiresAt == null || m.expiresAt > now))
     .sort((a, b) => a.createdAt - b.createdAt)
     .slice(-MAX_MESSAGES);
 }
@@ -68,7 +70,15 @@ export function upsertPreview(
   );
 }
 
+// Disappearing messages stay out of persistent plaintext and preview caches.
+const temporary = new Map<string, { owner: string | null; text: string; expiresAt: number }>();
 export function readPlainSync(messageId: string): string | null {
+  const row = temporary.get(messageId);
+  if (row) {
+    if (row.expiresAt > Date.now() && row.owner === owner()) return row.text;
+    temporary.delete(messageId);
+    return null;
+  }
   if (typeof localStorage === "undefined") return null;
   try {
     const value = localStorage.getItem(PLAIN_PREFIX + messageId);
@@ -79,11 +89,19 @@ export function readPlainSync(messageId: string): string | null {
   }
 }
 
-export function writePlainSync(messageId: string, text: string): void {
+export function writePlainSync(messageId: string, text: string, expiresAt?: number | null): void {
   if (typeof localStorage === "undefined") return;
   if (!messageId || !text || text === "[ciphertext]") return;
   try {
-    localStorage.setItem(PLAIN_PREFIX + messageId, text.slice(0, 4000));
+    if (expiresAt != null) {
+      const now = Date.now();
+      for (const [id, cached] of temporary) if (cached.expiresAt <= now) temporary.delete(id);
+      if (temporary.size >= MAX_MESSAGES) temporary.delete(temporary.keys().next().value!);
+      if (expiresAt > now) temporary.set(messageId, { owner: owner(), text, expiresAt });
+      return;
+    }
+    // A truncated JSON envelope renders as raw metadata on reopen.
+    localStorage.setItem(PLAIN_PREFIX + messageId, text);
   } catch {
     /* quota — keep the thread usable */
   }
@@ -114,17 +132,18 @@ export function writeChatPreview(conversationId: string, text: string, at: numbe
 
 /** Instant contact-list paint — memory first, then last successful network snapshot. */
 export function readCachedConversations<T>(): T[] {
-  if (Array.isArray(conversationsMemory) && conversationsMemory.length >= 0) {
+  if (conversationsMemory && memoryOwner === owner()) {
     return conversationsMemory as T[];
   }
   if (typeof localStorage === "undefined") return [];
   try {
     const raw = localStorage.getItem(CONVO_LIST_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    conversationsMemory = parsed;
-    return parsed as T[];
+    const parsed = JSON.parse(raw);
+    if (!owner() || parsed?.owner !== owner() || !Array.isArray(parsed.list)) return [];
+    memoryOwner = parsed.owner;
+    conversationsMemory = parsed.list;
+    return parsed.list as T[];
   } catch {
     return [];
   }
@@ -132,10 +151,11 @@ export function readCachedConversations<T>(): T[] {
 
 export function writeCachedConversations(list: unknown[]): void {
   const trimmed = Array.isArray(list) ? list.slice(0, MAX_CACHED_CONVOS) : [];
-  conversationsMemory = trimmed;
+  memoryOwner = owner();
+  conversationsMemory = list;
   if (typeof localStorage === "undefined") return;
   try {
-    localStorage.setItem(CONVO_LIST_KEY, JSON.stringify(trimmed));
+    localStorage.setItem(CONVO_LIST_KEY, JSON.stringify({ owner: memoryOwner, list: trimmed }));
   } catch {
     /* quota */
   }
@@ -146,7 +166,8 @@ function openDb(): Promise<IDBDatabase> {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
-      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: "conversationId" });
+      if (!db.objectStoreNames.contains(STORE))
+        db.createObjectStore(STORE, { keyPath: "conversationId" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error ?? new Error("chat_idb_open_failed"));

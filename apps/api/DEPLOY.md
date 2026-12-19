@@ -1,6 +1,6 @@
 # LogosHome API — Cloudflare deploy readiness
 
-Worker + D1 (`DB`) + R2 (`MEDIA`) + Durable Object (`CALL_ROOM` → `CallRoomDO`).
+Worker + D1 (`DB`) + R2 (`MEDIA`) + Durable Objects for calls and chat updates.
 
 Full product runbook: [`docs/DEPLOY.md`](../../docs/DEPLOY.md).
 
@@ -20,12 +20,14 @@ Validates `wrangler.production.toml` structure, bindings, secret documentation, 
 |------|--------|
 | Config | `wrangler.production.toml` |
 | Worker name | `logoshome-api` |
-| Bindings | `DB` (D1), `MEDIA` (R2), `CALL_ROOM` (DO → `CallRoomDO`) |
+| Bindings | `DB` (D1), `MEDIA` (R2), `CALL_ROOM` (DO → `CallRoomDO`), `CHAT_UPDATES` (DO → `ChatUpdatesDO`) |
 | Secrets | `HANDLE_PEPPER`, `KEK_MASTER`, `TURN_SECRET`, optional `TURN_CF_KEY_ID` / `TURN_CF_API_TOKEN` via `wrangler secret put` |
 | Session auth | Opaque Bearer tokens hashed in D1 — **no JWT secret** |
 | Partner SSO | `ENDAO_SSO_ENABLED` / `WEREAD_SSO_ENABLED` vars; keep `PARTNER_SSO_MOCK=false` |
 
 Placeholders `YOUR_CLOUDFLARE_ACCOUNT_ID` and `YOUR_D1_DATABASE_ID` must be replaced before a live deploy.
+
+Wrangler migration `v2` adds `ChatUpdatesDO`. Deploy the API before the web client to enable live updates. Proxy WebSocket upgrades on `/v1/chat-stream/*`. The stream carries only a change signal for the open conversation. Clients fetch messages through authenticated HTTP and fall back to polling if the connection fails.
 
 ## Wrangler dry-run (this environment)
 

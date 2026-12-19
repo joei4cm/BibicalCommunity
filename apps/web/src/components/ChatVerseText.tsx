@@ -1,8 +1,9 @@
+import { memo } from "react";
 import { Link } from "react-router-dom";
 import { splitVerseCites } from "@logoshome/bible";
 
 /** Render chat plain text with `#约一1:2`-style cites as reader deep links. */
-export function ChatVerseText({
+export const ChatVerseText = memo(function ChatVerseText({
   text,
   translationId = "cuvs",
   className = "chat-bubble-text",
@@ -31,4 +32,4 @@ export function ChatVerseText({
       )}
     </p>
   );
-}
+});

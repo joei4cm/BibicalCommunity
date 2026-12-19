@@ -6,16 +6,22 @@
   "scripts": {
     "sync:web": "node ./scripts/sync-web.mjs",
     "patch:android": "node ./scripts/patch-android.mjs",
-    "cap:sync": "npm run sync:web && npx cap sync && npm run patch:android",
-    "build:android": "npm run sync:web && npx cap sync android && npm run patch:android && cd android && ./gradlew assembleDebug",
-    "build:ios": "npm run sync:web && npx cap sync ios"
+    "patch:ios": "node ./scripts/patch-ios.mjs",
+    "cap:sync": "npm run sync:android && npm run sync:ios",
+    "build:android": "npm run sync:android && cd android && ./gradlew assembleDebug bundleRelease",
+    "build:ios": "npm run sync:ios && xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/App/build CODE_SIGNING_ALLOWED=NO build",
+    "test": "node --test scripts/*.test.mjs",
+    "sync:android": "node scripts/sync-platform.mjs android",
+    "sync:ios": "node scripts/sync-platform.mjs ios"
   },
   "dependencies": {
     "@capacitor/android": "^7.2.0",
     "@capacitor/core": "^7.2.0",
-    "@capacitor/ios": "^7.2.0"
+    "@capacitor/ios": "^7.2.0",
+    "@capacitor/push-notifications": "^7.0.7"
   },
   "devDependencies": {
-    "@capacitor/cli": "^7.2.0"
+    "@capacitor/cli": "^7.2.0",
+    "sharp": "0.34.5"
   }
 }

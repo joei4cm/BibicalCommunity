@@ -1,3 +1,4 @@
+import {enableAlerts,disableCallAlerts} from "../lib/call-alerts";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -24,7 +25,6 @@ import { APP_VERSION } from "../lib/app-version";
 import { isCapacitorAndroid } from "../lib/github-release-update";
 import { buildDeviceName, detectDevicePlatform, platformLabel } from "../lib/device-label";
 import {
-  requestNotificationPermission,
   saveNotifyPrefs,
 } from "../lib/notify";
 import { cachedSelfNickname, clearSelfNickname, persistSelfNickname } from "../lib/peer-labels";
@@ -760,6 +760,7 @@ export function MePage() {
                   const notifyCalls = e.target.checked;
                   setPrivacy((p) => ({ ...p, notifyCalls }));
                   saveNotifyPrefs({ notifyCalls });
+                  if (!notifyCalls) void disableCallAlerts().catch(()=>setMsg(t("me.pushUnavailable")));
                 }}
               />
               {t("me.notifyCalls")}
@@ -769,15 +770,15 @@ export function MePage() {
               className="btn ghost"
               data-testid="me-enable-notifications"
               onClick={() => {
-                void requestNotificationPermission().then((perm) => {
+                void enableAlerts(privacy.notifyCalls).then((perm) => {
                   setMsg(
                     perm === "granted"
                       ? t("me.notifyEnabled")
                       : perm === "denied"
                         ? t("me.notifyDenied")
-                        : t("me.notifyUnsupported"),
+                        : perm === "unavailable" ? t("me.pushUnavailable") : t("me.notifyUnsupported"),
                   );
-                });
+                }).catch(()=>setMsg(t("me.pushUnavailable")));
               }}
             >
               {t("me.enableNotifications")}
