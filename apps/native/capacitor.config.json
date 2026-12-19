@@ -9,12 +9,12 @@
   "android": {
     "allowMixedContent": false,
     "zoomEnabled": false,
-    "backgroundColor": "#1c3d48",
+    "backgroundColor": "#154e4a",
     "adjustMarginsForEdgeToEdge": "force"
   },
   "ios": {
     "contentInset": "never",
     "scheme": "LogosHome",
-    "backgroundColor": "#1c3d48"
+    "backgroundColor": "#154e4a"
   }
 }

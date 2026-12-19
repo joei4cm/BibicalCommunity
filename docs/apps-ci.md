@@ -4,7 +4,7 @@
 
 | Artifact | 用途 |
 | --- | --- |
-| android-apk | 可安装的调试 APK。不同运行的调试签名可能不同，不能保证覆盖安装 |
+| android-apk | 非调试 APK。签名、安装和冷启动均在 CI 验证 |
 | android-unsigned-bundle | Android 发布 AAB，需另行签名才能提交商店 |
 | ios-simulator | 可在 Xcode 模拟器使用的 .app |
 | ios-unsigned-archive | iPhone 真机架构的未签名 xcarchive。上架或分发仍需 Apple 团队、证书与描述文件 |
@@ -13,7 +13,7 @@
 | desktop-linux | Linux AppImage 和 DEB，另验证打包后的程序启动与页面刷新 |
 | web-dist | 供原生客户端嵌入的网页资源。独立 PWA 请使用普通 Web 构建 |
 
-PR 不会发布 Release，不读取 FCM 配置，也不提交 EAS 任务。正式版本标签 v* 和手动勾选 create_release 的运行会把测试 APK、模拟器包、桌面包、网页资源与校验文件附到 Release。打包任务与推送 main 后的 Cloudflare 部署工作流相互独立。合并前请检查部署环境的数据库迁移、Durable Objects 和[通话服务配置](mobile-calls.md)。
+PR 不会发布 Release，不读取 FCM 配置，也不提交 EAS 任务。正式版本标签 v* 和手动勾选 create_release 的运行会把签名 APK、模拟器包、桌面包、网页资源与校验文件附到 Release。打包任务与推送 main 后的 Cloudflare 部署工作流相互独立。合并前请检查部署环境的数据库迁移、Durable Objects 和[通话服务配置](mobile-calls.md)。
 
 ## 本地构建
 
@@ -30,3 +30,9 @@ VITE_PACKAGED=1 pnpm --filter @logoshome/web build
 - 独立 Expo 工程位于 apps/mobile。用 `pnpm --filter @logoshome/mobile exec expo export --platform android --platform ios` 验证 JS 包。EAS 构建需要有效的 Expo 项目 ID、EXPO_TOKEN 与对应签名凭据。
 
 如果服务端启用了 CORS_ORIGINS 限制，请核对客户端实际来源。默认 Android 为 https://localhost，iOS 为 capacitor://localhost，Electron 为 logoshome://app。手机推送需要额外的 FCM 或 APNs 配置。首次发布前应使用签名后的安装包验证真机权限、锁屏来电和升级。
+
+## 安装验证与签名
+
+Package 在 Android 35 模拟器安装 APK 并检查 WebView，Windows 执行静默安装，macOS 挂载 DMG，Linux 启动 Electron 并刷新登录页。iOS 模拟器包仅用于 Xcode。iPhone 可在 Safari 打开网页版，使用分享菜单中的“添加到主屏幕”。
+
+Android 正式分发时，在 GitHub Actions Secrets 中配置 ANDROID_KEYSTORE_BASE64、ANDROID_KEY_ALIAS、ANDROID_STORE_PASSWORD。密钥密码不同时另设 ANDROID_KEY_PASSWORD。只在版本标签或主分支的发布任务使用，私钥和密码需在仓库外安全备份。未配置时使用一次性签名，适合全新安装，无法覆盖不同签名的旧版。升级前请先备份本机数据和密钥，避免丢失加密消息。

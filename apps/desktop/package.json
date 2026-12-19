@@ -1,6 +1,6 @@
 {
   "name": "logoshome-desktop",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "private": true,
   "description": "Electron shell packaging the LogosHome web build for Linux / macOS / Windows",
   "author": "LogosHome <dev@logoshome.app>",
@@ -53,7 +53,7 @@
         "zip"
       ],
       "category": "public.app-category.education",
-      "identity": null,
+      "identity": "-",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "录制语音消息和进行音视频通话",
         "NSCameraUsageDescription": "在视频通话中共享摄像头画面"

@@ -110,6 +110,26 @@ jobs:
       - name: Launch packaged Electron and reload a deep link
         if: runner.os == 'Linux'
         run: xvfb-run -a npm run smoke -- release/linux-unpacked/LogosHome
+      - name: Install NSIS setup and launch the installed application
+        if: runner.os == 'Windows'
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $setup = (Get-Item release/*-setup.exe).FullName
+          $dest = Join-Path $env:RUNNER_TEMP 'LogosHome'
+          $process = Start-Process -FilePath $setup -ArgumentList "/S /D=$dest" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "NSIS exit $($process.ExitCode)" }
+          $app = Join-Path $dest 'LogosHome.exe'
+          if (!(Test-Path $app)) { throw "::error::Missing installed LogosHome.exe" }
+          npm run smoke -- "$app"
+      - name: Mount the disk image and launch macOS application
+        if: runner.os == 'macOS'
+        timeout-minutes: 4
+        run: |
+          mount="$RUNNER_TEMP/LogosHome"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" release/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          npm run smoke -- "$mount/LogosHome.app/Contents/MacOS/LogosHome"
       - name: Verify both distribution formats
         shell: bash
         run: |
@@ -166,29 +186,31 @@ jobs:
           if [ -n "$FCM_ANDROID_CONFIG" ]; then
             printf '%s' "$FCM_ANDROID_CONFIG" > android/app/google-services.json
           fi
-      - name: Assemble Android debug APK and unsigned release bundle
+      - name: Assemble Android release APK and unsigned release bundle
         working-directory: apps/native/android
-        run: ./gradlew assembleDebug bundleRelease --no-daemon
+        run: ./gradlew assembleRelease bundleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: android-unsigned-bundle
           path: apps/native/android/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
           retention-days: 14
-      - name: Rename APK to LogosHome-<version>-android-debug.apk
-        run: |
-          set -euo pipefail
-          VER=$(node -p "require('./package.json').version")
-          SRC=apps/native/android/app/build/outputs/apk/debug/app-debug.apk
-          unzip -tq "$SRC" assets/public/index.html assets/public/corpus/cuvs-v1.pack
-          mkdir -p apps/native/release
-          DEST="apps/native/release/LogosHome-${VER}-android-debug.apk"
-          cp -f "$SRC" "$DEST"
-          ls -lah "$DEST"
+      - name: Sign and verify release APK
+        working-directory: apps/native
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEY_ALIAS: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_STORE_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && secrets.ANDROID_STORE_PASSWORD || '' }}
+          ANDROID_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: bash scripts/sign-apk.sh
+      - name: Install and launch APK on Android 15
+        timeout-minutes: 10
+        working-directory: apps/native
+        run: bash scripts/check-android.sh
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: apps/native/release/LogosHome-*-android-debug.apk
+          path: apps/native/release/LogosHome-*-android.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -227,6 +249,17 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             build
+      - name: Install and launch on iPhone Simulator
+        timeout-minutes: 5
+        working-directory: apps/native/ios/App
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for devices in json.load(sys.stdin)["devices"].values() for d in devices if d["name"].startswith("iPhone")))')
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" build/Build/Products/Debug-iphonesimulator/App.app
+          xcrun simctl launch "$device" app.logoshome.shell
+          sleep 5
+          xcrun simctl terminate "$device" app.logoshome.shell
+          xcrun simctl shutdown "$device"
       - name: Package simulator .app
         working-directory: apps/native/ios/App
         run: |
@@ -368,7 +401,7 @@ jobs:
             echo "FAIL: raw app-debug.apk leaked into release-assets" >&2
             exit 1
           fi
-          test -n "$(ls release-assets/LogosHome-*-android-debug.apk 2>/dev/null | head -n 1)"
+          test -n "$(ls release-assets/LogosHome-*-android.apk 2>/dev/null | head -n 1)"
           (cd release-assets && sha256sum LogosHome-* > SHA256SUMS)
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -377,6 +410,13 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: LogosHome ${{ steps.tag.outputs.tag }}
           draft: false
+          body: |
+            ### 圣言家 · 安装说明
+
+            - Android 请下载 LogosHome-*-android.apk。不同签名无法覆盖旧版，请先备份本机资料和密钥。
+            - Windows 下载 setup.exe 安装，或使用 portable.exe。macOS 提供 Apple 芯片 DMG，Linux 提供 DEB 和 AppImage。
+            - iPhone 请在 Safari 打开网页版，使用分享菜单中的“添加到主屏幕”。ios-simulator.zip 仅供 Xcode 模拟器使用。
+            - 桌面包没有商业代码签名，macOS 未公证。可使用 SHA256SUMS 核对下载文件。
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: release-assets/*

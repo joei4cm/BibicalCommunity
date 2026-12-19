@@ -7,7 +7,7 @@ LogosHome currently ships two mobile tracks:
 
 | Track | Path | What Release CI produces today |
 | --- | --- | --- |
-| **Capacitor shell** (primary APK / sim) | `apps/native` | Android debug APK + **iOS Simulator** zip only |
+| **Capacitor shell** (primary APK / sim) | `apps/native` | Android release APK + **iOS Simulator** zip only |
 | **Expo / EAS** (store-oriented) | `apps/mobile` | Optional EAS preview when `EXPO_TOKEN` is set |
 
 True-phone installs need a **device-signed IPA**, not the simulator zip.

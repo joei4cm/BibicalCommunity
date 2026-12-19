@@ -5,7 +5,7 @@ const file = (path) => new URL("../" + path, import.meta.url);
 const read = (path) => readFileSync(file(path), "utf8");
 const version = JSON.parse(read("package.json")).version;
 const build = process.env.NATIVE_BUILD_NUMBER || "1";
-const background = "#1c3d48";
+const background = "#154e4a";
 if (!/^\d+\.\d+\.\d+$/.test(version) || !/^[1-9]\d*$/.test(build) || Number(build) > 2100000000) {
   throw new Error("Invalid app version or native build number");
 }
