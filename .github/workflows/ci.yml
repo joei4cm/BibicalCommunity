@@ -4,28 +4,58 @@ on:
   push:
     branches: [main, "cursor/**"]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
-      - run: pnpm install
+      - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @logoshome/shared --filter @logoshome/bible --filter @logoshome/crypto --filter @logoshome/ui build
-      - run: pnpm --filter @logoshome/bible test
-      - run: pnpm --filter @logoshome/api typecheck
-      - name: Architecture invariants (docs→executable)
+      - run: pnpm --filter @logoshome/api --filter @logoshome/mobile typecheck
+      - name: Architecture invariants
         run: bash scripts/enforce-architecture-invariants.sh
       - name: Security audit (static)
         run: bash scripts/security-audit.sh
-      - name: Corpus packs absent + translation resolve
+      - name: Corpus inventory and translation resolution
         run: |
           bash scripts/smoke-corpus-inventory.sh
           bash scripts/smoke-translation-resolve.sh
-      - run: pnpm --filter @logoshome/api test
+      - name: API, Bible, web, mobile and shell tests
+        run: |
+          pnpm --filter @logoshome/bible --filter @logoshome/api --filter @logoshome/mobile --filter @logoshome/web test
+          node --test apps/desktop/routes.test.cjs apps/native/scripts/*.test.mjs
       - run: pnpm --filter @logoshome/web build
+      - name: Production service worker call notification
+        run: CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/check-call-push.mjs
+      - name: Mobile reading and plan progression with local D1
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          pnpm db:migrate:local
+          pnpm --filter @logoshome/api exec wrangler dev --local --port 8787 > "$RUNNER_TEMP/worker.log" 2>&1 &
+          worker=$!
+          pnpm --filter @logoshome/web exec vite --port 5173 --strictPort > "$RUNNER_TEMP/vite.log" 2>&1 &
+          web=$!
+          trap 'kill "$worker" "$web" || true' EXIT
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors http://localhost:5173/health
+          CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-reading-local.mjs
+      - name: Compile Expo Android and iOS Hermes bundles
+        working-directory: apps/mobile
+        env:
+          EXPO_OFFLINE: "1"
+        run: pnpm exec expo export --platform android --platform ios --max-workers 2
