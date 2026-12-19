@@ -1,6 +1,8 @@
 package app.logoshome.shell;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
@@ -12,8 +14,12 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
-@CapacitorPlugin(name = "CallAudio")
+@CapacitorPlugin(name = "CallAudio", permissions = {
+    @Permission(alias = "microphone", strings = { Manifest.permission.RECORD_AUDIO })
+})
 public class CallAudio extends Plugin {
     private Integer previousMode;
     private boolean previousSpeaker;
@@ -24,10 +30,26 @@ public class CallAudio extends Plugin {
         return (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
     }
 
+    private boolean hasMicrophone() {
+        return getContext().checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            == PackageManager.PERMISSION_GRANTED;
+    }
+
     @PluginMethod public void prepareCalls(PluginCall call) {
+        // A locked device may require unlocking to grant a first-time permission.
+        // Request it during explicit setup only, never on token refresh or resume.
+        if (Build.VERSION.SDK_INT >= 26 && call.getBoolean("prompt", false) && !hasMicrophone()) {
+            requestPermissionForAlias("microphone", call, "finishCallSetup");
+            return;
+        }
+        finishCallSetup(call);
+    }
+
+    @PermissionCallback
+    private void finishCallSetup(PluginCall call) {
         JSObject result = new JSObject();
         try {
-            if (Build.VERSION.SDK_INT >= 26) {
+            if (Build.VERSION.SDK_INT >= 26 && hasMicrophone()) {
                 String hash = NativeCallService.configure(getContext(), call.getString("base", ""));
                 if (hash != null) result.put("callKeyHash", hash);
             }
@@ -37,7 +59,7 @@ public class CallAudio extends Plugin {
 
     @PluginMethod public void callSettings(PluginCall call) {
         try {
-            String action = Build.VERSION.SDK_INT >= 34
+            String action = Build.VERSION.SDK_INT >= 34 && !"app".equals(call.getString("target"))
                 ? android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT
                 : android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS;
             getActivity().startActivity(new android.content.Intent(action,
@@ -55,11 +77,14 @@ public class CallAudio extends Plugin {
         JSObject result = new JSObject();
         if (Build.VERSION.SDK_INT >= 34)
             result.put("fullScreen", getContext().getSystemService(android.app.NotificationManager.class).canUseFullScreenIntent());
+        result.put("microphone", hasMicrophone());
         result.put("nativeCalls", Build.VERSION.SDK_INT >= 26);
         if (Build.VERSION.SDK_INT >= 26) {
             android.app.NotificationChannel channel = getContext().getSystemService(
                 android.app.NotificationManager.class).getNotificationChannel(CallMessagingService.CHANNEL);
-            result.put("blocked", channel != null && channel.getImportance() == 0);
+            result.put("blocked", (channel != null && channel.getImportance() == 0)
+                || (Build.VERSION.SDK_INT < 33 && !getContext().getSystemService(
+                    android.app.NotificationManager.class).areNotificationsEnabled()));
         }
         result.put("push", getContext().getResources().getIdentifier(
             "google_app_id", "string", getContext().getPackageName()) != 0);

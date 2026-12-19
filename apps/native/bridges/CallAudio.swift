@@ -45,6 +45,7 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
     let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "prepareCalls", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "disableCalls", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "callSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "route", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "current", returnType: CAPPluginReturnPromise),
@@ -71,6 +72,18 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async { SystemCalls.shared.disable(); call.resolve() }
     }
 
+    @objc func callSettings(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let url = URL(string: UIApplication.openSettingsURLString) else {
+                call.reject("Settings unavailable")
+                return
+            }
+            UIApplication.shared.open(url, options: [:]) { opened in
+                if opened { call.resolve() } else { call.reject("Settings unavailable") }
+            }
+        }
+    }
+
     @objc func available(_ call: CAPPluginCall) {
         #if targetEnvironment(simulator)
         call.resolve(["push": false])
@@ -82,6 +95,7 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
         }
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             call.resolve(["push": true, "environment": env,
+                          "microphone": AVAudioSession.sharedInstance().recordPermission == .granted,
                           "blocked": settings.authorizationStatus == .denied,
                           "lockScreenDisabled": settings.lockScreenSetting == .disabled])
         }

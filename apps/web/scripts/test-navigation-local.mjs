@@ -1,4 +1,5 @@
 // Uses local Wrangler D1 only. Check the same account on touch and desktop layouts.
+import { installBridge, verifyRegistration } from "./check-call-bridge.mjs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 
@@ -112,6 +113,48 @@ try {
     }
     await nav.locator('a[href="/app/plans"]').click();
     await check("plans");
+    if (width < 900) {
+      const platform = width === 320 ? "android" : "ios";
+      await installBridge(p, platform);
+      await p.goto(url + "/app/me?section=system");
+      await id("me-uid").filter({ hasText: user.uid }).waitFor();
+      const status = id("call-alert-status");
+      await status.filter({ hasText: /not enabled|尚未开启/ }).waitFor();
+      await p.evaluate(() => {
+        window.shell.buildMissing = true;
+        window.dispatchEvent(new Event("focus"));
+      });
+      await status.filter({ hasText: /build has no push|安装包未启用/ }).waitFor();
+      await p.evaluate(() => {
+        window.shell.buildMissing = false;
+        window.shell.noMic = true;
+      });
+      await id("me-enable-notifications").click();
+      await status.filter({ hasText: /microphone|麦克风/ }).waitFor();
+      await id("call-alert-settings").click();
+      await p.waitForFunction(() => window.shell.target === "app");
+      await p.evaluate(() => {
+        window.shell.noMic = false;
+      });
+      await verifyRegistration(p);
+      await p.evaluate(() => {
+        window.shell.target = null;
+      });
+      await status.filter({ hasText: /full-screen|锁定屏幕/ }).waitFor();
+      await id("call-alert-settings").click();
+      await p.waitForFunction(
+        (expected) => window.shell.target === expected,
+        platform === "android" ? "fullScreen" : "app",
+      );
+      await p.evaluate(() => {
+        window.shell.lockScreenDisabled = false;
+        window.dispatchEvent(new Event("focus"));
+      });
+      await status.filter({ hasText: /audio only|只使用语音/ }).waitFor();
+      assert.equal(await id("call-alert-settings").count(), 0);
+      assert.ok(await status.evaluate((el) => el.getBoundingClientRect().right <= innerWidth));
+      console.log("System call settings and token refresh passed", platform);
+    }
     assert.deepEqual(errors, []);
     await p.close();
     console.log("Navigation passed", width, theme, language);

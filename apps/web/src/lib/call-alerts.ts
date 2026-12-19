@@ -1,3 +1,4 @@
+import { callReadiness, type PushSetup } from "./call-readiness";
 import { callAlertHandler } from "@logoshome/shared";
 import { api, getToken, getApiBase } from "./api";
 import { loadNotifyPrefs, requestNotificationPermission } from "./notify";
@@ -14,9 +15,9 @@ async function capabilities() {
   const { plugin } = await callAudio();
   return plugin.available();
 }
-export async function openCallSettings() {
+export async function openCallSettings(target: "app" | "fullScreen") {
   const { plugin } = await (await import("./call-output")).callAudio();
-  await plugin.callSettings?.();
+  await plugin.callSettings?.({ target });
 }
 async function prepareCalls(prompt: boolean) {
   const { plugin } = await (await import("./call-output")).callAudio();
@@ -44,6 +45,20 @@ function registration(
 }
 
 const path = "/v1/calls/push";
+// Reading the setup must never register, request permission or change privacy.
+export async function checkCallSetup() {
+  const kind = nativePlatform();
+  if (!kind || !getToken()) return null;
+  const device = await capabilities();
+  if (!device.push) return "callBuildMissing";
+  const { PushNotifications: push } = await import("@capacitor/push-notifications");
+  const [server, permission] = await Promise.all([
+    api<PushSetup>(path, { cache: "no-store" }),
+    push.checkPermissions(),
+  ]);
+  return callReadiness(kind, device, server, permission.receive);
+}
+
 export async function enableAlerts(calls: boolean) {
   const kind = nativePlatform();
   if (!kind) {
@@ -63,10 +78,12 @@ export async function enableAlerts(calls: boolean) {
     return "granted";
   }
   const session = getToken();
-  const config = await api<Record<string, boolean>>(path);
-  if (!calls || !config[kind]) return "unavailable";
+  if (!calls || !session) return "unavailable";
   const info = await capabilities();
-  if (!info.push) return "unavailable";
+  if (!info.push) return "callBuildMissing";
+  const config = await api<PushSetup>(path);
+  if (!config[kind]) return "callServerMissing";
+  if (config.notifyCalls === false) return "callSaveFirst";
   if (info.blocked) return "denied";
   const { PushNotifications: push } = await import("@capacitor/push-notifications");
   if ((await push.requestPermissions()).receive !== "granted") return "denied";
@@ -95,10 +112,8 @@ export async function enableAlerts(calls: boolean) {
     // A PushKit token can arrive between the system prompt and the first POST.
     if (kind === "ios" && !system.voipToken && (await prepareCalls(false)).voipToken)
       await push.register();
-    if (kind === "android" && info.fullScreen === false && system.callKeyHash)
-      return "fullScreenDisabled";
-    if (kind === "ios" && (await capabilities()).lockScreenDisabled) return "lockScreenDisabled";
-    return "granted";
+    const status = await checkCallSetup();
+    return status === "callSystemRegistered" ? "granted" : (status ?? "unavailable");
   } finally {
     clearTimeout(timer);
     await registered.remove();
@@ -154,6 +169,8 @@ export function onCallAlert(wake: (id: string) => void) {
                     method: "PATCH",
                     body: registration(kind, value, info, system),
                   });
+                  if (active && getToken() === session)
+                    window.dispatchEvent(new Event("lh:call-registration"));
                 })
                 .catch(() => {});
             }),
@@ -161,7 +178,10 @@ export function onCallAlert(wake: (id: string) => void) {
           if (kind === "ios") {
             const { plugin } = await (await import("./call-output")).callAudio();
             const events = plugin as unknown as {
-              addListener(name: "voipChanged", cb: () => void): Promise<{ remove(): Promise<void> }>;
+              addListener(
+                name: "voipChanged",
+                cb: () => void,
+              ): Promise<{ remove(): Promise<void> }>;
             };
             const rotated = await events
               .addListener("voipChanged", () => {
