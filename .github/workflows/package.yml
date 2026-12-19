@@ -203,16 +203,31 @@ jobs:
           ANDROID_STORE_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && secrets.ANDROID_STORE_PASSWORD || '' }}
           ANDROID_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: bash scripts/sign-apk.sh
-      - name: Install and launch APK on Android 15
-        timeout-minutes: 10
-        working-directory: apps/native
-        run: bash scripts/check-android.sh
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
           path: apps/native/release/LogosHome-*-android.apk
           if-no-files-found: error
           retention-days: 14
+
+  android-install:
+    needs: mobile-android
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: apps/native/release
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install and launch APK on Android 15
+        timeout-minutes: 10
+        working-directory: apps/native
+        run: bash scripts/check-android.sh
 
   mobile-ios:
     needs: web-dist
@@ -361,7 +376,7 @@ jobs:
     needs:
       - web-dist
       - desktop
-      - mobile-android
+      - android-install
       - mobile-ios
     runs-on: ubuntu-latest
     permissions:
