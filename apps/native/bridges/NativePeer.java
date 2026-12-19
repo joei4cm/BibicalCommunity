@@ -15,7 +15,8 @@ final class NativePeer implements PeerConnection.Observer {
     private static PeerConnectionFactory factory;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Consumer<String> send;
-    private final Runnable connected, failed;
+    private final Consumer<Boolean> mediaState;
+    private final Runnable failed;
     private final PeerConnection pc;
     private final AudioSource source;
     private final AudioTrack track;
@@ -27,11 +28,11 @@ final class NativePeer implements PeerConnection.Observer {
             Context context,
             JSONArray servers,
             Consumer<String> send,
-            Runnable connected,
+            Consumer<Boolean> mediaState,
             Runnable failed)
             throws JSONException {
         this.send = send;
-        this.connected = connected;
+        this.mediaState = mediaState;
         this.failed = failed;
         if (factory == null) {
             PeerConnectionFactory.initialize(
@@ -41,6 +42,14 @@ final class NativePeer implements PeerConnection.Observer {
                             .createInitializationOptions());
             factory = PeerConnectionFactory.builder().createPeerConnectionFactory();
         }
+        pc = Objects.requireNonNull(factory.createPeerConnection(configuration(servers), this));
+        source = factory.createAudioSource(new MediaConstraints());
+        track = factory.createAudioTrack("voice", source);
+        pc.addTrack(track, Collections.singletonList("call"));
+    }
+
+    private static PeerConnection.RTCConfiguration configuration(JSONArray servers)
+            throws JSONException {
         List<PeerConnection.IceServer> ice = new ArrayList<>();
         for (int i = 0; i < servers.length(); i++) {
             JSONObject entry = servers.getJSONObject(i);
@@ -55,10 +64,13 @@ final class NativePeer implements PeerConnection.Observer {
         }
         PeerConnection.RTCConfiguration config = new PeerConnection.RTCConfiguration(ice);
         config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
-        pc = Objects.requireNonNull(factory.createPeerConnection(config, this));
-        source = factory.createAudioSource(new MediaConstraints());
-        track = factory.createAudioTrack("voice", source);
-        pc.addTrack(track, Collections.singletonList("call"));
+        return config;
+    }
+
+    boolean refresh(JSONArray servers) throws JSONException {
+        candidates.clear();
+        pending = null;
+        return !closed && pc.setConfiguration(configuration(servers));
     }
 
     void mute(boolean muted) {
@@ -181,8 +193,11 @@ final class NativePeer implements PeerConnection.Observer {
     @Override
     public void onIceConnectionChange(PeerConnection.IceConnectionState state) {
         if (state == PeerConnection.IceConnectionState.CONNECTED
-                || state == PeerConnection.IceConnectionState.COMPLETED) post(connected);
-        if (state == PeerConnection.IceConnectionState.FAILED) post(failed);
+                || state == PeerConnection.IceConnectionState.COMPLETED)
+            post(() -> mediaState.accept(true));
+        if (state == PeerConnection.IceConnectionState.DISCONNECTED
+                || state == PeerConnection.IceConnectionState.FAILED)
+            post(() -> mediaState.accept(false));
     }
 
     @Override

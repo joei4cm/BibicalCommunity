@@ -329,6 +329,17 @@ try {
     await id(b, "call-hangup").tap();
     await id(a, "call-overlay").waitFor({ state: "hidden", timeout: 4500 });
     await a.waitForFunction(() => window.inputs.every((t) => t.readyState === "ended"));
+    for (const page of [a, b]) {
+      await page.locator('[data-testid="chat-call-record"][data-call-event="declined"]').first().waitFor();
+      assert.equal(await id(page, "chat-call-record").count(), 1);
+    }
+    await id(a, "call-redial").tap();
+    await id(b, "call-accept").waitFor();
+    await id(b, "call-hangup").tap();
+    await id(a, "call-overlay").waitFor({ state: "hidden" });
+    await id(a, "chat-call-record").nth(1).waitFor();
+    assert.equal(await a.locator('[data-call-event="declined"]').count(), 2);
+    console.log("Decline and redial create distinct, deduplicated records");
     await id(a, "chat-call-video").tap();
     await id(b, "call-accept").waitFor();
     await b.locator(".call-status").filter({ hasText: "视频" }).waitFor();

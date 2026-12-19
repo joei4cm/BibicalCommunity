@@ -35,6 +35,7 @@ import { EmojiPicker } from "../components/EmojiPicker";
 import { ChatVerseText } from "../components/ChatVerseText";
 import { CommsLoginGate, isAuthBlocked } from "../components/CommsLoginGate";
 import { CommsLoadError } from "../components/CommsLoadError";
+import { mergeCallRecords } from "../lib/call-record";
 import { useCall } from "./CallProvider";
 import {
   Icon,
@@ -1548,17 +1549,13 @@ export function ChatPanel({
   }
 
   const favoriteIds = useMemo(() => new Set(favorites.map((f) => f.messageId)), [favorites]);
-  const renderedMessages = useMemo(() => {
-    const calls = new Set<string>();
-    return messages.flatMap((message) => {
-      const payload = parseChatPayload(plaintexts[message.id]);
-      if (payload?.kind === "call" && payload.callId) {
-        if (calls.has(payload.callId)) return [];
-        calls.add(payload.callId);
-      }
-      return [{ message, payload }];
-    });
-  }, [messages, plaintexts]);
+  const renderedMessages = useMemo(
+    () => mergeCallRecords(messages.map((message) => ({
+      message,
+      payload: parseChatPayload(plaintexts[message.id]),
+    }))),
+    [messages, plaintexts],
+  );
 
   const visibleText = useMemo(
     () =>
@@ -1641,6 +1638,12 @@ export function ChatPanel({
   }, [selectedId, sheet, actions, searchOpen, emojiOpen, replyId, openRow]);
 
   // Typing and toggling menus should not rebuild the whole message history.
+  const dmPeerBlocked =
+    friendsReady &&
+    selected?.kind === "dm" &&
+    Boolean(selected.peerUserIds?.[0]) &&
+    !friendIds.has(selected.peerUserIds![0]!);
+
   const messageBubbles = useMemo(() => {
     if (!selected) return null;
     const translationId = readerTranslationId();
@@ -1688,6 +1691,21 @@ export function ChatPanel({
                 <IconPhone className="ui-icon-inline" />
               )}
               <span>{callRecordLabel(payload)}</span>
+              {selected?.kind === "dm" && (
+                <button
+                  type="button"
+                  className="call-redial"
+                  data-testid="call-redial"
+                  disabled={busy || dmPeerBlocked || callSessionActive}
+                  aria-label={t("chat.redial", { type: t(payload.video ? "chat.callVideo" : "chat.callAudio") })}
+                  onClick={() => startOutboundCall(selected.id, {
+                    video: !!payload.video,
+                    peerLabel: convoLabel(selected),
+                  })}
+                >
+                  {t("chat.callBack")}
+                </button>
+              )}
               <time dateTime={new Date(m.createdAt).toISOString()}>{clock.format(m.createdAt)}</time>
             </div>
           </Fragment>
@@ -1831,6 +1849,10 @@ export function ChatPanel({
     });
   }, [
     renderedMessages,
+    busy,
+    dmPeerBlocked,
+    callSessionActive,
+    startOutboundCall,
     selected,
     plaintexts,
     i18n.language,
@@ -1865,12 +1887,6 @@ export function ChatPanel({
       [c.nickname, c.uid].some((value) => value?.toLowerCase().includes(q)),
     );
   }, [directory, composeFilter]);
-
-  const dmPeerBlocked =
-    friendsReady &&
-    selected?.kind === "dm" &&
-    Boolean(selected.peerUserIds?.[0]) &&
-    !friendIds.has(selected.peerUserIds![0]!);
 
   const authBlocked = isAuthBlocked(note);
   const loadFailed = isLoadFailureNote(note);

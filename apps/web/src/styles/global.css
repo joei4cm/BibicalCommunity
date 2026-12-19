@@ -5391,6 +5391,21 @@ body:has(.chat-page.is-im-thread) .tab-bar {
   text-align: center;
 }
 
+.im-thread .call-redial {
+  order: 1;
+  min-height: 44px;
+  padding: 0 0.6rem;
+  margin: -0.25rem 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--lh-accent);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.im-thread .call-redial:disabled { opacity: 0.5; }
+
 .im-thread .chat-call-record time {
   opacity: 0.72;
   font-size: 0.72rem;

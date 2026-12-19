@@ -12,7 +12,14 @@ import { isCallSignalType } from "@logoshome/shared";
 import type { Env } from "../env";
 import { notifyCall } from "../services/call-push";
 
-type SessionMeta = { userId: string; conversationId: string; active: boolean; nativeExpires?: number };
+type SessionMeta = {
+  userId: string;
+  conversationId: string;
+  active: boolean;
+  nativeExpires?: number;
+  device?: string;
+  resumeToken?: string;
+};
 
 type BufferedInvite = {
   ring?: string;
@@ -29,6 +36,9 @@ const DEFAULT_MAX_PEERS = 16;
 
 export class CallRoomDO implements DurableObject {
   private sessions = new Map<WebSocket, SessionMeta>();
+  // Restored from the active socket after hibernation. During a drop the existing
+  // 25s grace timer keeps the owner in memory. Never persist a new invitation.
+  private owner?: SessionMeta;
   private buffered: BufferedInvite | null = null;
 
   private grace = new Map<string, ReturnType<typeof setTimeout>>();
@@ -43,6 +53,7 @@ export class CallRoomDO implements DurableObject {
     for (const ws of state.getWebSockets()) {
       const meta = ws.deserializeAttachment() as SessionMeta | null;
       if (meta?.userId) this.sessions.set(ws, meta);
+      if (meta?.active && meta.nativeExpires && meta.resumeToken) this.owner = meta;
     }
   }
 
@@ -90,6 +101,7 @@ export class CallRoomDO implements DurableObject {
 
   private end() {
     this.clearBuffer();
+    this.owner = undefined;
     this.ended = true;
     for (const timer of this.grace.values()) clearTimeout(timer);
     this.grace.clear();
@@ -114,6 +126,7 @@ export class CallRoomDO implements DurableObject {
 
   private pending(userId: string, expires: number) {
     return (
+      !this.owner &&
       !!this.buffered?.ring &&
       this.buffered.from !== userId &&
       this.buffered.at + BUFFER_TTL_MS === expires &&
@@ -143,9 +156,11 @@ export class CallRoomDO implements DurableObject {
       }
       if (type === "accept-native" && !session.active) {
         session.active = true;
+        session.resumeToken = crypto.randomUUID();
+        this.owner = session;
         fromWs.serializeAttachment(session);
         this.dropUserSockets(session.userId, fromWs);
-        fromWs.send('{"type":"native-accepted"}');
+        fromWs.send(JSON.stringify({ type: "native-accepted", resumeToken: session.resumeToken }));
         return;
       }
       if (!["hangup", "answer", "screen-answer", "ice"].includes(String(type))) return;
@@ -158,10 +173,12 @@ export class CallRoomDO implements DurableObject {
     if (!session.active && type !== "hangup") return;
     if (!session.active && (!this.buffered || this.buffered.from === session.userId)) return;
     const from = fromUserId ?? "anonymous";
+    // Older native clients send a bare hangup when the user rejects the invite.
+    if (!session.active && type === "hangup" && !payload.reason) payload.reason = "declined";
     const stamped = JSON.stringify({ ...payload, from: fromUserId });
 
     if (type === "ring") {
-      if (this.buffered?.ring) return;
+      if (this.buffered?.ring || this.owner) return;
       for (const timer of this.grace.values()) clearTimeout(timer);
       this.grace.clear();
       this.ended = false;
@@ -213,15 +230,27 @@ export class CallRoomDO implements DurableObject {
       const userId = url.searchParams.get("userId") ?? "anonymous";
       const nativeExpires =
         url.pathname === "/native" ? Number(url.searchParams.get("expires")) : undefined;
-      if (nativeExpires !== undefined && !this.pending(userId, nativeExpires))
-        return Response.json({ error: "expired" }, { status: 410 });
+      const native = nativeExpires !== undefined;
+      const device = native ? (request.headers.get("X-Call-Device") ?? undefined) : undefined;
+      const ticket = native ? request.headers.get("X-Call-Resume") : null;
+      if (native) {
+        const valid = ticket
+          ? this.owner?.resumeToken === ticket &&
+            this.owner.userId === userId &&
+            this.owner.nativeExpires === nativeExpires &&
+            this.owner.device === device
+          : this.pending(userId, nativeExpires);
+        if (!device || !valid) return Response.json({ error: "expired" }, { status: 410 });
+      }
       const maxRaw = Number(url.searchParams.get("maxPeers") ?? DEFAULT_MAX_PEERS);
       const maxPeers =
-        Number.isFinite(maxRaw) && maxRaw > 0 ? Math.min(Math.floor(maxRaw), 32) : DEFAULT_MAX_PEERS;
+        Number.isFinite(maxRaw) && maxRaw > 0
+          ? Math.min(Math.floor(maxRaw), 32)
+          : DEFAULT_MAX_PEERS;
       // DM rooms use maxPeers=2 (caller + callee). Counting sockets (not users) made
       // Accept fail with room_full while the callee's listen WS was still open.
-      const active = url.searchParams.get("listen") !== "1";
-      const resume = active && url.searchParams.get("resume") === "1";
+      const active = !!ticket || url.searchParams.get("listen") !== "1";
+      const resume = !!ticket || (active && url.searchParams.get("resume") === "1");
       if (
         !active &&
         (this.grace.has(userId) ||
@@ -229,10 +258,7 @@ export class CallRoomDO implements DurableObject {
       ) {
         return Response.json({ error: "already_in_call" }, { status: 409 });
       }
-      if (
-        active &&
-        [...this.sessions.values()].some((m) => m.nativeExpires && m.active && m.userId === userId)
-      )
+      if (!ticket && this.owner?.userId === userId)
         return Response.json({ error: "already_in_call" }, { status: 409 });
       if (active) {
         clearTimeout(this.grace.get(userId) ?? null);
@@ -251,8 +277,11 @@ export class CallRoomDO implements DurableObject {
         userId,
         active,
         nativeExpires,
+        device,
+        resumeToken: ticket ?? undefined,
         conversationId: url.searchParams.get("conversationId") ?? "",
       };
+      if (ticket) this.owner = meta;
       server.serializeAttachment(meta);
       this.sessions.set(server, meta);
       if (resume && this.ended) {
@@ -275,7 +304,7 @@ export class CallRoomDO implements DurableObject {
 
       // Replay buffered invite to the late joiner (accept after listen teardown).
       if (this.buffered && this.buffered.from !== userId) {
-        if (this.buffered.ring) server.send(this.buffered.ring);
+        if (!ticket && this.buffered.ring) server.send(this.buffered.ring);
         if (this.buffered.offer) server.send(this.buffered.offer);
         for (const ice of this.buffered.ice) server.send(ice);
       }
@@ -307,7 +336,7 @@ export class CallRoomDO implements DurableObject {
       /* transport already lost */
     }
     this.sessions.delete(ws);
-    if (!meta?.active || reason === "replaced" || this.ended) return;
+    if (!meta?.active || this.ended) return;
     const { userId } = meta;
     if ([...this.sessions.values()].some((s) => s.userId === userId)) return;
     // A transport drop is not an explicit decline. Allow either peer to

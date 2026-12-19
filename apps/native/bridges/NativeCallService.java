@@ -107,7 +107,20 @@ public final class NativeCallService extends Service {
     private Runnable render;
     private String room;
     private long expires;
+    private WebSocket.Factory transport = client;
     private WebSocket ws;
+    private Request request;
+    private String resumeToken;
+    private int attempts;
+    boolean reconnecting;
+    private boolean everConnected;
+    private final Runnable reconnectDeadline = this::stop;
+    private final Runnable iceDeadline = this::hangup;
+    private final Runnable dial = this::connect;
+    private final Runnable restartIce =
+            () -> {
+                if (!this.finished && !this.connected && !reconnecting && ws != null) lost(ws);
+            };
     private NativePeer peer;
     private JSONArray servers;
     private String offer;
@@ -132,7 +145,7 @@ public final class NativeCallService extends Service {
         live = this;
         try (DataInputStream in = new DataInputStream(new FileInputStream(file(this)))) {
             String base = in.readUTF();
-            Request request =
+            request =
                     new Request.Builder()
                             .url(
                                     base
@@ -142,26 +155,7 @@ public final class NativeCallService extends Service {
                                             + expires)
                             .header("Authorization", "Call " + in.readUTF())
                             .build();
-            ws =
-                    client.newWebSocket(
-                            request,
-                            new WebSocketListener() {
-                                @Override
-                                public void onMessage(WebSocket socket, String text) {
-                                    main.post(() -> handle(text));
-                                }
-
-                                @Override
-                                public void onClosing(WebSocket socket, int code, String reason) {
-                                    main.post(NativeCallService.this::stop);
-                                }
-
-                                @Override
-                                public void onFailure(
-                                        WebSocket socket, Throwable error, Response response) {
-                                    main.post(NativeCallService.this::stop);
-                                }
-                            });
+            connect();
         } catch (Exception invalid) {
             stop();
             return false;
@@ -172,6 +166,87 @@ public final class NativeCallService extends Service {
                 },
                 Math.max(1, expires - System.currentTimeMillis()));
         return true;
+    }
+
+    private void connect() {
+        if (finished) return;
+        Request next =
+                resumeToken == null
+                        ? request
+                        : request.newBuilder().header("X-Call-Resume", resumeToken).build();
+        ws =
+                transport.newWebSocket(
+                        next,
+                        new WebSocketListener() {
+                            @Override
+                            public void onMessage(WebSocket socket, String text) {
+                                main.post(
+                                        () -> {
+                                            if (socket == ws) handle(text);
+                                        });
+                            }
+
+                            @Override
+                            public void onClosing(WebSocket socket, int code, String reason) {
+                                main.post(
+                                        () -> {
+                                            if (socket != ws) return;
+                                            if (code == 1000 || code == 1008) stop();
+                                            else lost(socket);
+                                        });
+                            }
+
+                            @Override
+                            public void onFailure(
+                                    WebSocket socket, Throwable error, Response response) {
+                                main.post(
+                                        () -> {
+                                            if (socket != ws) return;
+                                            if (response != null && terminal(response.code()))
+                                                stop();
+                                            else lost(socket);
+                                        });
+                            }
+                        });
+    }
+
+    static boolean terminal(int code) {
+        return code == 401 || code == 403 || code == 409 || code == 410;
+    }
+
+    static long retryDelay(int attempt) {
+        return 350L << Math.min(attempt, 3);
+    }
+
+    private void lost(WebSocket previous) {
+        if (finished || ws != previous) return;
+        ws = null;
+        previous.cancel();
+        if (resumeToken == null) {
+            stop();
+            return;
+        }
+        if (!reconnecting) {
+            reconnecting = true;
+            main.postDelayed(reconnectDeadline, 23000);
+            update();
+        }
+        main.postDelayed(dial, retryDelay(attempts++));
+    }
+
+    private void mediaState(boolean up) {
+        if (finished) return;
+        if (up) {
+            everConnected = true;
+            main.removeCallbacks(restartIce);
+            main.removeCallbacks(iceDeadline);
+        } else if (connected) {
+            // Give transient route changes time to recover before requesting fresh ICE.
+            main.postDelayed(restartIce, 2000);
+            main.postDelayed(iceDeadline, 25000);
+        }
+        connected = up;
+        update();
     }
 
     void detach() {
@@ -189,6 +264,16 @@ public final class NativeCallService extends Service {
             switch (frame.getString("type")) {
                 case "joined":
                     servers = frame.getJSONArray("iceServers");
+                    if (reconnecting) {
+                        if (!frame.optBoolean("resume") || peer == null || !peer.refresh(servers)) {
+                            hangup();
+                            return;
+                        }
+                        reconnecting = false;
+                        attempts = 0;
+                        main.removeCallbacks(reconnectDeadline);
+                        update();
+                    }
                     break;
                 case "ring":
                     if (frame.optLong("expires") != expires) {
@@ -203,16 +288,10 @@ public final class NativeCallService extends Service {
                         stop();
                         return;
                     }
+                    resumeToken = frame.optString("resumeToken", null);
                     peer =
                             new NativePeer(
-                                    this,
-                                    servers,
-                                    this::send,
-                                    () -> {
-                                        connected = true;
-                                        update();
-                                    },
-                                    this::hangup);
+                                    this, servers, this::send, this::mediaState, this::hangup);
                     if (offer != null) peer.offer(offer);
                     for (int i = 0; i < ice.length(); i++) peer.ice(ice.getJSONObject(i));
                     peer.mute(muted);
@@ -244,7 +323,8 @@ public final class NativeCallService extends Service {
     }
 
     private void send(String text) {
-        if (!finished && !ws.send(text)) stop();
+        // New SDP and candidates are negotiated on resume. Never replay stale ICE.
+        if (!finished && !reconnecting && ws != null && !ws.send(text)) lost(ws);
     }
 
     void answer() {
@@ -254,8 +334,11 @@ public final class NativeCallService extends Service {
                 || expires <= System.currentTimeMillis()) return;
         try {
             startService(new Intent(this, NativeCallService.class));
-            NotificationChannel ongoing = new NotificationChannel("ongoing-calls", "LogosHome · In call",
-                    NotificationManager.IMPORTANCE_LOW);
+            NotificationChannel ongoing =
+                    new NotificationChannel(
+                            "ongoing-calls",
+                            "LogosHome · In call",
+                            NotificationManager.IMPORTANCE_LOW);
             ongoing.setSound(null, null);
             getSystemService(NotificationManager.class).createNotificationChannel(ongoing);
             Notification note =
@@ -280,7 +363,7 @@ public final class NativeCallService extends Service {
             if (ready) claim();
             main.postDelayed(
                     () -> {
-                        if (!connected) hangup();
+                        if (!everConnected) hangup();
                     },
                     25000);
             update();
@@ -315,6 +398,12 @@ public final class NativeCallService extends Service {
         main.postDelayed(this::update, 300);
     }
 
+    void decline() {
+        if (!finished && !answered && ws != null)
+            ws.send("{\"type\":\"hangup\",\"reason\":\"declined\"}");
+        if (!answered) stop();
+    }
+
     void hangup() {
         if (!finished && ws != null) ws.send("{\"type\":\"hangup\"}");
         stop();
@@ -323,8 +412,17 @@ public final class NativeCallService extends Service {
     private void stop() {
         if (finished) return;
         finished = true;
+        main.removeCallbacks(dial);
+        main.removeCallbacks(reconnectDeadline);
+        main.removeCallbacks(iceDeadline);
+        main.removeCallbacks(restartIce);
+        resumeToken = null;
+        request = null;
         if (live == this) live = null;
-        if (ws != null) ws.close(1000, "ended");
+        if (ws != null) {
+            ws.close(1000, "ended");
+            ws = null;
+        }
         if (peer != null) peer.close();
         if (audio != null) {
             if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();

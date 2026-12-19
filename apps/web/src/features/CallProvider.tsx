@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 import { CallOverlay, type CallPhase } from "../components/CallOverlay";
 import { api, apiWsUrl, getToken } from "../lib/api";
 import { startCallSession, type CallSession } from "../lib/call-session";
+import { callOutcome, type EndReason } from "../lib/call-record";
 import type { CallEvent } from "../lib/chat-payload";
 import { showAppNotification, loadNotifyPrefs } from "../lib/notify";
 import { labelFromPeer, loadPeerLabelCache, mergePeerLabels } from "../lib/peer-labels";
@@ -163,7 +164,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const listenReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const callSessionActiveRef = useRef(false);
   const connectingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const endCallRef = useRef<(reason: "local-hangup" | "peer-hangup") => void>(() => {});
+  const endCallRef = useRef<(reason: EndReason) => void>(() => {});
 
   useEffect(() => {
     conversationsRef.current = conversations;
@@ -330,7 +331,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   }, [setPhase]);
 
   const endCall = useCallback(
-    (reason: "local-hangup" | "peer-hangup") => {
+    (reason: EndReason) => {
       const meta = { ...metaRef.current };
       if (meta.phase === "idle") return;
       if (
@@ -343,14 +344,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         if (sock?.readyState === WebSocket.OPEN)
           sock.send(JSON.stringify({ type: "hangup", reason: "declined" }));
       }
-      let event: CallEvent;
-      if (meta.connectedAt || meta.phase === "connected") {
-        event = "ended";
-      } else if (meta.role === "caller") {
-        event = reason === "local-hangup" ? "canceled" : "missed";
-      } else {
-        event = reason === "local-hangup" ? "declined" : "missed";
-      }
+      const event = callOutcome(meta.role, !!meta.connectedAt || meta.phase === "connected", reason);
       clearCallUi();
       void postCallRecord(event, meta);
     },
@@ -514,8 +508,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
             }
             // Ignore peer-ring on the session socket — re-offer must not reopen Accept UI.
             if (m === "peer-ring") return;
-            if (m === "peer-hangup") {
-              endCall("peer-hangup");
+            if (m === "peer-hangup" || m === "peer-declined") {
+              endCall(m);
               return;
             }
             if (m === "answered-remote-offer" || m === "got-remote-answer") {
@@ -801,7 +795,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
                   if (msg.type === "hangup") {
                     if (incomingConvoRef.current === conversationId) {
                       if (msg.reason === "answered-elsewhere") clearCallUi();
-                      else endCallRef.current("peer-hangup");
+                      else endCallRef.current(msg.reason === "declined" ? "peer-declined" : "peer-hangup");
                     }
                     return;
                   }
@@ -859,7 +853,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
                   incomingConvoRef.current === conversationId &&
                   !answeringRef.current
                 )
-                  endCallRef.current("peer-hangup");
+                  clearCallUi();
                 if (listenSocksRef.current.get(conversationId) === sock) {
                   listenSocksRef.current.delete(conversationId);
                   if (!callSessionActiveRef.current) scheduleListenWake();
