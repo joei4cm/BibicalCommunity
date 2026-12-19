@@ -248,3 +248,59 @@
     font-size: 0.67rem;
   }
 }
+
+.install-links {
+  border-top: 1px solid var(--lh-border);
+  padding-block: 1rem 2rem;
+  color: var(--lh-ink);
+}
+.install-links summary,
+.install-links div a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  cursor: pointer;
+  gap: 0.65rem;
+}
+.install-links summary {
+  font: bold 1.15rem var(--lh-font-reader);
+  list-style: none;
+}
+.install-links summary::-webkit-details-marker {
+  display: none;
+}
+.install-links[open] summary svg {
+  transform: rotate(180deg);
+}
+.install-links .ui-icon {
+  margin: 0;
+  color: var(--lh-accent);
+}
+.install-links p,
+.install-links small {
+  color: var(--lh-ink-muted);
+  font-size: 0.85rem;
+}
+.install-links div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0.65rem;
+}
+.install-links div a {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--lh-border);
+  border-radius: 1rem;
+  background: var(--lh-bg-elevated);
+}
+.install-links div a:hover {
+  background: var(--lh-accent-soft);
+}
+.install-links small {
+  margin-left: auto;
+}
+.install-links > a {
+  color: var(--lh-accent);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}

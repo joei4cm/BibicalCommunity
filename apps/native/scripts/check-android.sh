@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # GitHub-hosted Linux runner with KVM and the Android SDK.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "::error::Android install check failed at line $LINENO (exit $?)"' ERR
 api="system-images;android-35;google_apis;x86_64"
-sudo chmod 666 /dev/kvm
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+for tool in adb avdmanager sdkmanager; do
+  command -v "$tool" || { echo "::error::Missing Android SDK tool $tool"; exit 1; }
+done
+sudo chown "$(id -u)" /dev/kvm
 sdkmanager --install "emulator" "$api" >/dev/null
 echo no | avdmanager create avd -n test -k "$api" --force
 "$ANDROID_HOME/emulator/emulator" -avd test -no-snapshot -no-window -noaudio \
@@ -19,7 +24,7 @@ for i in {1..120}; do
   sleep 2
 done
 adb shell input keyevent 82
-adb install -r release/*.apk
+adb install --no-streaming -r release/*.apk
 adb shell am start -W -n app.logoshome.shell/.MainActivity
 for i in {1..15}; do
   sleep 2

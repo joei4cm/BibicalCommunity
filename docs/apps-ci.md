@@ -9,7 +9,7 @@
 | ios-simulator | 可在 Xcode 模拟器使用的 .app |
 | ios-unsigned-archive | iPhone 真机架构的未签名 xcarchive。上架或分发仍需 Apple 团队、证书与描述文件 |
 | desktop-windows | Windows 安装版和便携版 EXE |
-| desktop-mac | macOS DMG 和 ZIP，未签名、未公证 |
+| desktop-mac | macOS DMG 和 ZIP，使用本地签名，未获 Apple 公证 |
 | desktop-linux | Linux AppImage 和 DEB，另验证打包后的程序启动与页面刷新 |
 | web-dist | 供原生客户端嵌入的网页资源。独立 PWA 请使用普通 Web 构建 |
 

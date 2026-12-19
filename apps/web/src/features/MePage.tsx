@@ -1,3 +1,4 @@
+import { InstallLinks } from "../components/InstallLinks";
 import { SectionHeader } from "../components/SectionHeader";
 import {enableAlerts,disableCallAlerts} from "../lib/call-alerts";
 import { useEffect, useRef, useState } from "react";
@@ -814,6 +815,7 @@ export function MePage() {
                 </div>
               </dl>
               {isCapacitorAndroid() ? <ApkUpdateBanner variant="panel" /> : null}
+              <InstallLinks />
             </div>
           </div>
         </div>

@@ -1,3 +1,4 @@
+import { InstallLinks } from "../components/InstallLinks";
 import { BrandMark } from "../components/BrandMark";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -240,6 +241,7 @@ export function LandingPage() {
             ))}
           </div>
         </section>
+        <div className="welcome-width"><InstallLinks /></div>
       </main>
       {reflect && <Reflection reading={reading} close={() => setReflect(false)} />}
     </div>

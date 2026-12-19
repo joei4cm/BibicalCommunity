@@ -42,6 +42,36 @@ try {
       { user, theme, language },
     );
     const id = (name) => p.getByTestId(name);
+    if (width === 320) {
+      let calls = 0;
+      const path = "https://github.com/joei4cm/BibicalCommunity/releases/download/v1/";
+      await p.route("https://api.github.com/**", (route) => {
+        calls++;
+        const assets = [
+          "android.apk",
+          "win-x64-setup.exe",
+          "win-x64-portable.exe",
+          "ios-simulator.zip",
+          "mac-arm64.dmg",
+          "linux-amd64.deb",
+        ].map((suffix) => ({
+          name: "LogosHome-1-" + suffix,
+          size: 100,
+          browser_download_url: path + "LogosHome-1-" + suffix,
+        }));
+        return route.fulfill({ json: { tag_name: "v1", assets } });
+      });
+      await p.goto(url);
+      const install = p.locator(".install-links");
+      await install.waitFor();
+      assert.equal(calls, 0);
+      await install.locator("summary").click();
+      await install.locator("div a").first().waitFor();
+      const hrefs = await install.locator("div a").evaluateAll((list) => list.map((el) => el.href));
+      assert.equal(hrefs.length, 4);
+      assert.ok(hrefs.every((href) => href.startsWith(path) && !/portable|simulator/.test(href)));
+      assert.equal(calls, 1);
+    }
     await p.goto(url + "/app/me");
     await id("me-uid").filter({ hasText: user.uid }).waitFor();
     const nav = id("tab-bar");

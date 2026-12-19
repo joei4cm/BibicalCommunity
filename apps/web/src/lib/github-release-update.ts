@@ -14,6 +14,7 @@ function resolveGithubRepo(): string {
   return "joei4cm/BibicalCommunity";
 }
 
+export const releasePage = "https://github.com/" + resolveGithubRepo() + "/releases";
 const CHECK_KEY = "lh.apkUpdate.lastCheck";
 const DISMISS_KEY = "lh.apkUpdate.dismissedTag";
 /** Minimum interval between automatic checks (ms). */
@@ -104,6 +105,7 @@ export async function fetchLatestGithubRelease(
 ): Promise<GithubRelease> {
   const url = `https://api.github.com/repos/${repo}/releases/latest`;
   const res = await fetch(url, {
+    signal: AbortSignal.timeout?.(8000),
     headers: {
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
