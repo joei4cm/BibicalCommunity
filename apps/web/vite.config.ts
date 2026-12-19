@@ -123,19 +123,17 @@ export default defineConfig({
       workbox: {
         importScripts: ["/call-push.js"],
         navigateFallback: "/index.html",
-        globPatterns: ["**/*.{js,css,html,svg,png,webp,ico,woff2}", "corpus/*.pack", "corpus/NOTICE.txt", "study/mhcc-zh/**/*.json"],
+        // Strong's is just over Workbox's 2 MiB default. Install dictionaries
+        // alongside the reader so even their first lookup works offline.
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+        globPatterns: [
+          "**/*.{js,css,html,svg,png,webp,ico,woff2}",
+          "corpus/*.pack",
+          "corpus/NOTICE.txt",
+          "study/**/*.json",
+          "devotion/open-devotionals.json",
+        ],
         runtimeCaching: [
-          {
-            // Dictionaries are large. Cache on first use, independently of the app install.
-            urlPattern: ({ url, sameOrigin }: { url: URL; sameOrigin: boolean }) =>
-              sameOrigin && /^\/study\/[^/]+\.json$/.test(url.pathname),
-            handler: "StaleWhileRevalidate",
-            options: {
-              cacheName: "lh-study-local",
-              cacheableResponse: { statuses: [200] },
-              expiration: { maxEntries: 8 },
-            },
-          },
           {
             // Public bible JSON (Workers or same-origin proxy) — keep on device.
             urlPattern: ({ url }: { url: URL }) =>

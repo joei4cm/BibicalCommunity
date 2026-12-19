@@ -69,7 +69,13 @@ export function ApkUpdateBanner({ force = false, variant = "banner", onIdle }: P
   );
 
   useEffect(() => {
-    if (variant === "banner") void runCheck(false);
+    if (variant !== "banner") return;
+    if (navigator.onLine) void runCheck(false);
+    else {
+      const resume = () => void runCheck(false);
+      window.addEventListener("online", resume, { once: true });
+      return () => window.removeEventListener("online", resume);
+    }
   }, [runCheck, variant]);
 
   if (variant === "panel") {

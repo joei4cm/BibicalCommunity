@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Icon, IconChevronRight, IconCheck } from "../components/icons";
 import { api } from "../lib/api";
 import { encryptJson } from "../lib/note-crypto";
+import { localReaderPath } from "../lib/reader-place";
+import { bookSlug } from "@logoshome/bible";
 import { passage, readingPath } from "../lib/reading";
 import { copy, dailyReading, guidedPlans, type ReadingLang } from "./reading-copy";
 
@@ -70,7 +72,7 @@ export function Journal({ reference, lang }: { reference: string; lang: ReadingL
   );
 }
 
-export function DailyCard({ lang, resume }: { lang: ReadingLang; resume: string | null }) {
+export function DailyCard({ lang, resume, localOnly = false }: { lang: ReadingLang; resume: string | null; localOnly?: boolean }) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const tick = () => setNow(new Date());
@@ -83,7 +85,12 @@ export function DailyCard({ lang, resume }: { lang: ReadingLang; resume: string 
   }, []);
   const r = copy(lang);
   const daily = dailyReading(now, lang);
-  const storage = "lh.dailyDone." + localStorage.getItem("lh.userId");
+  const ref = passage(daily.ref)!;
+  const path = localOnly
+    ? localReaderPath({ tid: "cuvs", bookSlug: bookSlug(ref.book), chapter: ref.chapter }) +
+      (ref.verseStart ? "?verse=" + ref.verseStart + (ref.verseEnd ? "&end=" + ref.verseEnd : "") : "")
+    : readingPath(daily.ref, "cuvs", { daily: daily.key })!;
+  const storage = localOnly ? "lh.localReading.daily" : "lh.dailyDone." + localStorage.getItem("lh.userId");
   const [completed, setCompleted] = useState(() => localStorage.getItem(storage));
   const [expanded, setExpanded] = useState(resume);
   const done = completed === daily.key;
@@ -120,13 +127,13 @@ export function DailyCard({ lang, resume }: { lang: ReadingLang; resume: string 
       </div>
       {open && (
         <div className="daily-response">
-          <Link to={readingPath(daily.ref, "cuvs", { daily: daily.key })!} data-testid="daily-read">
+          <Link to={path} data-testid="daily-read">
             <Icon name="book" />
             {r("reading")} · {daily.label}
             <IconChevronRight />
           </Link>
           <p>{daily.note}</p>
-          <Journal key={daily.key} reference={daily.ref} lang={lang} />
+          {!localOnly && <Journal key={daily.key} reference={daily.ref} lang={lang} />}
           <p>{r("response")}</p>
           {!done && (
             <button

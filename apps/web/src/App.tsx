@@ -5,6 +5,7 @@ import { AuthGate } from "./components/AuthGate";
 import { LandingPage } from "./features/LandingPage";
 import { LoginPage } from "./features/LoginPage";
 
+const LocalReader = lazy(() => import("./features/LocalReader"));
 const AppShell = lazy(() => import("./AppShell"));
 const AdminConsole = lazy(() =>
   import("./features/AdminConsole").then((m) => ({ default: m.AdminConsole })),
@@ -22,6 +23,7 @@ export function App() {
     >
       <Routes>
         <Route path="/" element={<LandingPage />} />
+        <Route path="/app/read/*" element={<LocalReader />} />
         <Route path="/app/login" element={<LoginPage />} />
         <Route
           path="/app/admin/*"

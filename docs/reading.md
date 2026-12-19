@@ -2,9 +2,13 @@
 
 ## 数据与离线范围
 
-Web 阅读器优先使用已安装的正文。简体和合本缺章时，支持 DecompressionStream 的浏览器会从站内资源 cuvs-v1.pack 读取。读取失败时仍可通过原章节接口获取。全本关键词搜索使用这份本地公版文本，本章搜索使用屏幕上所选的译本。不同版本的用字、标点和合节方式可能有差异。
+在首页或登录页选择「离线读经」即可进入 `/app/read`。无需账号即可读简体和合本全书（66 卷、1,189 章）、搜索经文、查 Strong’s 和 Easton 词典、阅读随包提供的中文释经和串珠，并完成每日灵修。离线入口只保存本设备的最近章节和灵修完成日期，不读取账号笔记，也不上传访客记录。
 
-PWA 安装时会缓存公版正文、声明和随应用发布的中文释经。原文字典首次联网打开后缓存。其他释经、部分串珠、计划进度和笔记保存需要联网。中文马太·亨利简明释经来自机器翻译，界面会标示来源。
+Android、iOS 和桌面安装包已包含这些资源。PWA 首次安装需要联网，等待 Service Worker 安装完成后即可断网使用，首次查词也不必联网。清除站点存储或系统回收缓存后，PWA 需要重新下载。原文编号和中文释经仅覆盖已有资料的经节。中文马太·亨利简明释经是机器翻译。
+
+登录后优先使用已下载的译本。简体和合本缺章时从 `cuvs-v1.pack` 读取，其他译本缺章时可在离线状态切换到同一章的内置和合本。全本搜索使用内置公版文本，本章搜索使用当前译本。不同版本的用字、标点和合节方式可能不同。新安装不再自动下载第二套和合本。已经完整安装的服务器版本保留每周修订检查。
+
+阅读位置和最近记录按账号保存在本机。连续翻章时合并加密上传，断网时先保留本地记录，联网后或下次进入阅读器时同步。已有会话和已缓存消息可以离线查看。登录、发送消息、通话、扩展释经、计划同步和笔记保存需要联网。
 
 “每日灵修”按设备当地星期轮换七组内容。完成日期仅在本设备按账号记录。计划进度保存在服务端，精选计划加入后成为私人计划。默想通过已有的经文笔记接口加密保存，沿用本机笔记密钥。清除浏览器存储前应确认密钥可以恢复。
 
@@ -31,4 +35,11 @@ pnpm --filter @logoshome/web test
 LOCAL_WEB_PORT=5173 CHROMIUM_PATH=/usr/bin/chromium node apps/web/scripts/test-reading-local.mjs
 ```
 
-生产版离线复测需先运行 Web 构建和本地预览。在线打开约翰福音第一章，等待 Service Worker 接管页面，进入研经并查询 G26。将浏览器网络切到离线，打开 `/app/bible/cuvs/ps/119?verse=105`。应定位到第 105 节，并能读到第 176 节。搜索“太初有道”回到约翰福音第一章，确认可读取本地释经并再次查到 G26。
+生产构建的离线测试在本机临时端口运行。PWA 测试只安装 Service Worker，随后断网打开页面。打包测试拦截所有外部请求，并关闭浏览器内置 gzip 解压功能来模拟旧版 WebView。两者均检查免登录阅读、首次查词、章节恢复、每日灵修、切换译本和已缓存会话。
+
+```sh
+pnpm --filter @logoshome/web build
+CHROMIUM_PATH=/usr/bin/chromium node apps/web/scripts/test-offline.mjs
+VITE_PACKAGED=1 pnpm --filter @logoshome/web exec vite build --outDir dist-packaged
+PACKAGED_DIST="$PWD/apps/web/dist-packaged" CHROMIUM_PATH=/usr/bin/chromium node apps/web/scripts/test-offline.mjs
+```

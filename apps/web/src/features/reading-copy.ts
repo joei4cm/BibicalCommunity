@@ -75,6 +75,11 @@ const labels = {
     "Couldn’t save. Please try again.",
     "保存できませんでした。再試行してください。",
   ],
+  offlinePlans: [
+    "每日灵修可离线使用。联网后会刷新读经计划。",
+    "Daily reflection is available offline. Plans refresh when you reconnect.",
+    "今日の黙想はオフラインでも利用できます。再接続すると読書プランを更新します。",
+  ],
   loading: ["正在读取计划…", "Loading plans…", "読み込み中…"],
   loadError: [
     "无法读取计划，请重试。",

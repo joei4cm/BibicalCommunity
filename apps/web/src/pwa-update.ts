@@ -12,8 +12,12 @@ function reloadOnce() {
   window.location.reload();
 }
 
+let checkedAt = 0;
+
 async function pingUpdates() {
-  if (!("serviceWorker" in navigator)) return;
+  if (!navigator.onLine || document.hidden || !("serviceWorker" in navigator)) return;
+  if (Date.now() - checkedAt < 5 * 60 * 1000) return;
+  checkedAt = Date.now();
   try {
     const regs = await navigator.serviceWorker.getRegistrations();
     await Promise.all(regs.map((r) => r.update().catch(() => undefined)));

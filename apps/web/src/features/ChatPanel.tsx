@@ -1,3 +1,4 @@
+import { useOnline } from "../hooks/useOnline";
 import { rowAction, useChatGestures } from "../hooks/useChatGestures";
 import { useThreadViewport } from "../hooks/useThreadViewport";
 import { avatarTone, callRecordLabel, chatPreview } from "../lib/chat-display";
@@ -116,6 +117,7 @@ export function ChatPanel({
   const { t, i18n } = useTranslation();
   const { startOutboundCall, shareScreen, endScreen, screenShareReady, callSessionActive } = useCall();
   const [searchParams, setSearchParams] = useSearchParams();
+  const online = useOnline();
   const [conversations, setConversations] = useState<Conversation[]>(() =>
     readCachedConversations<Conversation>(),
   );
@@ -413,16 +415,16 @@ export function ChatPanel({
   }, []);
 
   useEffect(() => {
-    if (selfUserId || !getToken()) return;
+    if (!online || selfUserId || !getToken()) return;
     void api<{ id?: string; userId?: string }>("/v1/me")
       .then((me) => setSelfUserId(me.id ?? me.userId ?? null))
       .catch(() => setSelfUserId(null));
-  }, []);
+  }, [online, selfUserId]);
 
   // Lightweight friends-only labels on chat mount — full directory is expensive
   // (org-tree decrypt) and only needed for compose/discover.
   useEffect(() => {
-    if (!getToken()) return;
+    if (!online || !getToken()) return;
     void api<{
       friends: { user: { id: string; uid?: string | null; nickname?: string | null } }[];
     }>("/v1/friends")
@@ -441,7 +443,7 @@ export function ChatPanel({
         // Leave the composer usable; the server still enforces friends_required.
         setFriendsReady(false);
       });
-  }, []);
+  }, [online]);
 
   const loadDirectory = useCallback(async () => {
     if (!getToken()) return;
@@ -819,16 +821,22 @@ export function ChatPanel({
   }, []);
 
   useEffect(() => {
+    if (!online) {
+      setListHydrated(true);
+      if (!conversationsRef.current.length) setNote("network_error");
+      return;
+    }
     void refreshConversations().catch((e) => setNote(e instanceof Error ? e.message : "error"));
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       void refreshConversations({ quiet: true }).catch(() => {});
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [refreshConversations]);
+  }, [refreshConversations, online]);
 
   // Favorites decrypt is off the contact-list critical path.
   useEffect(() => {
+    if (!online) return;
     if (listTab === "archived") {
       void loadFavorites();
       return;
@@ -845,11 +853,11 @@ export function ChatPanel({
     }
     const t = window.setTimeout(() => void loadFavorites(), 2_500);
     return () => window.clearTimeout(t);
-  }, [listTab, loadFavorites]);
+  }, [online, listTab, loadFavorites]);
 
   useEffect(() => {
     const onVis = () => {
-      if (document.visibilityState !== "visible") return;
+      if (!navigator.onLine || document.visibilityState !== "visible") return;
       void refreshConversations({ quiet: true }).catch(() => {});
     };
     document.addEventListener("visibilitychange", onVis);
@@ -963,6 +971,10 @@ export function ChatPanel({
   useEffect(() => {
     if (!selectedId) return;
     let loading = false;
+    if (!online) {
+      setSyncState("offline");
+      return;
+    }
     let disposed = false;
     const controller = new AbortController();
     let failures = 0;
@@ -1035,7 +1047,6 @@ export function ChatPanel({
       changed,
     );
     timer = window.setTimeout(tick, 0);
-    window.addEventListener("online", tick);
     const onVis = () => {
       if (document.visibilityState === "visible") tick();
     };
@@ -1052,12 +1063,11 @@ export function ChatPanel({
       stopUpdates();
       controller.abort();
       window.clearTimeout(timer);
-      window.removeEventListener("online", tick);
       window.removeEventListener("focus", tick);
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("lh:chat-messages", onControl);
     };
-  }, [selectedId, loadMessages]);
+  }, [online, selectedId, loadMessages]);
 
   async function createConversation(explicitIds: string[], explicitKind: ConversationKind) {
     if (!getToken()) {
@@ -2018,7 +2028,7 @@ export function ChatPanel({
           {syncState === "offline" && (
             <div role="status" className="im-banner">
               {t("chat.offline")}{" "}
-              <button
+              {online && <button
                 className="im-note-action"
                 type="button"
                 onClick={() =>
@@ -2028,7 +2038,7 @@ export function ChatPanel({
                 }
               >
                 {t("reader.retry")}
-              </button>
+              </button>}
             </div>
           )}
           {dmPeerBlocked && (

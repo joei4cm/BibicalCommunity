@@ -1,6 +1,7 @@
+import { useOnline } from "../hooks/useOnline";
 import { Icon, IconSearch, IconMore, IconChevronLeft, IconChevronRight } from "../components/icons";
 import { copy, relatedReadings } from "./reading-copy";
-import { findVerses, localText, passage, readingLabel, type ScriptureHit } from "../lib/reading";
+import { fallbackChapter, findVerses, localText, passage, readingLabel, type ScriptureHit } from "../lib/reading";
 import {
   useCallback,
   useEffect,
@@ -10,7 +11,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { readerPlacePath } from "../lib/reader-place";
+import { localReaderPath, readerPlacePath, saveLocalReaderPlace } from "../lib/reader-place";
 import {
   loadReaderHistory,
   pullReaderVault,
@@ -45,6 +46,8 @@ import {
   STUDY_COMMENTARIES,
   commentaryDisplayName,
   defaultStudyCommentaryId,
+  bookNumberFromId,
+  loadLocalMhccZh,
   fetchCommentaryChapter,
   fetchCrossRefs,
   entriesForVerse,
@@ -107,7 +110,6 @@ import {
   installDownloadedPack,
   readLocalChapter,
 } from "../lib/bible-local-db";
-import { scheduleBiblePreload } from "../lib/bible-preload";
 import { scheduleAdjacentPrefetch } from "../lib/bible-chapter-cache";
 
 type DockPanel = "note" | "study" | "search" | "speak" | "settings" | null;
@@ -523,9 +525,10 @@ function ChapterPane({
   );
 }
 
-export function BibleReader() {
+export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const online = useOnline();
   const params = useParams<{ tid?: string; bookSlug?: string; chapter?: string }>();
   const [searchParams] = useSearchParams();
   const books = useMemo(() => listBooks(), []);
@@ -542,7 +545,7 @@ export function BibleReader() {
     const n = Number(raw);
     return Number.isFinite(n) && n >= 1 ? Math.floor(n) : null;
   })();
-  const fromPlans = searchParams.get("from") === "plans";
+  const fromPlans = !localOnly && searchParams.get("from") === "plans";
   const planQuery = new URLSearchParams();
   if (fromPlans) {
     for (const key of ["planId", "day", "daily", "tab"]) {
@@ -599,7 +602,12 @@ export function BibleReader() {
   const [dictFocusId, setDictFocusId] = useState<string | null>(null);
   const [eastonFocus, setEastonFocus] = useState<EastonHit | null>(null);
 
-  /** Keep URL in WeDevote shape: /app/bible/{tid}/{book}/{chapter}(?verse=) */
+  const chapterPath = useCallback((tid: string, id: string, chapter: number) => {
+    const place = { tid, bookSlug: bookSlug(id), chapter };
+    return localOnly ? localReaderPath(place) : readerPlacePath(place);
+  }, [localOnly]);
+
+  const hasRoute = Boolean((localOnly || params.tid) && params.bookSlug && params.chapter);
   const goToPassage = useCallback(
     (
       tid: string,
@@ -624,7 +632,7 @@ export function BibleReader() {
         params.set("end", String(routeEnd));
       }
       const path =
-        `/app/bible/${tid}/${bookSlug(nextBookId)}/${capped}` + (params.size ? "?" + params : "");
+        chapterPath(tid, nextBookId, capped) + (params.size ? "?" + params : "");
       if (sameChapter && translationId === tid) {
         setFocusVerse(verse ?? 1);
         setSelection(null);
@@ -648,18 +656,17 @@ export function BibleReader() {
       setTranslationId(tid);
       setBookId(nextBookId);
       setChapterNum(capped);
-      setReaderHistory(recordReaderVisit({ tid, bookSlug: bookSlug(nextBookId), chapter: capped }));
       // Verse focus is applied via routeVerse → focusVerse after prose mounts.
     },
-    [navigate, contextQuery, bookId, chapterNum, translationId, routeVerse, routeEnd],
+    [navigate, chapterPath, contextQuery, bookId, chapterNum, translationId, routeVerse, routeEnd],
   );
 
   useEffect(() => {
-    if (!getToken()) return;
+    if (localOnly || !getToken()) return;
     void pullReaderVault()
       .then((res) => setReaderHistory(res.history))
       .catch(() => undefined);
-  }, []);
+  }, [localOnly]);
 
   useEffect(() => {
     const book = getBook(routeBookId);
@@ -673,17 +680,16 @@ export function BibleReader() {
       setBookId(routeBookId);
       setChapterNum(capped);
     }
-    if (params.tid && params.bookSlug && params.chapter) {
-      setReaderHistory(
-        recordReaderVisit({ tid: routeTid, bookSlug: bookSlug(routeBookId), chapter: capped }),
-      );
+    if (hasRoute) {
+      const place = { tid: routeTid, bookSlug: bookSlug(routeBookId), chapter: capped };
+      if (localOnly) saveLocalReaderPlace(place);
+      else setReaderHistory(recordReaderVisit(place));
     }
-    // Normalize incomplete URLs once.
-    if (!params.tid || !params.bookSlug || !params.chapter || capped !== routeChapter) {
+    if (!hasRoute || capped !== routeChapter) {
       goToPassage(routeTid, routeBookId, capped, true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync from route params only
-  }, [routeTid, routeBookId, routeChapter, params.tid, params.bookSlug, params.chapter]);
+  }, [routeTid, routeBookId, routeChapter, hasRoute, localOnly]);
 
   const prevCursor = useMemo(
     () => adjacentChapter(bookId, chapterNum, -1),
@@ -838,7 +844,7 @@ export function BibleReader() {
   const [bookmarks, setBookmarks] = useState<
     { id: string; label: string; book: string; chapter: number; verse: number }[]
   >([]);
-  const [readerHistory, setReaderHistory] = useState<ReaderHistoryEntry[]>(() => loadReaderHistory());
+  const [readerHistory, setReaderHistory] = useState<ReaderHistoryEntry[]>(() => localOnly ? [] : loadReaderHistory());
   const [corpusHint, setCorpusHint] = useState<string | null>(null);
   const [showCatalog, setShowCatalog] = useState(false);
   const [passagePickerOpen, setPassagePickerOpen] = useState(false);
@@ -873,13 +879,14 @@ export function BibleReader() {
   const studyLang = bookNameLocale;
   const studyLinks = useMemo(() => listStudyMaterials({ language: studyLang }), [studyLang]);
   useEffect(() => {
+    if (localOnly) return;
     setStudyCommentaryId((cur) => {
       const preferred = defaultStudyCommentaryId(studyLang);
       // Only auto-switch when still on a language-default pick.
       if (cur === "mhcc" || cur === "mhcc-zh") return preferred;
       return cur;
     });
-  }, [studyLang]);
+  }, [studyLang, localOnly]);
   const r = copy(bookNameLocale);
   const studyVerses = chapter && "verses" in chapter ? chapter.verses : [];
   const requested = selection?.start ?? routeVerse ?? 1;
@@ -964,9 +971,13 @@ export function BibleReader() {
       setStudyCrossRefs([]);
       try {
         if (studyTab === "commentary") {
-          const chapter = await fetchCommentaryChapter(studyCommentaryId, bookId, chapterNum);
+          const chapter = localOnly || !online
+            ? studyCommentaryId === "mhcc-zh"
+              ? await loadLocalMhccZh(bookNumberFromId(bookId)!, chapterNum)
+              : null
+            : await fetchCommentaryChapter(studyCommentaryId, bookId, chapterNum);
           if (cancelled) return;
-          setStudyEntries(entriesForVerse(chapter, studyVerse));
+          setStudyEntries(chapter ? entriesForVerse(chapter, studyVerse) : []);
         } else if (studyTab === "crossrefs") {
           const local = relatedReadings(bookId, chapterNum, studyVerse).flatMap((ref) => {
             const p = passage(ref);
@@ -981,6 +992,10 @@ export function BibleReader() {
                 ]
               : [];
           });
+          if (localOnly || !online) {
+            setStudyCrossRefs(local);
+            return;
+          }
           const refs = await fetchCrossRefs(bookId, chapterNum, studyVerse).catch((error) => {
             if (!local.length) throw error;
             return local;
@@ -1016,6 +1031,8 @@ export function BibleReader() {
     studyVerse,
     bookNameLocale,
     studyRetry,
+    online,
+    localOnly,
   ]);
 
   const chapterNotes = decryptedNotes;
@@ -1078,20 +1095,16 @@ export function BibleReader() {
   const [chapterLoading, setChapterLoading] = useState(false);
 
   useEffect(() => {
-    void scheduleBiblePreload().then((result) => {
-      // Only remount chapter load when boot actually wrote new corpus rows.
-      if (result?.refreshed) setBootTick((n) => n + 1);
-    });
-  }, []);
-
-  useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         setError(null);
         // Local-first only for complete real corpus — never settle on preview stubs.
-        const local = await readLocalChapter(translationId, bookId, chapterNum);
-        if (local && !cancelled) {
+        const local = localOnly
+          ? await fallbackChapter(bookId, chapterNum)
+          : await readLocalChapter(translationId, bookId, chapterNum);
+        if (cancelled) return;
+        if (local) {
           const verses = densifyChapterVerses(
             translationId,
             local.book,
@@ -1107,19 +1120,25 @@ export function BibleReader() {
               source: local.revision === "chiun-v1" ? "chiun-v1" : "local-db",
             });
             setChapterLoading(false);
-            scheduleAdjacentPrefetch(translationId, bookId, chapterNum);
+            if (!localOnly) scheduleAdjacentPrefetch(translationId, bookId, chapterNum);
             return;
           }
         }
 
-        // Incomplete / missing: show loading (not sticky “全文尚未载入” copy).
-        if (!cancelled) {
-          setChapterLoading(true);
+        if (localOnly || !online) {
           setChapter(null);
+          setChapterLoading(false);
+          setError("network_error");
+          return;
         }
+
+        // Incomplete / missing: show loading (not sticky “全文尚未载入” copy).
+        setChapterLoading(true);
+        setChapter(null);
 
         let lastErr: unknown = null;
         for (let attempt = 0; attempt < 3; attempt += 1) {
+          if (cancelled || !navigator.onLine) break;
           try {
             const data = await api<ChapterPayload & { revision?: string }>(
               `/v1/bible/chapter?translation=${encodeURIComponent(translationId)}&ref=${encodeURIComponent(ref)}`,
@@ -1183,41 +1202,7 @@ export function BibleReader() {
     return () => {
       cancelled = true;
     };
-  }, [translationId, ref, bookId, chapterNum, bootTick]);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const catalog = listDownloadableCorpusCatalog();
-        const entry = catalog.find((p) => p.translationId === translationId);
-        const installed = await bibleLocalDb.listInstalled();
-        const localRow = installed.find((r) => r.translationId === translationId);
-        if (cancelled) return;
-        if (localRow) {
-          const hasChapter = localRow.chapterRefs.includes(ref);
-          setCorpusHint(
-            hasChapter
-              ? `${t("reader.corpusLocalDb")} · ${localRow.chapterCount}`
-              : `${t("reader.corpusPartial")} · ${localRow.chapterCount}`,
-          );
-        } else if (entry?.installMode === "download") {
-          setCorpusHint(t("reader.corpusDownloadable"));
-        } else if (entry?.installMode === "external") {
-          setCorpusHint(t("reader.corpusExternal"));
-        } else if (entry?.installMode === "boot") {
-          setCorpusHint(t("reader.corpusBootPending"));
-        } else {
-          setCorpusHint(null);
-        }
-      } catch {
-        if (!cancelled) setCorpusHint(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [translationId, ref, t]);
+  }, [translationId, ref, bookId, chapterNum, bootTick, localOnly, online]);
 
   useEffect(() => {
     if (!dualPane) {
@@ -1247,6 +1232,11 @@ export function BibleReader() {
             }
             return;
           }
+        }
+        if (cancelled) return;
+        if (!online) {
+          setSecondChapter(null);
+          return;
         }
         const data = await api<ChapterPayload & { revision?: string }>(
           `/v1/bible/chapter?translation=${encodeURIComponent(secondTranslationId)}&ref=${encodeURIComponent(ref)}`,
@@ -1287,7 +1277,7 @@ export function BibleReader() {
     return () => {
       cancelled = true;
     };
-  }, [dualPane, secondTranslationId, ref, bookId, chapterNum]);
+  }, [dualPane, secondTranslationId, ref, bookId, chapterNum, online]);
 
   const annotationsEpoch = useRef(0);
 
@@ -1301,7 +1291,7 @@ export function BibleReader() {
     const tid = translationId;
     const book = bookId;
     const chapter = chapterNum;
-    if (!getToken()) {
+    if (localOnly || !getToken()) {
       if (epoch !== annotationsEpoch.current) return;
       annotationsByTid.current = null;
       setDecryptedNotes([]);
@@ -1314,6 +1304,7 @@ export function BibleReader() {
     try {
       let rows = annotationsByTid.current?.tid === tid ? annotationsByTid.current.rows : null;
       if (!rows || opts?.force) {
+        if (!navigator.onLine) return;
         const res = await api<{ annotations: AnnotationRow[] }>(
           `/v1/annotations?translation=${encodeURIComponent(tid)}`,
         );
@@ -1385,7 +1376,7 @@ export function BibleReader() {
     } catch {
       /* listing is optional when offline / unauthenticated */
     }
-  }, [translationId, bookId, chapterNum]);
+  }, [translationId, bookId, chapterNum, localOnly]);
 
   // Chapter links bypass goToPassage — drop previous chapter paint immediately.
   useEffect(() => {
@@ -1401,8 +1392,14 @@ export function BibleReader() {
   }, [translationId, bookId, chapterNum]);
 
   useEffect(() => {
+    if (localOnly) return;
     void refreshNotes();
-  }, [refreshNotes]);
+    const resume = () => {
+      void refreshNotes({ force: true });
+    };
+    window.addEventListener("online", resume);
+    return () => window.removeEventListener("online", resume);
+  }, [refreshNotes, localOnly]);
 
   async function grantEntitlement() {
     if (!getToken()) {
@@ -1471,7 +1468,9 @@ export function BibleReader() {
       await refreshInstalledCorpus();
       if (targetTid === translationId) {
         setCorpusHint(`${t("reader.corpusLocalDb")} · ${installedTotal}`);
-        const local = await readLocalChapter(translationId, bookId, chapterNum);
+        const local = localOnly
+          ? await fallbackChapter(bookId, chapterNum)
+          : await readLocalChapter(translationId, bookId, chapterNum);
         if (local) {
           setChapter({
             translationId,
@@ -1844,7 +1843,7 @@ export function BibleReader() {
         <Link
           className="bible-nav-link"
           data-testid={`${testPrefix}-prev-chapter`}
-          to={`/app/bible/${translationId}/${bookSlug(prevCursor.bookId)}/${prevCursor.chapter}${contextQuery}`}
+          to={chapterPath(translationId, prevCursor.bookId, prevCursor.chapter) + contextQuery}
           onClick={() => {
             setTranslationId(translationId);
             setBookId(prevCursor.bookId);
@@ -1871,7 +1870,7 @@ export function BibleReader() {
         <Link
           className="bible-nav-link bible-nav-link--next"
           data-testid={`${testPrefix}-next-chapter`}
-          to={`/app/bible/${translationId}/${bookSlug(nextCursor.bookId)}/${nextCursor.chapter}${contextQuery}`}
+          to={chapterPath(translationId, nextCursor.bookId, nextCursor.chapter) + contextQuery}
           onClick={() => {
             setTranslationId(translationId);
             setBookId(nextCursor.bookId);
@@ -2058,7 +2057,7 @@ export function BibleReader() {
           <button type="button" className="bible-tid-btn" data-testid="reader-quick-search" aria-label={t("reader.search")} onClick={()=>toggleDock("search")}>
             <IconSearch/>
           </button>
-          <button
+          {!localOnly && (<button
             type="button"
             className={`bible-tid-btn${chapterBookmarkId ? " is-on" : ""}`}
             data-testid="reader-top-bookmark"
@@ -2068,7 +2067,7 @@ export function BibleReader() {
             onClick={() => void toggleChapterBookmark()}
           >
             <Icon name="bookmark"/>
-          </button>
+          </button>)}
           <button
             type="button"
             className={`bible-tid-btn${!dockCollapsed && !selection ? " is-on" : ""}`}
@@ -2086,7 +2085,7 @@ export function BibleReader() {
           >
             <IconMore/>
           </button>
-          <button
+          {!localOnly && (<button
             type="button"
             className={`bible-tid-btn${tidPickerOpen ? " is-on" : ""}`}
             data-testid="reader-translation-select"
@@ -2103,7 +2102,7 @@ export function BibleReader() {
             <span className="bible-passage-chevron" aria-hidden="true">
               ▾
             </span>
-          </button>
+          </button>)}
         </div>
       </header>
 
@@ -2455,7 +2454,7 @@ export function BibleReader() {
               </button>
             </div>
           </div>
-          <div className="bible-settings-row">
+          {!localOnly && (<div className="bible-settings-row">
             <span>{t("reader.dual")}</span>
             <div className="bible-more-actions">
               <button
@@ -2475,7 +2474,7 @@ export function BibleReader() {
                 {t("reader.compareLayout")}
               </button>
             </div>
-          </div>
+          </div>)}
           {dualPane && (
             <div className="bible-settings-row bible-settings-row--stack">
               <span>{t("reader.comparePeer")}</span>
@@ -2506,6 +2505,12 @@ export function BibleReader() {
         {error && !chapter ? (
           <div className="bible-hint" data-testid="reader-chapter-load-failed">
             <p>{t("reader.chapterLoadFailed")}</p>
+            {!online && translationId !== "cuvs" && (
+              <button type="button" className="btn" data-testid="reader-offline-fallback"
+                onClick={() => goToPassage("cuvs", bookId, chapterNum)}>
+                {t("reader.localMode")} · {getTranslation("cuvs")?.name[locale]}
+              </button>
+            )}
             <button
               type="button"
               className="bible-text-btn"
@@ -2572,7 +2577,7 @@ export function BibleReader() {
             <strong data-testid="reader-selection-label">
               {selectionLabel}
             </strong>
-            <div className="bible-highlight-row" aria-label={t("reader.highlight")}>
+            {!localOnly && (<div className="bible-highlight-row" aria-label={t("reader.highlight")}>
               {HIGHLIGHT_COLORS.map((c) => {
                 const active =
                   selection != null &&
@@ -2592,7 +2597,7 @@ export function BibleReader() {
                   />
                 );
               })}
-            </div>
+            </div>)}
             <button type="button" className="bible-dock-btn" data-testid="reader-dock-study" onClick={() => setDockPanel("study")}>
               <Icon name="book"/>{r("study")}
             </button>
@@ -2614,14 +2619,14 @@ export function BibleReader() {
             >
               <Icon name="copy"/>{t("reader.copy")}
             </button>
-            <button
+            {!localOnly && (<button
               type="button"
               className={`bible-dock-btn${dockPanel === "note" ? " is-on" : ""}`}
               data-testid="reader-dock-note"
               onClick={() => setDockPanel("note")}
             >
               <Icon name="compose"/>{r("notes")}
-            </button>
+            </button>)}
             <button
               type="button"
               className="bible-dock-btn bible-dock-btn--icon"
@@ -2643,14 +2648,14 @@ export function BibleReader() {
           </div>
         ) : (
           <div className="bible-dock-tools" data-testid="reader-dock-tools">
-            <button
+            {!localOnly && (<button
               type="button"
               className={`bible-dock-btn${dockPanel === "note" ? " is-on" : ""}`}
               data-testid="reader-dock-note"
               onClick={() => { if(!selection) selectStudy(studyIndex); toggleDock("note"); }}
             >
               {t("reader.note")}
-            </button>
+            </button>)}
             <button
               type="button"
               className={`bible-dock-btn${dockPanel === "study" ? " is-on" : ""}`}
@@ -2659,14 +2664,14 @@ export function BibleReader() {
             >
               {r("study")}
             </button>
-            <button
+            {!localOnly && (<button
               type="button"
               className={`bible-dock-btn${dockPanel === "speak" ? " is-on" : ""}`}
               data-testid="reader-dock-speak"
               onClick={() => toggleDock("speak")}
             >
               {t("reader.speak")}
-            </button>
+            </button>)}
             <button
               type="button"
               className={`bible-dock-btn${dockPanel === "search" ? " is-on" : ""}`}
@@ -2783,7 +2788,7 @@ export function BibleReader() {
                   onChange={(e) => setStudyCommentaryId(e.target.value as StudyCommentaryId)}
                   data-testid="reader-study-commentary-select"
                 >
-                  {STUDY_COMMENTARIES.map((c) => (
+                  {STUDY_COMMENTARIES.filter((c) => !localOnly || c.id === "mhcc-zh").map((c) => (
                     <option key={c.id} value={c.id}>
                       {commentaryDisplayName(c, studyLang)}
                     </option>
@@ -2960,12 +2965,13 @@ export function BibleReader() {
           <div className="study-observe">
             <strong>{r("observe")}</strong>
             <p>{r("observeBody")}</p>
-            <button type="button" className="bible-text-btn" data-testid="study-write" onClick={()=>{
+            {!localOnly && (<button type="button" className="bible-text-btn" data-testid="study-write" onClick={()=>{
               if(!selection)selectStudy(studyIndex);
               setNoteMsg(null);
               setDockPanel("note");
-            }}><Icon name="compose"/>{r("journal")}</button>
+            }}><Icon name="compose"/>{r("journal")}</button>)}
           </div>
+          {!localOnly && <>
           <h3>{t("reader.studyNotes")}</h3>
           <ul className="bible-dock-list">
             {chapterNotes.length === 0 && <li className="muted">{t("reader.studyNoNotes")}</li>}
@@ -2987,6 +2993,7 @@ export function BibleReader() {
               </li>
             ))}
           </ul>
+          </>}
         </div>
         </div>
       )}

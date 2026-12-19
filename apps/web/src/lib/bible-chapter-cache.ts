@@ -17,6 +17,7 @@ export async function prefetchAdjacentChapters(
   bookId: string,
   chapter: number,
 ): Promise<void> {
+  if (navigator.onLine === false) return;
   const neighbors = [
     adjacentChapter(bookId, chapter, -1),
     adjacentChapter(bookId, chapter, 1),

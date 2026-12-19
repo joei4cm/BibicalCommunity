@@ -1,6 +1,6 @@
 /**
  * Client local Bible corpus DB (IndexedDB `lh-bible`).
- * Translations are installed via download pack — not compiled into the bundle.
+ * Downloaded editions supplement the built-in CUVS text.
  */
 
 import { fallbackChapter } from "./reading";
@@ -10,22 +10,12 @@ import {
   type LocalCorpusStore,
   type R2ChapterJson,
   buildDemoDownloadPack,
-  BOOT_DEFAULT_TRANSLATION_IDS,
   sanitizeCorpusVerses,
 } from "@logoshome/bible";
 
 const DB_NAME = "lh-bible";
 const STORE = "chapters";
 const DB_VERSION = 1;
-/** Bump when boot quality rules change (reject sticky demo / incomplete chapters). */
-const BOOT_FLAG = "lh.bible.bootSeeded.v12";
-/** Re-seed even if flag is set when installed chapters look truncated. */
-const BOOT_MIN_CHAPTERS = 1000;
-/** Only seal boot when every default tid came from R2/D1 (not demo placeholders). */
-const BOOT_QUALITY_KEY = "lh.bible.bootQuality.v12";
-/** Throttle network refill while quality is still demo (ms). */
-const BOOT_RETRY_AT_KEY = "lh.bible.bootRetryAt.v12";
-const BOOT_RETRY_MIN_MS = 15 * 60 * 1000;
 /** One-shot purge of sticky preview placeholders written by older clients. */
 const PLACEHOLDER_PURGE_KEY = "lh.bible.placeholderPurge.v1";
 
@@ -69,27 +59,6 @@ export function chapterHasPlaceholderVerses(
   verses: { verse: number; text: string }[] | undefined,
 ): boolean {
   return (verses ?? []).some((v) => isPlaceholderVerseText(v.text ?? ""));
-}
-
-/** Drop preview placeholders — never densify real corpus into stub copy. */
-function enrichSparseChaptersFromDemo(
-  translationId: string,
-  chapters: R2ChapterJson[],
-): R2ChapterJson[] {
-  const demoByKey = new Map<string, R2ChapterJson>();
-  for (const c of buildDemoDownloadPack(translationId).chapters) {
-    if (isIncompleteLocalChapter(c)) continue;
-    demoByKey.set(`${c.book}.${c.chapter}`, c);
-  }
-  return chapters
-    .filter((ch) => !isIncompleteLocalChapter(ch))
-    .map((ch) => {
-      const demo = demoByKey.get(`${ch.book}.${ch.chapter}`);
-      if (demo && demo.verses.length > (ch.verses?.length ?? 0)) {
-        return demo;
-      }
-      return ch;
-    });
 }
 
 /**
@@ -214,6 +183,20 @@ class IndexedDbCorpusStore implements LocalCorpusStore {
     }
   }
 
+  /** Check for a previously installed edition without deserializing all its verses. */
+  async chapterCount(translationId: string): Promise<number> {
+    const db = await openDb();
+    try {
+      return await new Promise<number>((resolve, reject) => {
+        const request = db.transaction(STORE).objectStore(STORE).index("translationId").count(translationId);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    } finally {
+      db.close();
+    }
+  }
+
   async listChapterKeys(translationId?: string) {
     if (typeof indexedDB === "undefined") return [];
     const db = await openDb();
@@ -260,19 +243,8 @@ class IndexedDbCorpusStore implements LocalCorpusStore {
 }
 
 const store = new IndexedDbCorpusStore();
+export const installedChapterCount = (tid: string) => store.chapterCount(tid);
 export const bibleLocalDb = new LocalCorpusDb(store);
-
-export type BootSeedFetch = (translationId: string) => Promise<{
-  chapters: R2ChapterJson[];
-  source?: string;
-} | null>;
-
-function bootQualityOk(sources: Record<string, string>): boolean {
-  return BOOT_DEFAULT_TRANSLATION_IDS.every((tid) => {
-    const src = sources[tid];
-    return src === "r2" || src === "d1" || src === "download";
-  });
-}
 
 /** Remove sticky preview placeholder chapters left by older boot seeds. */
 export async function purgePlaceholderChapters(): Promise<number> {
@@ -304,124 +276,8 @@ export async function purgePlaceholderChapters(): Promise<number> {
   }
   if (typeof localStorage !== "undefined") {
     localStorage.setItem(PLACEHOLDER_PURGE_KEY, "1");
-    // Force boot quality re-check after purge.
-    localStorage.removeItem(BOOT_QUALITY_KEY);
   }
   return removed;
-}
-
-/**
- * First launch: seed only boot-default translations into IndexedDB.
- * Prefer `/v1/bible/corpus-download/:tid` (R2/fixture JSON).
- * Never persist demo placeholder packs — they poison local-first reads.
- */
-export async function ensureBootCorpusSeeded(
-  fetchPack?: BootSeedFetch,
-): Promise<{ seeded: boolean; tids: string[]; sources: Record<string, string> }> {
-  const sources: Record<string, string> = {};
-  if (typeof indexedDB === "undefined") {
-    return { seeded: false, tids: [], sources };
-  }
-
-  try {
-    await purgePlaceholderChapters();
-  } catch {
-    /* continue */
-  }
-
-  const flagSet = localStorage.getItem(BOOT_FLAG) === "1";
-  const qualityOk = localStorage.getItem(BOOT_QUALITY_KEY) === "1";
-
-  if (flagSet && qualityOk) {
-    try {
-      const installed = await bibleLocalDb.listInstalled();
-      const incomplete = BOOT_DEFAULT_TRANSLATION_IDS.some((tid) => {
-        const row = installed.find((r) => r.translationId === tid);
-        return !row || row.chapterCount < BOOT_MIN_CHAPTERS;
-      });
-      if (!incomplete) {
-        return { seeded: false, tids: [...BOOT_DEFAULT_TRANSLATION_IDS], sources };
-      }
-    } catch {
-      /* fall through and re-seed */
-    }
-  }
-
-  // Flag set but quality not sealed: try network refill only.
-  if (flagSet && !qualityOk && fetchPack) {
-    const lastRetry = Number(localStorage.getItem(BOOT_RETRY_AT_KEY) || "0");
-    if (Number.isFinite(lastRetry) && Date.now() - lastRetry < BOOT_RETRY_MIN_MS) {
-      return { seeded: false, tids: [...BOOT_DEFAULT_TRANSLATION_IDS], sources };
-    }
-    localStorage.setItem(BOOT_RETRY_AT_KEY, String(Date.now()));
-    await Promise.all(
-      BOOT_DEFAULT_TRANSLATION_IDS.map(async (tid) => {
-        try {
-          const pack = await fetchPack(tid);
-          if (!pack?.chapters?.length) return;
-          const source = pack.source ?? "download";
-          if (source === "demo") {
-            sources[tid] = "demo";
-            return;
-          }
-          const chapters = enrichSparseChaptersFromDemo(tid, pack.chapters);
-          if (!chapters.length) {
-            sources[tid] = "demo";
-            return;
-          }
-          await bibleLocalDb.installPack(tid, chapters);
-          sources[tid] = source;
-        } catch {
-          sources[tid] = "demo";
-        }
-      }),
-    );
-    if (bootQualityOk(sources)) {
-      localStorage.setItem(BOOT_QUALITY_KEY, "1");
-      localStorage.removeItem(BOOT_RETRY_AT_KEY);
-    }
-    return {
-      seeded: Object.values(sources).some((s) => s !== "demo"),
-      tids: [...BOOT_DEFAULT_TRANSLATION_IDS],
-      sources,
-    };
-  }
-
-  await Promise.all(
-    BOOT_DEFAULT_TRANSLATION_IDS.map(async (tid) => {
-      let chapters: R2ChapterJson[] | null = null;
-      let source = "demo";
-      if (fetchPack) {
-        try {
-          const pack = await fetchPack(tid);
-          if (pack?.chapters?.length && pack.source !== "demo") {
-            chapters = enrichSparseChaptersFromDemo(tid, pack.chapters);
-            source = pack.source ?? "download";
-          }
-        } catch {
-          /* leave empty — per-chapter API fills as the user reads */
-        }
-      }
-      if (!chapters?.length) {
-        sources[tid] = "demo";
-        return;
-      }
-      await bibleLocalDb.installPack(tid, chapters);
-      sources[tid] = source;
-    }),
-  );
-
-  localStorage.setItem(BOOT_FLAG, "1");
-  if (bootQualityOk(sources)) {
-    localStorage.setItem(BOOT_QUALITY_KEY, "1");
-  } else {
-    localStorage.removeItem(BOOT_QUALITY_KEY);
-  }
-  return {
-    seeded: Object.values(sources).some((s) => s !== "demo"),
-    tids: [...BOOT_DEFAULT_TRANSLATION_IDS],
-    sources,
-  };
 }
 
 export async function installDownloadedPack(
@@ -463,8 +319,8 @@ export async function readLocalChapter(
 ): Promise<LocalChapterRecord | null> {
   const row = await bibleLocalDb.getChapter(translationId, book, chapter).catch(() => null);
   if (row && !isIncompleteLocalChapter(row)) return row;
-  if (translationId === "cuvs" && typeof window !== "undefined" && typeof DecompressionStream !== "undefined") {
-    return fallbackChapter(book,chapter).catch(() => null);
+  if (translationId === "cuvs" && typeof window !== "undefined") {
+    return fallbackChapter(book, chapter).catch(() => null);
   }
   return null;
 }

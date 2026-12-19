@@ -10,9 +10,11 @@ import "./styles/reading.css";
 import "./styles/shell.css";
 import "./pwa-update";
 import { App } from "./App";
+import { migrateReaderStorage } from "./lib/reader-place";
 
 const theme = (localStorage.getItem("lh.theme") as ThemeId) ?? "day";
 applyTheme(theme);
+migrateReaderStorage();
 
 /** Capacitor / Electron / installed PWA — tighten overscroll & zoom chrome. */
 function markNativeShell() {
@@ -35,6 +37,12 @@ function markNativeShell() {
         Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
     if (packaged || standalone) {
       document.documentElement.classList.add("lh-native");
+    }
+    // Remote stylesheets must not block startup or trigger font downloads
+    // in installed apps. Browser-only fonts are a progressive enhancement.
+    const fonts = document.querySelector<HTMLTemplateElement>("#web-fonts");
+    if (fonts && navigator.onLine && !packaged && !standalone && !location.pathname.startsWith("/app/read")) {
+      document.head.append(fonts.content);
     }
     // Android Capacitor already insets the WebView via adjustMarginsForEdgeToEdge.
     // Extra CSS safe-area padding creates empty scrollable voids under the status bar.

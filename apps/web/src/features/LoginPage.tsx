@@ -314,6 +314,9 @@ export function LoginPage() {
             </button>
           </div>
         </form>
+        <Link className="login-local" data-testid="login-local" to="/app/read">
+          <Icon name="book" />{t("auth.localReading")}
+        </Link>
         <p className="muted" style={{ marginBottom: 0 }}>
           <Link to="/">{t("auth.backLanding")}</Link>
         </p>

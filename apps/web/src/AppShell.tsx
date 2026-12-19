@@ -4,8 +4,9 @@ import { useTranslation } from "react-i18next";
 import { TabBar } from "./components/TabBar";
 import { CallProvider } from "./features/CallProvider";
 import { ApkUpdateBanner } from "./components/ApkUpdateBanner";
-import { scheduleBiblePreload } from "./lib/bible-preload";
+import { scheduleBibleMaintenance } from "./lib/bible-preload";
 import { scheduleChatLocalDecrypt } from "./lib/chat-preload";
+import { watchReaderSync } from "./lib/reader-vault";
 import { readerHomePath } from "./lib/reader-place";
 
 const BibleReader = lazy(() =>
@@ -30,8 +31,9 @@ export default function AppShell() {
     if (main.current) main.current.scrollTop = 0;
   }, [section]);
   useEffect(() => {
-    void scheduleBiblePreload();
+    void scheduleBibleMaintenance();
     scheduleChatLocalDecrypt();
+    return watchReaderSync();
   }, []);
   return (
     <CallProvider>

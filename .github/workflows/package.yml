@@ -70,6 +70,8 @@ jobs:
         env:
           VITE_API_BASE: ${{ env.VITE_API_BASE }}
         run: pnpm --filter @logoshome/web build
+      - name: Read and reopen cached conversations with external requests blocked
+        run: PACKAGED_DIST="$PWD/apps/web/dist" CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-offline.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: web-dist

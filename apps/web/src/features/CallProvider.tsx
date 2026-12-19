@@ -129,7 +129,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [callSessionActive, setCallSessionActive] = useState(false);
-  const [selfUserId, setSelfUserId] = useState<string | null>(null);
+  const [selfUserId, setSelfUserId] = useState(() => localStorage.getItem("lh.userId"));
   /** Bumped to force listen-socket rebind after close / visibility wake. */
   const [listenEpoch, setListenEpoch] = useState(0);
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
@@ -180,11 +180,17 @@ export function CallProvider({ children }: { children: ReactNode }) {
   }, [callSessionActive]);
 
   useEffect(() => {
-    if (!getToken()) return;
-    void api<{ id?: string; userId?: string }>("/v1/me")
-      .then((me) => setSelfUserId(me.id ?? me.userId ?? null))
-      .catch(() => setSelfUserId(null));
-  }, []);
+    if (selfUserId) return;
+    const load = () => {
+      if (!getToken() || !navigator.onLine) return;
+      void api<{ id?: string; userId?: string }>("/v1/me")
+        .then((me) => setSelfUserId(me.id ?? me.userId ?? null))
+        .catch(() => undefined);
+    };
+    load();
+    window.addEventListener("online", load);
+    return () => window.removeEventListener("online", load);
+  }, [selfUserId]);
 
   const scheduleListenWake = useCallback(() => {
     if (listenReconnectTimerRef.current) return;
@@ -206,6 +212,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       setConversations([]);
       return;
     }
+    if (!navigator.onLine) return;
     const [convoRes, friendsRes] = await Promise.allSettled([
       fetchConversationsList(),
       api<{
@@ -239,15 +246,10 @@ export function CallProvider({ children }: { children: ReactNode }) {
     window.addEventListener("lh:conversations", update);
     const boot = window.setTimeout(() => void refreshConversations(), CONVERSATIONS_DEFER_MS);
     const timer = window.setInterval(() => void refreshConversations(), 90_000);
-    const onFocus = () => {
-      if (document.visibilityState === "visible") void refreshConversations();
-    };
-    window.addEventListener("focus", onFocus);
     return () => {
       window.removeEventListener("lh:conversations", update);
       window.clearTimeout(boot);
       window.clearInterval(timer);
-      window.removeEventListener("focus", onFocus);
     };
   }, [refreshConversations]);
 
@@ -763,7 +765,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       void (async () => {
         await Promise.all(
           missing.map(async (conversationId) => {
-            if (closed || listenSocksRef.current.has(conversationId)) return;
+            if (closed || !navigator.onLine || listenSocksRef.current.has(conversationId)) return;
             try {
               let signalingPath = roomPaths.current.get(conversationId);
               if (!signalingPath) {
