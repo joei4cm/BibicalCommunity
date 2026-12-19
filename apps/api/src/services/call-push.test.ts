@@ -238,3 +238,41 @@ test("Web Push builds an encrypted, short-lived request without following redire
   await sendCallPush(env, { kind: "web", endpoint, keys }, "testRoom", Date.now() + 28000);
   assert.equal(calls, 1);
 });
+
+test("PushKit uses a distinct token, immediate delivery and only falls back on rejection", async (t) => {
+  const keys = await generateKeyPair("ES256", { extractable: true });
+  const env = {
+    CALL_APNS_KEY: await exportPKCS8(keys.privateKey),
+    CALL_APNS_TEAM: "team",
+    CALL_APNS_KEY_ID: "test",
+  } as Env;
+  const target = {
+    kind: "ios" as const,
+    app: "shell" as const,
+    token: "a".repeat(64),
+    voipToken: "b".repeat(64),
+    callKeyHash: "d".repeat(64),
+  };
+  const requests: Request[] = [];
+  let reject = false;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    requests.push(new Request(url, init));
+    return new Response(null, { status: reject && url.endsWith(target.voipToken) ? 410 : 200 });
+  });
+  await sendCallPush(env, target, "room", Date.now() + 28000, false, true);
+  await sendCallPush(env, target, "room", Date.now() + 28000, true);
+  assert.equal(requests.length, 1);
+  const request = requests[0]!;
+  assert.ok(request.url.endsWith(target.voipToken));
+  assert.equal(request.headers.get("apns-topic"), "app.logoshome.shell.voip");
+  assert.equal(request.headers.get("apns-expiration"), "0");
+  assert.equal(request.headers.get("apns-push-type"), "voip");
+  const body = await request.json();
+  assert.deepEqual(Object.keys(body).sort(), ["aps", "conversationId", "expires", "kind", "video"]);
+  assert.equal(body.video, true);
+  reject = true;
+  await sendCallPush(env, target, "room", Date.now() + 28000);
+  assert.equal(requests.length, 3);
+  assert.ok(requests[2]!.url.endsWith(target.token));
+  assert.equal(requests[2]!.headers.get("apns-push-type"), "alert");
+});

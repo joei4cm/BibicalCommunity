@@ -1,5 +1,6 @@
+import { readPrivacy } from "../services/privacy-policy";
 import { mintCallId, pushConfig, pushTarget } from "../services/call-push";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
 import type { Env } from "../env";
@@ -237,6 +238,51 @@ async function mintCloudflareTurnIce(
  * GET /v1/calls/:callId/ws?token=…&conversationId=…
  * Proxies WebSocket upgrade to CallRoomDO (SDP/ICE fan-out only).
  */
+// A device can answer only an outstanding invitation for its own opted-in DM.
+// No login bearer, caller identity or TURN password travels through push.
+callRoutes.get("/native/ws", async (c) => {
+  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.text("Expected websocket", 426);
+  const room = c.req.query("conversationId") ?? "";
+  const expires = Number(c.req.query("expires"));
+  const key = c.req.header("authorization")?.match(/^Call ([a-f0-9]{64})$/)?.[1];
+  if (
+    !key ||
+    !/^[\w-]{1,100}$/.test(room) ||
+    !Number.isSafeInteger(expires) ||
+    expires <= Date.now() ||
+    expires > Date.now() + 30000
+  )
+    return c.text("Invalid invitation", 403);
+  const row = await c.env.DB.prepare(
+    `
+    SELECT s.user_id AS userId,u.privacy_json AS privacy FROM conversation_members m
+    JOIN conversations d ON d.id=m.conversation_id JOIN users u ON u.id=m.user_id
+    JOIN sessions s ON s.user_id=m.user_id JOIN call_push p ON p.session_id=s.id
+    WHERE m.conversation_id=? AND m.archived=0 AND d.kind='dm' AND u.tombstoned=0
+      AND s.expires_at>? AND json_extract(p.payload,'$.app')='shell'
+      AND json_extract(p.payload,'$.callKeyHash')=? LIMIT 1`,
+  )
+    .bind(room, Date.now(), await sha256Hex(key))
+    .first<{ userId: string; privacy: string }>();
+  if (!row || !readPrivacy(row.privacy)?.notifyCalls) return c.text("Forbidden", 403);
+  c.set("userId", row.userId);
+  const turn = await turnCredentials(c);
+  if (!turn.ok) return turn;
+  const { iceServers } = (await turn.json()) as { iceServers: IceServerJson[] };
+  const id = c.env.CALL_ROOM.idFromName(await mintCallId(c.env, room));
+  const url = new URL("https://room/native");
+  url.search = new URLSearchParams({
+    conversationId: room,
+    userId: row.userId,
+    listen: "1",
+    maxPeers: "2",
+    expires: String(expires),
+  }).toString();
+  return c.env.CALL_ROOM.get(id).fetch(url.toString(), {
+    headers: { Upgrade: "websocket", "X-Call-Ice": encodeURIComponent(JSON.stringify(iceServers)) },
+  });
+});
+
 callRoutes.get("/:callId/ws", async (c) => {
   if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
     return c.text("Expected Upgrade: websocket", 426);
@@ -279,7 +325,8 @@ callRoutes.get("/:callId/ws", async (c) => {
   return stub.fetch(url.toString(), c.req.raw);
 });
 
-callRoutes.post("/turn-credentials", requireAuth, async (c) => {
+callRoutes.post("/turn-credentials", requireAuth, turnCredentials);
+async function turnCredentials(c: Context<{ Bindings: Env; Variables: AuthVars }>) {
   const rl = await enforceRateLimit(c.env.DB, `calls:turn:${c.get("userId")}`, 30, 60_000);
   if (!rl.ok) {
     return c.json({ error: "rate_limited", retryAfterSec: rl.retryAfterSec }, 429);
@@ -373,4 +420,4 @@ callRoutes.post("/turn-credentials", requireAuth, async (c) => {
     },
     503,
   );
-});
+}

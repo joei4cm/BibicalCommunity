@@ -43,6 +43,8 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
     let identifier = "CallAudio"
     let jsName = "CallAudio"
     let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "prepareCalls", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "disableCalls", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "route", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "current", returnType: CAPPluginReturnPromise),
@@ -54,6 +56,20 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
     private var observers: [NSObjectProtocol] = []
     private var wantsSpeaker = false
     private var interrupted = false
+
+    @objc func prepareCalls(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let system = SystemCalls.shared
+            system.tokenChanged = { [weak self] in self?.notifyListeners("voipChanged", data: [:]) }
+            system.configure(call.getString("base") ?? "", prompt: call.getBool("prompt") == true) { info in
+                call.resolve(info)
+            }
+        }
+    }
+
+    @objc func disableCalls(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { SystemCalls.shared.disable(); call.resolve() }
+    }
 
     @objc func available(_ call: CAPPluginCall) {
         #if targetEnvironment(simulator)

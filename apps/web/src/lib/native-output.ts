@@ -5,6 +5,11 @@ export type NativeAudio = {
   current(): Promise<Status>;
   addListener(name: "routeChanged", cb: (event: Status) => void): Promise<{ remove(): Promise<void> }>;
   reset(): Promise<void>;
+  prepareCalls?(options: {
+    base: string;
+    prompt: boolean;
+  }): Promise<{ callKeyHash?: string; voipToken?: string }>;
+  disableCalls?(): Promise<void>;
   available(): Promise<{
     push: boolean;
     nativeCalls?: boolean;

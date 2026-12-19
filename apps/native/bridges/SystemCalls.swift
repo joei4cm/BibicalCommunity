@@ -1,0 +1,375 @@
+import PushKit
+import CallKit
+import WebRTC
+import CryptoKit
+import Security
+
+// Created from didFinishLaunching, before Capacitor loads. Only a device-scoped
+// random secret is persisted. The chat session token never leaves the WebView.
+final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
+    static let shared = SystemCalls()
+    private let provider: CXProvider
+    private var registry: PKPushRegistry?
+    private var current: IncomingAudio?
+    private let defaults = UserDefaults.standard
+    private let endpointKey = "incomingCallEndpoint"
+    private let keyQuery: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "app.logoshome.shell.incoming",
+        kSecAttrAccount as String: "device"
+    ]
+    var tokenChanged: (() -> Void)?
+    private(set) var token: String?
+
+    private override init() {
+        let config = CXProviderConfiguration(localizedName: "LogosHome")
+        config.supportedHandleTypes = [.generic]
+        config.maximumCallGroups = 1
+        config.maximumCallsPerCallGroup = 1
+        config.supportsVideo = false
+        config.includesCallsInRecents = false
+        provider = CXProvider(configuration: config)
+        super.init()
+        provider.setDelegate(self, queue: .main)
+    }
+
+    private func secret(create: Bool) -> String? {
+        var query = keyQuery
+        query[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if let data = item as? Data { return String(data: data, encoding: .utf8) }
+        guard create, status == errSecItemNotFound else { return nil }
+        let value = SymmetricKey(size: .bits256).withUnsafeBytes { $0.map { String(format: "%02x", $0) }.joined() }
+        var attributes = keyQuery
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        attributes[kSecValueData as String] = Data(value.utf8)
+        return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess ? value : nil
+    }
+
+    func start() {
+        guard registry == nil, defaults.string(forKey: endpointKey) != nil else { return }
+        let push = PKPushRegistry(queue: .main)
+        registry = push
+        push.delegate = self
+        push.desiredPushTypes = [.voIP]
+    }
+
+    func configure(_ base: String, prompt: Bool, completion: @escaping ([String: Any]) -> Void) {
+        guard let url = URL(string: base), url.scheme == "https", url.host != nil,
+              url.user == nil, url.password == nil else { completion([:]); return }
+        let audio = AVAudioSession.sharedInstance()
+        if prompt && audio.recordPermission == .undetermined {
+            audio.requestRecordPermission { _ in
+                DispatchQueue.main.async { self.configure(base, prompt: false, completion: completion) }
+            }
+            return
+        }
+        guard audio.recordPermission == .granted, let key = secret(create: true) else {
+            completion([:]); return
+        }
+        defaults.set(base, forKey: endpointKey)
+        start()
+        var info: [String: Any] = ["callKeyHash": SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()]
+        if let value = token { info["voipToken"] = value }
+        completion(info)
+    }
+
+    func disable() {
+        registry?.desiredPushTypes = []
+        registry = nil
+        token = nil
+        defaults.removeObject(forKey: endpointKey)
+        SecItemDelete(keyQuery as CFDictionary)
+        finish(.remoteEnded)
+    }
+
+    func pushRegistry(_ registry: PKPushRegistry, didUpdate credentials: PKPushCredentials, for type: PKPushType) {
+        guard type == .voIP, registry === self.registry else { return }
+        token = credentials.token.map { String(format: "%02x", $0) }.joined()
+        tokenChanged?()
+    }
+
+    func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
+        if type == .voIP { token = nil; tokenChanged?() }
+    }
+
+    func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload,
+                      for type: PKPushType, completion: @escaping () -> Void) {
+        guard type == .voIP else { completion(); return }
+        let data = payload.dictionaryPayload
+        let id = UUID()
+        let update = CXCallUpdate()
+        update.remoteHandle = CXHandle(type: .generic, value: "LogosHome")
+        update.localizedCallerName = data["video"] as? Bool == true ? "LogosHome · 视频来电（语音接听）" : "LogosHome"
+        update.supportsHolding = false
+        update.supportsGrouping = false
+        update.supportsUngrouping = false
+        update.supportsDTMF = false
+        // iOS requires a synchronous report for EVERY VoIP delivery. Do not
+        // wait for WebKit, keychain access, authentication or ICE first.
+        provider.reportNewIncomingCall(with: id, update: update) { error in
+            DispatchQueue.main.async {
+                defer { completion() }
+                guard error == nil else { return }
+                guard self.current == nil, data["kind"] as? String == "incoming-call",
+                      let room = data["conversationId"] as? String,
+                      room.range(of: "^[a-zA-Z0-9_-]{1,100}$", options: .regularExpression) != nil,
+                      let raw = data["expires"] as? String, let expiry = Int64(raw),
+                      let base = self.defaults.string(forKey: self.endpointKey),
+                      let key = self.secret(create: false),
+                      let call = IncomingAudio(id: id, base: base, room: room, expiry: expiry, key: key)
+                else { self.provider.reportCall(with: id, endedAt: Date(), reason: .failed); return }
+                self.current = call
+                call.ended = { [weak self] reason in
+                    if self?.current?.id == id { self?.finish(reason) }
+                }
+                call.start()
+            }
+        }
+    }
+
+    private func finish(_ reason: CXCallEndedReason?) {
+        guard let call = current else { return }
+        current = nil
+        call.stop()
+        if let reason = reason { provider.reportCall(with: call.id, endedAt: Date(), reason: reason) }
+    }
+
+    func providerDidReset(_ provider: CXProvider) { finish(nil) }
+    func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
+        guard let call = current, call.id == action.callUUID,
+              AVAudioSession.sharedInstance().recordPermission == .granted else {
+            action.fail()
+            if current?.id == action.callUUID { finish(.failed) }
+            return
+        }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth])
+            call.answer(action)
+        } catch { action.fail(); finish(.failed) }
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+        guard let call = current, call.id == action.callUUID else { action.fail(); return }
+        call.hangup()
+        action.fulfill()
+        finish(nil)
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
+        guard let call = current, call.id == action.callUUID else { action.fail(); return }
+        call.muted = action.isMuted
+        action.fulfill()
+    }
+
+    func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
+        if let action = action as? CXCallAction, current?.id == action.callUUID {
+            current?.pendingAnswer = nil
+            finish(.failed)
+        }
+    }
+
+    func provider(_ provider: CXProvider, didActivate session: AVAudioSession) {
+        let audio = RTCAudioSession.sharedInstance()
+        audio.audioSessionDidActivate(session)
+        audio.isAudioEnabled = true
+    }
+
+    func provider(_ provider: CXProvider, didDeactivate session: AVAudioSession) {
+        let audio = RTCAudioSession.sharedInstance()
+        audio.isAudioEnabled = false
+        audio.audioSessionDidDeactivate(session)
+    }
+}
+
+// Native audio keeps an answered call independent of suspended JavaScript.
+// No audio track is created until the room confirms this exact invitation.
+private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
+    private static let factory = RTCPeerConnectionFactory()
+    let id: UUID
+    let expiry: TimeInterval
+    private let socket: URLSessionWebSocketTask
+    private let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
+    private var pc: RTCPeerConnection?
+    private var track: RTCAudioTrack?
+    private var servers: [RTCIceServer] = []
+    private var candidates: [RTCIceCandidate] = []
+    private var offer: String?
+    private var negotiating = false
+    private var ready = false
+    private var stopped = false
+    private var connected = false
+    private var closing = false
+    var muted = false { didSet { track?.isEnabled = !muted } }
+    var pendingAnswer: CXAnswerCallAction?
+    var ended: ((CXCallEndedReason) -> Void)?
+
+    init?(id: UUID, base: String, room: String, expiry: Int64, key: String) {
+        self.id = id
+        self.expiry = Double(expiry) / 1000
+        let remaining = self.expiry - Date().timeIntervalSince1970
+        guard remaining > 0, remaining <= 60, var url = URLComponents(string: base),
+              url.scheme == "https" else { return nil }
+        url.scheme = "wss"
+        url.path += "/v1/calls/native/ws"
+        url.queryItems = [URLQueryItem(name: "conversationId", value: room),
+                          URLQueryItem(name: "expires", value: String(expiry))]
+        guard let endpoint = url.url else { return nil }
+        var request = URLRequest(url: endpoint, timeoutInterval: 12)
+        request.setValue("Call " + key, forHTTPHeaderField: "Authorization")
+        socket = URLSession.shared.webSocketTask(with: request)
+        super.init()
+    }
+
+    func start() {
+        socket.resume()
+        receive()
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, expiry - Date().timeIntervalSince1970)) { [weak self] in
+            if let self = self, self.pc == nil { self.ended?(.unanswered) }
+        }
+    }
+
+    func answer(_ action: CXAnswerCallAction) {
+        guard pendingAnswer == nil, pc == nil, expiry > Date().timeIntervalSince1970 else { action.fail(); return }
+        pendingAnswer = action
+        if ready { send(["type":"accept-native"]) }
+    }
+
+    func hangup() {
+        closing = true
+        let ws = socket
+        ws.send(.string("{\"type\":\"hangup\"}")) { _ in ws.cancel(with: .normalClosure, reason: nil) }
+    }
+
+    func stop() {
+        stopped = true
+        pendingAnswer?.fail()
+        pendingAnswer = nil
+        if !closing { socket.cancel(with: .normalClosure, reason: nil) }
+        pc?.close()
+        pc = nil
+        track = nil
+    }
+
+    private func send(_ frame: [String: Any]) {
+        guard !stopped, let data = try? JSONSerialization.data(withJSONObject: frame) else { return }
+        socket.send(.data(data)) { [weak self] error in
+            if error != nil { DispatchQueue.main.async { self?.ended?(.failed) } }
+        }
+    }
+
+    private func receive() {
+        socket.receive { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self, !self.stopped else { return }
+                let data: Data
+                switch result {
+                case .success(.data(let bytes)): data = bytes
+                case .success(.string(let text)): data = Data(text.utf8)
+                default: self.ended?(.remoteEnded); return
+                }
+                if let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    self.handle(frame)
+                }
+                if !self.stopped { self.receive() }
+            }
+        }
+    }
+
+    private func handle(_ frame: [String: Any]) {
+        switch frame["type"] as? String {
+        case "joined":
+            let entries = frame["iceServers"] as? [[String: Any]] ?? []
+            servers = entries.compactMap { item -> RTCIceServer? in
+                let urls = item["urls"] as? [String] ?? [item["urls"] as? String ?? ""]
+                guard !urls.isEmpty, !urls[0].isEmpty else { return nil }
+                return RTCIceServer(urlStrings: urls, username: item["username"] as? String, credential: item["credential"] as? String)
+            }
+        case "ring":
+            if !ready { ready = true; if pendingAnswer != nil { send(["type":"accept-native"]) } }
+        case "native-accepted":
+            guard let action = pendingAnswer, pc == nil else { return }
+            let config = RTCConfiguration()
+            config.iceServers = servers
+            config.sdpSemantics = .unifiedPlan
+            let audio = RTCAudioSession.sharedInstance()
+            audio.useManualAudio = true
+            audio.isAudioEnabled = false
+            guard let peer = Self.factory.peerConnection(with: config, constraints: constraints, delegate: self)
+                else { ended?(.failed); return }
+            pc = peer
+            let local = Self.factory.audioTrack(withTrackId: "voice")
+            local.isEnabled = !muted
+            track = local
+            _ = peer.add(local, streamIds: ["call"])
+            pendingAnswer = nil
+            action.fulfill()
+            negotiate()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+                if let self = self, !self.connected { self.ended?(.failed) }
+            }
+        case "offer", "screen-offer":
+            offer = frame["sdp"] as? String
+            negotiate()
+        case "ice":
+            guard let item = frame["candidate"] as? [String: Any], let sdp = item["candidate"] as? String else { return }
+            let ice = RTCIceCandidate(sdp: sdp, sdpMLineIndex: item["sdpMLineIndex"] as? Int32 ?? 0, sdpMid: item["sdpMid"] as? String)
+            if let peer = pc, peer.remoteDescription != nil && !negotiating { peer.add(ice) }
+            else if candidates.count < 128 { candidates.append(ice) }
+        case "hangup", "error":
+            ended?(frame["reason"] as? String == "answered-elsewhere" ? .answeredElsewhere : .remoteEnded)
+        default: break
+        }
+    }
+
+    private func negotiate() {
+        guard !stopped, !negotiating, let peer = pc, let sdp = offer else { return }
+        offer = nil
+        negotiating = true
+        peer.setRemoteDescription(RTCSessionDescription(type: .offer, sdp: sdp)) { [weak self] error in
+            DispatchQueue.main.async {
+                guard let self = self, !self.stopped else { return }
+                guard error == nil else { self.ended?(.failed); return }
+                peer.answer(for: self.constraints) { [weak self] answer, error in
+                    guard let answer = answer, error == nil else {
+                        DispatchQueue.main.async { self?.ended?(.failed) }
+                        return
+                    }
+                    peer.setLocalDescription(answer) { [weak self] error in
+                        DispatchQueue.main.async {
+                            guard let self = self, !self.stopped else { return }
+                            guard error == nil else { self.ended?(.failed); return }
+                            self.send(["type":"answer", "sdp":answer.sdp])
+                            self.negotiating = false
+                            for candidate in self.candidates { peer.add(candidate) }
+                            self.candidates.removeAll()
+                            self.negotiate()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
+        DispatchQueue.main.async { [weak self] in
+            self?.send(["type":"ice", "candidate":["candidate":candidate.sdp,
+                "sdpMid":candidate.sdpMid ?? "0", "sdpMLineIndex":candidate.sdpMLineIndex]])
+        }
+    }
+
+    func peerConnection(_ peerConnection: RTCPeerConnection, didChange state: RTCIceConnectionState) {
+        DispatchQueue.main.async { [weak self] in
+            if state == .connected || state == .completed { self?.connected = true }
+            if state == .failed { self?.ended?(.failed) }
+        }
+    }
+    func peerConnection(_ peerConnection: RTCPeerConnection, didChange state: RTCSignalingState) {}
+    func peerConnection(_ peerConnection: RTCPeerConnection, didChange state: RTCIceGatheringState) {}
+    func peerConnection(_ peerConnection: RTCPeerConnection, didAdd stream: RTCMediaStream) {}
+    func peerConnection(_ peerConnection: RTCPeerConnection, didRemove stream: RTCMediaStream) {}
+    func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {}
+    func peerConnection(_ peerConnection: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
+    func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {}
+}

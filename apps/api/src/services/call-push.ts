@@ -42,11 +42,23 @@ export const pushTarget = z.discriminatedUnion("kind", [
     kind: z.literal("android"),
     app,
     nativeCalls: z.boolean().optional(),
+    callKeyHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     token: z.string().regex(/^[\w:-]{32,1024}$/),
   }),
   z.object({
     kind: z.literal("ios"),
     app,
+    voipToken: z
+      .string()
+      .regex(/^[a-f0-9]{64,256}$/i)
+      .optional(),
+    callKeyHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     environment: z.enum(["development", "production"]).optional(),
     token: z.string().regex(/^[a-f0-9]{64,256}$/i),
   }),
@@ -136,6 +148,7 @@ export async function sendCallPush(
   conversationId: string,
   expires: number,
   cancel = false,
+  video = false,
 ) {
   // Only an opaque room reference goes to the OS. No name, SDP, token or chat content.
   const native = target.kind === "android" && target.app === "shell" && target.nativeCalls;
@@ -145,6 +158,7 @@ export async function sendCallPush(
     conversationId,
     expires: String(expires),
   };
+  if (native && target.callKeyHash) Object.assign(data, { systemCall: "1", video: String(video) });
   const title = "LogosHome";
   const body = "来电 · Incoming call";
   const ttl = Math.min(25, Math.floor((expires - Date.now()) / 1000));
@@ -205,21 +219,37 @@ export async function sendCallPush(
     ? target.environment === "development"
     : env.CALL_APNS_SANDBOX === "true";
   const host = sandbox ? "api.sandbox.push.apple.com" : "api.push.apple.com";
-  return fetch(`https://${host}/3/device/${target.token}`, {
-    method: "POST",
-    headers: {
-      authorization: "bearer " + jwt,
-      "apns-topic": "app.logoshome." + target.app,
-      "apns-priority": "10",
-      "apns-push-type": "alert",
-      "apns-collapse-id": "lh-" + conversationId.slice(0, 60),
-      "apns-expiration": String(Math.floor(expires / 1000)),
-    },
-    body: JSON.stringify({
-      ...data,
-      aps: { alert: { title, body }, "thread-id": "lh-" + conversationId, sound: "default" },
-    }),
-  });
+  // Never send a cancellation or a silent update over PushKit. CallKit
+  // observes cancellation over the authenticated invitation socket.
+  const push = (voip: boolean) =>
+    fetch(`https://${host}/3/device/${voip ? target.voipToken : target.token}`, {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        authorization: "bearer " + jwt,
+        "apns-topic": "app.logoshome." + target.app + (voip ? ".voip" : ""),
+        "apns-priority": "10",
+        "apns-push-type": voip ? "voip" : "alert",
+        ...(!voip ? { "apns-collapse-id": "lh-" + conversationId.slice(0, 60) } : {}),
+        "apns-expiration": voip ? "0" : String(Math.floor(expires / 1000)),
+      },
+      body: JSON.stringify(
+        voip
+          ? { ...data, video, aps: { "content-available": 1 } }
+          : {
+              ...data,
+              aps: { alert: { title, body }, "thread-id": "lh-" + conversationId, sound: "default" },
+            },
+      ),
+    });
+  if (target.app === "shell" && target.callKeyHash && target.voipToken) {
+    const response = await push(true);
+    if (response.ok || ![400, 403, 410].includes(response.status)) return response;
+    // Only a definite rejection permits a second, ordinary APNs alert.
+    console.warn("VoIP push rejected", response.status);
+    if (Date.now() >= expires) return;
+  }
+  return push(false);
 }
 
 export async function notifyCall(
@@ -227,7 +257,7 @@ export async function notifyCall(
   conversationId: string,
   from: string,
   expires: number,
-  lifecycle?: { signal: AbortSignal; waitUntil: (task: Promise<unknown>) => void },
+  lifecycle?: { video?: boolean; signal: AbortSignal; waitUntil: (task: Promise<unknown>) => void },
 ) {
   const config = pushConfig(env);
   if (!config.web && !config.android && !config.ios) return;
@@ -249,7 +279,7 @@ export async function notifyCall(
       if (!readPrivacy(row.privacy_json)?.notifyCalls) return;
       const target = pushTarget.parse(JSON.parse(row.payload));
       if (!config[target.kind] || lifecycle?.signal.aborted) return;
-      const res = await sendCallPush(env, target, conversationId, expires);
+      const res = await sendCallPush(env, target, conversationId, expires, false, lifecycle?.video);
       // A slow Web Push endpoint must not delay an Android dismissal.
       if (
         res?.ok &&

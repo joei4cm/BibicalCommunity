@@ -6,9 +6,17 @@ patchPermissions("ios");
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const file = (name) => new URL("../ios/App/App/" + name, import.meta.url);
 const delegate = file("AppDelegate.swift");
-const base = readFileSync(delegate, "utf8").split("// AppDelegate.swift is compiled")[0].trimEnd();
+let base = readFileSync(delegate, "utf8").split("// AppDelegate.swift is compiled")[0].trimEnd();
+if (!base.includes("SystemCalls.shared.start()")) {
+  base = base.replace(
+    /didFinishLaunchingWithOptions[^\n]+\{/,
+    "$&\n        SystemCalls.shared.start()",
+  );
+  if (!base.includes("SystemCalls.shared.start()")) throw new Error("Missing iOS launch delegate");
+}
+const calls = readFileSync(new URL("../bridges/SystemCalls.swift", import.meta.url), "utf8");
 const bridge = readFileSync(new URL("../bridges/CallAudio.swift", import.meta.url), "utf8");
-writeFileSync(delegate, base + "\n" + bridge);
+writeFileSync(delegate, base + "\n" + bridge + "\n" + calls);
 const scene = file("Base.lproj/Main.storyboard");
 const xml = readFileSync(scene, "utf8").replace(
   'customClass="CAPBridgeViewController" customModule="Capacitor"',

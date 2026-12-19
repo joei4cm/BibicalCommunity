@@ -1,5 +1,5 @@
 import { callAlertHandler } from "@logoshome/shared";
-import { api, getToken } from "./api";
+import { api, getToken, getApiBase } from "./api";
 import { loadNotifyPrefs, requestNotificationPermission } from "./notify";
 
 export function nativePlatform() {
@@ -14,15 +14,25 @@ async function capabilities() {
   const { plugin } = await callAudio();
   return plugin.available();
 }
+async function prepareCalls(prompt: boolean) {
+  const { plugin } = await (await import("./call-output")).callAudio();
+  try {
+    return (await plugin.prepareCalls?.({ base: getApiBase(), prompt })) ?? {};
+  } catch {
+    return {};
+  }
+}
 function registration(
   kind: "ios" | "android",
   token: string,
   info: Awaited<ReturnType<typeof capabilities>>,
+  system: Awaited<ReturnType<typeof prepareCalls>>,
 ) {
   return JSON.stringify({
     kind,
     app: "shell",
     token,
+    ...system,
     ...(kind === "ios"
       ? { environment: info.environment }
       : { nativeCalls: info.nativeCalls === true }),
@@ -64,6 +74,7 @@ export async function enableAlerts(calls: boolean) {
       visibility: 0,
       vibration: true,
     });
+  const system = await prepareCalls(true);
   let finish!: (token: string) => void;
   const token = new Promise<string>((resolve) => {
     finish = resolve;
@@ -76,7 +87,10 @@ export async function enableAlerts(calls: boolean) {
     const value = await token;
     if (!value || !session || getToken() !== session || !loadNotifyPrefs().notifyCalls)
       return "unavailable";
-    await api(path, { method: "POST", body: registration(kind, value, info) });
+    await api(path, { method: "POST", body: registration(kind, value, info, system) });
+    // A PushKit token can arrive between the system prompt and the first POST.
+    if (kind === "ios" && !system.voipToken && (await prepareCalls(false)).voipToken)
+      await push.register();
     if (kind === "ios" && (await capabilities()).lockScreenDisabled) return "lockScreenDisabled";
     return "granted";
   } finally {
@@ -88,6 +102,10 @@ export async function enableAlerts(calls: boolean) {
 
 export async function disableCallAlerts() {
   await api(path, { method: "DELETE" });
+  if (nativePlatform()) {
+    const { plugin } = await (await import("./call-output")).callAudio();
+    await plugin.disableCalls?.();
+  }
   if (!nativePlatform() && "serviceWorker" in navigator) {
     const reg = await navigator.serviceWorker.getRegistration();
     await (await reg?.pushManager?.getSubscription())?.unsubscribe();
@@ -124,14 +142,29 @@ export function onCallAlert(wake: (id: string) => void) {
                     !loadNotifyPrefs().notifyCalls
                   )
                     return;
+                  const system = await prepareCalls(false);
+                  if (!active || getToken() !== session || !loadNotifyPrefs().notifyCalls) return;
                   await api(path, {
                     method: "PATCH",
-                    body: registration(kind, value, info),
+                    body: registration(kind, value, info, system),
                   });
                 })
                 .catch(() => {});
             }),
           ]);
+          if (kind === "ios") {
+            const { plugin } = await (await import("./call-output")).callAudio();
+            const events = plugin as unknown as {
+              addListener(name: "voipChanged", cb: () => void): Promise<{ remove(): Promise<void> }>;
+            };
+            const rotated = await events
+              .addListener("voipChanged", () => {
+                if (active && getToken() && loadNotifyPrefs().notifyCalls)
+                  void p.register().catch(() => {});
+              })
+              .catch(() => null);
+            if (rotated) subscriptions.push(rotated);
+          }
           // APNs requires registration at each launch. Do not prompt or opt in again.
           if (active && getToken() && loadNotifyPrefs().notifyCalls) {
             void (async () => {

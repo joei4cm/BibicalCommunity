@@ -31,15 +31,21 @@ export function iosPermissions(xml) {
     .filter(([key]) => !xml.includes(`<key>${key}</key>`))
     .map(([key, text]) => `\t<key>${key}</key>\n\t<string>${text}</string>`);
   if (!xml.includes("<key>UIBackgroundModes</key>")) {
-    entries.push("\t<key>UIBackgroundModes</key>\n\t<array><string>audio</string></array>");
+    entries.push(
+      "\t<key>UIBackgroundModes</key>\n\t<array><string>audio</string><string>voip</string></array>",
+    );
   } else {
     xml = xml.replace(/(<key>UIBackgroundModes<\/key>\s*)<array\s*\/>/, "$1<array></array>");
     xml = xml.replace(
       /(<key>UIBackgroundModes<\/key>\s*<array>)([\s\S]*?)<\/array>/,
-      (whole, start, modes) =>
-        modes.includes("<string>audio</string>")
-          ? whole
-          : start + modes + "<string>audio</string></array>",
+      (_, start, modes) =>
+        start +
+        modes +
+        ["audio", "voip"]
+          .filter((mode) => !modes.includes(`<string>${mode}</string>`))
+          .map((mode) => `<string>${mode}</string>`)
+          .join("") +
+        "</array>",
     );
   }
   if (!entries.length) return xml;
