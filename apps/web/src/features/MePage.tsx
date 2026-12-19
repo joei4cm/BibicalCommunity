@@ -1,6 +1,6 @@
 import { InstallLinks } from "../components/InstallLinks";
 import { SectionHeader } from "../components/SectionHeader";
-import {enableAlerts,disableCallAlerts} from "../lib/call-alerts";
+import {enableAlerts,disableCallAlerts,openCallSettings} from "../lib/call-alerts";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -108,6 +108,7 @@ export function MePage() {
   const [legalName, setLegalName] = useState("");
   const [privacy, setPrivacy] = useState<PrivacySettings>(DEFAULT_PRIVACY);
   const [profile, setProfile] = useState<MeProfile | null>(null);
+  const [showCallSettings, setShowCallSettings] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [pendingWipes, setPendingWipes] = useState<PendingWipe[]>([]);
   const [keyBusy, setKeyBusy] = useState(false);
@@ -771,11 +772,14 @@ export function MePage() {
               data-testid="me-enable-notifications"
               onClick={() => {
                 void enableAlerts(privacy.notifyCalls).then((perm) => {
+                  setShowCallSettings(perm === "fullScreenDisabled");
                   setMsg(
                     perm === "granted"
                       ? t("me.notifyEnabled")
                       : perm === "denied"
                         ? t("me.notifyDenied")
+                        : perm === "fullScreenDisabled" ? t("me.fullScreenDisabled")
+                        : perm === "lockScreenDisabled" ? t("me.lockScreenDisabled")
                         : perm === "unavailable" ? t("me.pushUnavailable") : t("me.notifyUnsupported"),
                   );
                 }).catch(()=>setMsg(t("me.pushUnavailable")));
@@ -783,6 +787,11 @@ export function MePage() {
             >
               {t("me.enableNotifications")}
             </button>
+            {showCallSettings && privacy.notifyCalls && (
+              <button type="button" className="btn ghost" onClick={() => {
+                void openCallSettings().catch(() => setMsg(t("me.pushUnavailable")));
+              }}>{t("me.callSettings")}</button>
+            )}
             <label className="check-row">
               <input
                 type="checkbox"

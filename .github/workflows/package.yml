@@ -171,24 +171,23 @@ jobs:
       - name: Install Capacitor shell
         working-directory: apps/native
         run: npm ci
+      - name: Verify incoming call ordering
+        working-directory: apps/native
+        run: |
+          javac -d "$RUNNER_TEMP" bridges/CallNotice.java tests/CallNoticeTest.java
+          java -ea -cp "$RUNNER_TEMP" app.logoshome.shell.CallNoticeTest
       - name: Generate Android project and verify shell
+        env:
+          FCM_ANDROID_CONFIG: ${{ github.event_name != 'pull_request' && secrets.FCM_ANDROID_CONFIG || '' }}
+          REQUIRE_CALL_PUSH: ${{ github.event_name != 'pull_request' && vars.REQUIRE_CALL_PUSH || 'false' }}
         working-directory: apps/native
         run: |
           npm run sync:android
           chmod +x android/gradlew
           test -s android/app/src/main/assets/public/corpus/cuvs-v1.pack
-      - name: Configure Firebase on trusted builds only
-        if: github.event_name != 'pull_request'
-        env:
-          FCM_ANDROID_CONFIG: ${{ secrets.FCM_ANDROID_CONFIG }}
-        working-directory: apps/native
-        run: |
-          if [ -n "$FCM_ANDROID_CONFIG" ]; then
-            printf '%s' "$FCM_ANDROID_CONFIG" > android/app/google-services.json
-          fi
       - name: Assemble Android release APK and unsigned release bundle
         working-directory: apps/native/android
-        run: ./gradlew assembleRelease bundleRelease --no-daemon
+        run: ./gradlew testDebugUnitTest assembleRelease bundleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: android-unsigned-bundle
@@ -303,6 +302,23 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Verify APNs settings for the device archive
+        working-directory: apps/native
+        env:
+          CALL_APNS_ENV: ${{ vars.CALL_APNS_ENV }}
+          REQUIRE_CALL_PUSH: ${{ github.event_name != 'pull_request' && vars.REQUIRE_CALL_PUSH || 'false' }}
+        run: |
+          if [[ "$REQUIRE_CALL_PUSH" == true && -z "$CALL_APNS_ENV" ]]; then
+            echo "::error::Missing CALL_APNS_ENV for iOS"
+            exit 1
+          fi
+          npm run patch:ios
+          if [[ -n "$CALL_APNS_ENV" ]]; then
+            test "$(plutil -extract aps-environment raw ios/App/App/App.entitlements)" = "$CALL_APNS_ENV"
+            test "$(plutil -extract LogosHomeAPNSEnvironment raw ios/App/App/Info.plist)" = "$CALL_APNS_ENV"
+          else
+            echo "::warning::No APNs environment. iOS background push disabled."
+          fi
       - name: Compile unsigned physical-device archive
         working-directory: apps/native/ios/App
         run: |

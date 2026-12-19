@@ -75,11 +75,11 @@ export function ChatAttachment({
     <div ref={holder}>
       {failed ? (
         <button className="btn ghost" type="button" onClick={() => setAttempt((n) => n + 1)}>
-          {name} · {t("chat.retryAttachment")}
+          {payload.voice ? t("chat.voice") : name} · {t("chat.retryAttachment")}
         </button>
       ) : !url ? (
         <span className="muted">
-          {name} · {t("common.loading")}
+          {payload.voice ? t("chat.voice") : name} · {t("common.loading")}
         </span>
       ) : mime.startsWith("image/") ? (
         <img className="chat-media-image" src={url} alt={name} onLoad={onResize} />

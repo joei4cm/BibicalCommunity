@@ -235,8 +235,9 @@ export async function startCallSession(opts: {
       if (pc.signalingState !== "have-local-offer") return;
       await handleRemoteAnswer(pc, { type: "answer", sdp: msg.sdp });
       if (gotRemoteAnswer && msg.type === "answer") quality.negotiated();
-      gotRemoteAnswer = true;
       if (pc.connectionState === "connected") recovery.stop();
+      else if (!gotRemoteAnswer && role === "caller" && !closed) recovery.watchInitial();
+      gotRemoteAnswer = true;
       await flushPendingIce();
       opts.onNote?.(msg.type === "screen-answer" ? "got-screen-answer" : "got-remote-answer");
     } else if (msg.type === "ice") {

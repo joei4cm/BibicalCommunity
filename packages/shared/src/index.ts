@@ -20,3 +20,4 @@ export function t(locale: LocaleCode, key: string): string {
 export * from "./voice-message.js";
 export * from "./chat-payload.js";
 export * from "./call-link.js";
+export * from "./call-alert.js";

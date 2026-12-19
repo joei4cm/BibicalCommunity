@@ -1,0 +1,196 @@
+// Playwright fixture for the Capacitor boundary. Network, signaling, and WebRTC
+// remain real. Only OS push callbacks and physical audio devices are simulated.
+import assert from "node:assert/strict";
+import { id } from "./local-chat-pair.mjs";
+
+export async function installBridge(page, platform) {
+  await page.route("**/v1/calls/push", (r) =>
+    r.fulfill({
+      json: r.request().method() === "GET" ? { [platform]: true, registered: false } : { ok: true },
+    }),
+  );
+  await page.addInitScript((platform) => {
+    localStorage.setItem("lh.apiBase", location.origin);
+    if (platform === "android") window.androidBridge = {};
+    else window.webkit = { messageHandlers: { bridge: {} } };
+    const handlers = new Map();
+    let nextId = 0;
+    const state = (window.shell = {
+      resets: 0,
+      removed: 0,
+      output: "external",
+      listeners: [],
+      emit: (name, data) => {
+        for (const { eventName, cb } of handlers.values()) if (name === eventName) cb(data);
+      },
+    });
+    const header = (name, methods) => ({
+      name,
+      methods: [
+        ...methods.map((name) => ({ name, rtype: "promise" })),
+        { name: "addListener", rtype: "callback" },
+        { name: "removeListener", rtype: "callback" },
+      ],
+    });
+    window.Capacitor = {
+      getPlatform: () => platform,
+      PluginHeaders: [
+        header("CallAudio", [
+          "prepareCalls",
+          "disableCalls",
+          "callSettings",
+          "available",
+          "route",
+          "current",
+          "reset",
+        ]),
+        header("PushNotifications", [
+          "getDeliveredNotifications",
+          "removeDeliveredNotifications",
+          "requestPermissions",
+          "register",
+          "createChannel",
+        ]),
+      ],
+      nativeCallback(_, method, { eventName, callbackId }, cb) {
+        if (method === "removeListener") return handlers.delete(callbackId);
+        handlers.set(++nextId, { eventName, cb });
+        return nextId;
+      },
+      async nativePromise(_, method, options) {
+        if (method === "prepareCalls")
+          return {
+            callKeyHash: "c".repeat(64),
+            ...(platform === "ios" ? { voipToken: "d".repeat(64) } : {}),
+          };
+        if (method === "available")
+          return {
+            push: true,
+            blocked: state.blocked,
+            fullScreen: !state.lockScreenDisabled,
+            lockScreenDisabled: state.lockScreenDisabled,
+            ...(platform === "ios" ? { environment: "development" } : { nativeCalls: true }),
+          };
+        if (method === "requestPermissions") return { receive: "granted" };
+        if (method === "createChannel") state.channel = options;
+        if (method === "register") state.emit("registration", { value: "a".repeat(64) });
+        if (method === "route") {
+          const output = options.speaker ? "speaker" : "earpiece";
+          if (options.automatic) state.output = output;
+          else if (!state.refuse)
+            setTimeout(() => {
+              state.output = output;
+            }, 45);
+        }
+        if (method === "reset") state.resets++;
+        if (method === "getDeliveredNotifications") {
+          const data = { kind: "incoming-call", conversationId: state.room };
+          return {
+            notifications: [
+              platform === "android" ? { id: 1, tag: "lh-call-" + state.room } : { id: "1", data },
+              { id: 2, tag: "other" },
+            ],
+          };
+        }
+        if (method === "removeDeliveredNotifications") {
+          state.removed += options.notifications.length;
+        }
+        return { output: state.output };
+      },
+    };
+  }, platform);
+}
+
+export async function suspendListener(page) {
+  await page.waitForFunction(() => window.shell.listeners.some((ws) => ws.readyState === 1));
+  await page.evaluate(() => {
+    const s = window.shell;
+    s.suspended = true;
+    for (const ws of s.listeners) ws.close();
+    s.removed = 0;
+    s.resets = 0;
+  });
+}
+
+export async function deliverAlert(page) {
+  await page.evaluate(() => {
+    const s = window.shell;
+    s.suspended = false;
+    const data = { kind: "incoming-call", conversationId: s.room, expires: String(Date.now() + 20000) };
+    const tap = (data, actionId = "tap") =>
+      s.emit("pushNotificationActionPerformed", { actionId, notification: { data } });
+    tap({ ...data, expires: "1" });
+    tap(data, "dismiss");
+    s.deliver = () => {
+      tap(data);
+      tap(data);
+    };
+  });
+  await page.waitForTimeout(100);
+  assert.equal(await id(page, "call-accept").count(), 0);
+  await page.evaluate(() => window.shell.deliver());
+  await id(page, "call-accept").waitFor();
+  assert.ok(await page.evaluate(() => window.inputs.every((t) => t.readyState === "ended")));
+}
+
+export async function verifyRoutes(page, video) {
+  const button = id(page, "call-output");
+  const pressed = async (expected) =>
+    page.waitForFunction((value) => {
+      const button = document.querySelector('[data-testid="call-output"]');
+      return button && !button.disabled && button.getAttribute("aria-pressed") === String(value);
+    }, expected);
+  await pressed(video);
+  await button.tap();
+  await pressed(!video);
+  await page.evaluate(() => (window.shell.refuse = true));
+  await button.tap();
+  await page.locator(".call-note[role=alert]").waitFor();
+  await pressed(!video);
+  await page.evaluate(() => (window.shell.refuse = false));
+  await button.tap();
+  await pressed(video);
+  await page.evaluate(() => window.shell.emit("routeChanged", { output: "external" }));
+  await pressed(false);
+  await button.getByText("音频输出").waitFor();
+}
+
+export async function verifyRegistration(page) {
+  const post = page.waitForRequest((r) => r.url().endsWith("/v1/calls/push") && r.method() === "POST");
+  const permission = await page.evaluate(async () => {
+    const { enableAlerts } = await import("/src/lib/call-alerts.ts");
+    return enableAlerts(true);
+  });
+  assert.equal(permission, "granted");
+  if (await page.evaluate(() => window.Capacitor.getPlatform() === "android")) {
+    const channel = await page.evaluate(() => window.shell.channel);
+    assert.equal(channel.id, "incoming-calls");
+    assert.equal(channel.importance, 4);
+    assert.equal(channel.visibility, 0);
+  }
+  const renewed = page.waitForRequest(
+    (r) =>
+      r.url().endsWith("/v1/calls/push") &&
+      r.method() === "PATCH" &&
+      r.postDataJSON().token === "b".repeat(64),
+  );
+  await page.evaluate(() => window.shell.emit("registration", { value: "b".repeat(64) }));
+  for (const request of [await post, await renewed]) {
+    const registration = request.postDataJSON();
+    assert.equal(registration.callKeyHash, "c".repeat(64));
+    if (registration.kind === "ios") {
+      assert.equal(registration.environment, "development");
+      assert.equal(registration.voipToken, "d".repeat(64));
+    } else assert.equal(registration.nativeCalls, true);
+  }
+  const result = await page.evaluate(async () => {
+    const { enableAlerts } = await import("/src/lib/call-alerts.ts");
+    window.shell.blocked = true;
+    const denied = await enableAlerts(true);
+    window.shell.blocked = false;
+    window.shell.lockScreenDisabled = true;
+    return [denied, await enableAlerts(true), window.Capacitor.getPlatform()];
+  });
+  assert.equal(result[0], "denied");
+  assert.equal(result[1], result[2] === "ios" ? "lockScreenDisabled" : "fullScreenDisabled");
+}

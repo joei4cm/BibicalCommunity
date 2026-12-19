@@ -37,7 +37,7 @@ jobs:
           bash scripts/smoke-translation-resolve.sh
       - name: API, Bible, web, mobile and shell tests
         run: |
-          pnpm --filter @logoshome/bible --filter @logoshome/api --filter @logoshome/mobile --filter @logoshome/web test
+          pnpm --filter @logoshome/shared --filter @logoshome/bible --filter @logoshome/api --filter @logoshome/mobile --filter @logoshome/web test
           node --test apps/desktop/routes.test.cjs apps/native/scripts/*.test.mjs
       - run: pnpm --filter @logoshome/web build
       - name: Production service worker call notification
@@ -55,6 +55,19 @@ jobs:
           curl -fsS --retry 20 --retry-delay 2 --retry-all-errors http://localhost:5173/health
           CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-reading-local.mjs
           CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-navigation-local.mjs
+      - name: Native call answer and multi-device dismissal with local D1
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          # Local signaling only. This placeholder cannot sign an APNs request.
+          pnpm --filter @logoshome/api exec wrangler dev --local --port 8793 \
+            --var 'TURN_URIS:["turn:127.0.0.1:3478"]' --var 'CALL_APNS_TEAM:local' \
+            --var 'CALL_APNS_KEY_ID:local' --var 'CALL_APNS_KEY:-----BEGIN PRIVATE KEY-----' \
+            > "$RUNNER_TEMP/native-worker.log" 2>&1 &
+          worker=$!
+          trap 'kill "$worker" || true' EXIT
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors http://127.0.0.1:8793/health
+          node apps/api/scripts/check-native-answer.mjs
       - name: Compile Expo Android and iOS Hermes bundles
         working-directory: apps/mobile
         env:

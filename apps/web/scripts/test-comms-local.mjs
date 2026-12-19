@@ -129,7 +129,7 @@ try {
   assert.equal(await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await box.fill("我的草稿");
   await id(a, "chat-back-list").click();
-  await a.getByText("[草稿] 未发送").waitFor();
+  await a.locator(".convo-row-preview").filter({ hasText: "草稿 · 我的草稿" }).waitFor();
   assert.equal(await id(a, "chat-convo-badge").count(), 0);
   await id(a, "chat-search").fill("不存在的昵称");
   await a.getByText("清空搜索").click();
@@ -158,6 +158,11 @@ try {
     el.scrollTop = 0;
   });
   await a.getByText("回到最新消息").waitFor();
+  await b.getByText(/平安 44/).first().waitFor();
+  await id(b, "chat-composer").fill("新消息提示");
+  await id(b, "chat-composer").press("Enter");
+  await a.locator(".jump-latest b", {hasText:/^1$/}).waitFor();
+  assert.ok(await log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight > 96));
   await id(a, "chat-back-list").click();
   await a.locator(".convo-row").filter({ hasText: "小溪" }).click();
   await a.getByText("回到最新消息").click();

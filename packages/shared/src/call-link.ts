@@ -144,27 +144,36 @@ export function iceRecovery(restart: () => Promise<void>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let attempts = 0;
   let recovering = false;
+  let generation = 0;
   function stop() {
+    generation++;
     clearTimeout(timer);
     attempts = 0;
     recovering = false;
+  }
+  // A blocked TURN path can finish gathering with no candidates. Some engines
+  // stay in "new" forever, without emitting a disconnected or failed event.
+  function watchInitial() {
+    if (!recovering) timer = setTimeout(() => schedule("stalled"), 6000);
   }
   function schedule(reason: string) {
     if (reason === "connected") return stop();
     if (recovering && reason !== "resume") return;
     stop();
     recovering = true;
+    const epoch = generation;
     const run = async () => {
       try {
         await restart();
       } catch {
         /* retry an interrupted negotiation */
       }
-      if (recovering && ++attempts < 4) timer = setTimeout(run, 5000);
+      if (epoch !== generation) return;
+      if (++attempts < 4) timer = setTimeout(run, 5000);
     };
     timer = setTimeout(run, reason === "disconnected" ? 1800 : 200);
   }
-  return { schedule, stop };
+  return { schedule, watchInitial, stop };
 }
 
 // During recovery leave capacity for voice. Re-read the current transaction

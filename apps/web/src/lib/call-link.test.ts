@@ -80,3 +80,24 @@ test("temporary video limits restore the previous settings without enabling a di
     scaleResolutionDownBy: 1,
   });
 });
+
+test("a stalled initial ICE exchange restarts once, but never after connect or hangup", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let attempts = 0;
+  const recovery = iceRecovery(async () => {
+    attempts++;
+  });
+  recovery.watchInitial();
+  t.mock.timers.tick(5900);
+  recovery.stop();
+  t.mock.timers.tick(7000);
+  assert.equal(attempts, 0);
+  recovery.watchInitial();
+  t.mock.timers.tick(6000);
+  t.mock.timers.tick(200);
+  assert.equal(attempts, 1);
+  recovery.stop();
+  await Promise.resolve();
+  t.mock.timers.tick(20000);
+  assert.equal(attempts, 1);
+});

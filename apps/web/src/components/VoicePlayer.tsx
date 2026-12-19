@@ -1,7 +1,14 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { VoiceNote } from "../lib/voice-message";
 import { formatCallDuration } from "../lib/call-duration";
+
+// Keep a single speed across voice notes for this listening session.
+let playbackRate = 1;
+function subscribe(listener: () => void) {
+  window.addEventListener("lh:voice-speed", listener);
+  return () => window.removeEventListener("lh:voice-speed", listener);
+}
 
 export function Waveform({ bars, progress = 1 }: { bars: number[]; progress?: number }) {
   return (
@@ -20,7 +27,11 @@ export function VoicePlayer({ src, voice }: { src: string; voice: VoiceNote }) {
   const ref = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
-  const [speed, setSpeed] = useState(1);
+  const speed = useSyncExternalStore(subscribe, () => playbackRate);
+  const [seeking, setSeeking] = useState(false);
+  useEffect(() => {
+    if (ref.current) ref.current.playbackRate = speed;
+  }, [speed]);
   const [failed, setFailed] = useState(false);
   const length = voice.durationMs / 1000;
   useEffect(() => {
@@ -41,6 +52,7 @@ export function VoicePlayer({ src, voice }: { src: string; voice: VoiceNote }) {
       return;
     }
     window.dispatchEvent(new Event("lh:voice-start"));
+    if (failed) el.load();
     el.playbackRate = speed;
     setFailed(false);
     void el.play().catch((err) => {
@@ -55,7 +67,9 @@ export function VoicePlayer({ src, voice }: { src: string; voice: VoiceNote }) {
         preload="metadata"
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
-        onTimeUpdate={(e) => setPosition(e.currentTarget.currentTime)}
+        onTimeUpdate={(e) => {
+          if (!seeking && !e.currentTarget.ended) setPosition(e.currentTarget.currentTime);
+        }}
         onEnded={() => {
           setPlaying(false);
           setPosition(0);
@@ -81,6 +95,11 @@ export function VoicePlayer({ src, voice }: { src: string; voice: VoiceNote }) {
           max={length}
           step={0.05}
           aria-label={t("chat.voiceSeek")}
+          aria-valuetext={formatCallDuration(position) + " / " + formatCallDuration(Math.ceil(length))}
+          onPointerDown={() => setSeeking(true)}
+          onPointerUp={() => setSeeking(false)}
+          onPointerCancel={() => setSeeking(false)}
+          onBlur={() => setSeeking(false)}
           value={Math.min(position, length)}
           onChange={(e) => {
             const value = e.target.valueAsNumber;
@@ -98,9 +117,8 @@ export function VoicePlayer({ src, voice }: { src: string; voice: VoiceNote }) {
         className="voice-speed"
         aria-label={t("chat.voiceSpeed") + " " + speed + "×"}
         onClick={() => {
-          const next = speed === 2 ? 1 : speed + 0.5;
-          ref.current!.playbackRate = next;
-          setSpeed(next);
+          playbackRate = speed === 2 ? 1 : speed + 0.5;
+          window.dispatchEvent(new Event("lh:voice-speed"));
         }}
       >
         {speed}×

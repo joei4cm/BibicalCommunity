@@ -1,5 +1,6 @@
+import { useCallPreview } from "../hooks/useCallPreview";
 import { outputControl } from "../lib/call-output";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatCallDuration } from "../lib/call-duration";
 import { Icon, IconPhoneAccept, IconPhoneHangup, IconVideo, IconVideoOff } from "./icons";
@@ -63,7 +64,9 @@ export function CallOverlay({
     setRouteBusy(false);
     setRouteError(false);
     setRoute(null);
-    void outputControl(audio, video)
+    void outputControl(audio, video, (actual) => {
+      if (active) setRoute(actual);
+    })
       .then(async (controller) => {
         if (!active || !controller) return;
         output.current = controller;
@@ -105,40 +108,59 @@ export function CallOverlay({
 
   const dialog = useRef<HTMLDialogElement>(null);
   const [hasVideo, setHasVideo] = useState(false);
-  useEffect(() => {
-    if (!open) return;
+  const [minimized, setMinimized] = useState(false);
+  const sizeTouch = useRef(false);
+  const preview = useCallPreview();
+  const canMinimize = phase === "connecting" || phase === "connected";
+  const compact = minimized && canMinimize && !needsAudioUnlock;
+  useLayoutEffect(() => {
+    if (!open) {
+      setMinimized(false);
+      return;
+    }
+    // Keep the same audio/video elements and streams when leaving modal mode.
     const el = dialog.current!;
-    el.showModal();
+    if (compact) el.show();
+    else {
+      el.showModal();
+      el.focus({ preventScroll: true });
+    }
     return () => el.close();
-  }, [open]);
-  // Keep audio independent from the video element. Switching cameras or a
-  // muted video track must never interrupt the remote voice.
+  }, [open, compact]);
+  // Track identity survives a replacement MediaStream on renegotiation.
+  // Keep camera changes from restarting remote audio on mobile browsers.
+  const audioTrack = remoteStream?.getAudioTracks()[0];
+  const videoTrack = remoteStream?.getVideoTracks()[0];
   useEffect(() => {
     const audio = remoteAudioRef.current;
-    const display = remoteRef.current;
-    if (!audio || !display) return;
-    let active = true;
     setNeedsAudioUnlock(false);
-    setHasVideo(false);
-    if (remoteStream) {
-      audio.srcObject = remoteStream;
-      display.srcObject = remoteStream;
-      void audio.play().catch(() => {
-        if (active) setNeedsAudioUnlock(true);
-      });
-      void display.play().catch(() => {});
-    }
-    const track = remoteStream?.getVideoTracks()[0];
-    const update = () => setHasVideo(!!track && !track.muted && track.readyState === "live");
-    update();
-    for (const event of ["mute", "unmute", "ended"]) track?.addEventListener(event, update);
+    if (!audio || !audioTrack) return;
+    let active = true;
+    audio.srcObject = new MediaStream([audioTrack]);
+    void audio.play().catch(() => {
+      if (active) setNeedsAudioUnlock(true);
+    });
     return () => {
       active = false;
-      for (const event of ["mute", "unmute", "ended"]) track?.removeEventListener(event, update);
-      display.srcObject = null;
       audio.srcObject = null;
     };
-  }, [remoteStream, open]);
+  }, [audioTrack, open]);
+  useEffect(() => {
+    const display = remoteRef.current;
+    setHasVideo(false);
+    if (!display || !videoTrack) return;
+    const update = () =>
+      setHasVideo(display.readyState >= 2 && !videoTrack.muted && videoTrack.readyState === "live");
+    display.addEventListener("playing", update);
+    for (const event of ["mute", "unmute", "ended"]) videoTrack.addEventListener(event, update);
+    display.srcObject = new MediaStream([videoTrack]);
+    void display.play().catch(() => {});
+    return () => {
+      display.removeEventListener("playing", update);
+      for (const event of ["mute", "unmute", "ended"]) videoTrack.removeEventListener(event, update);
+      display.srcObject = null;
+    };
+  }, [videoTrack, open]);
   useEffect(() => {
     const local = localRef.current;
     if (!local) return;
@@ -176,28 +198,68 @@ export function CallOverlay({
   return (
     <dialog
       ref={dialog}
-      className="call-overlay"
+      className={"call-overlay" + (compact ? " call-compact" : "")}
       data-testid="call-overlay"
       aria-label={peerLabel}
       onCancel={(e) => {
         e.preventDefault();
-        if (incoming) onHangup();
+        if (canMinimize) setMinimized(true);
       }}
     >
       <div className="call-overlay-bg" aria-hidden />
       <div className={"call-overlay-body" + (hasVideo ? " has-video" : "")}>
+        {canMinimize && (
+          <button
+            type="button"
+            className="call-size"
+            data-testid="call-size"
+            aria-label={t(compact ? "chat.returnCall" : "chat.collapseCall")}
+            onPointerDown={(e) => {
+              sizeTouch.current = e.pointerType === "touch";
+            }}
+            onPointerUp={(e) => {
+              // Chromium can suppress the first click after a fast preview drag.
+              if (
+                e.pointerType === "touch" &&
+                e.isPrimary &&
+                e.currentTarget.contains(document.elementFromPoint(e.clientX, e.clientY))
+              )
+                setMinimized(!compact);
+            }}
+            onClick={(e) => {
+              if (!sizeTouch.current || !e.detail) setMinimized(!compact);
+            }}
+          >
+            <Icon name={compact ? "up" : "down"} />
+            {compact && (
+              <span>
+                <strong>{peerLabel}</strong>
+                <small>
+                  {micMuted ? t("chat.mutedMic") : kind} ·{" "}
+                  {note || (connectedAt ? formatCallDuration(elapsedSec) : status)}
+                </small>
+              </span>
+            )}
+          </button>
+        )}
         <audio ref={remoteAudioRef} className="call-remote-audio" autoPlay playsInline />
         <video ref={remoteRef} className="call-remote" autoPlay playsInline muted />
         <video
           ref={localRef}
+          {...preview.handlers}
+          tabIndex={cameraOn && !compact ? 0 : -1}
+          role="button"
+          aria-label={t("chat.movePreview")}
+          data-left={preview.corner.left}
+          data-top={preview.corner.top}
           data-testid="call-self"
           className={"call-local " + facing}
-          hidden={!cameraOn}
+          hidden={!cameraOn || compact}
           autoPlay
           playsInline
           muted
         />
-        <div className="call-info">
+        <div className="call-info" hidden={compact}>
           {!hasVideo && (
             <div className="call-peer-avatar" aria-hidden>
               {Array.from(peerLabel || "?")[0]}
@@ -212,6 +274,12 @@ export function CallOverlay({
             <time className="call-timer" data-testid="call-timer">
               {formatCallDuration(elapsedSec)}
             </time>
+          )}
+          {micMuted && (
+            <span className="call-muted">
+              <Icon name="micOff" />
+              {t("chat.mutedMic")}
+            </span>
           )}
           {routeError && mediaReady && (
             <p role="alert" className="call-note">
@@ -242,13 +310,14 @@ export function CallOverlay({
               className={"call-btn" + (micMuted ? " active" : "")}
               onClick={onToggleMic}
               aria-pressed={micMuted}
+              aria-label={t(micMuted ? "chat.callUnmute" : "chat.callMute")}
               data-testid="call-mute"
             >
               <Icon name={micMuted ? "micOff" : "mic"} />
               <span>{t(micMuted ? "chat.callUnmute" : "chat.callMute")}</span>
             </button>
           )}
-          {!incoming && mediaReady && route && (
+          {!compact && !incoming && mediaReady && route && (
             <button
               type="button"
               className={"call-btn" + (route === "speaker" ? " active" : "")}
@@ -288,6 +357,7 @@ export function CallOverlay({
               <button
                 type="button"
                 data-testid="call-camera"
+                aria-label={t(cameraOn ? "chat.cameraOff" : "chat.cameraOn")}
                 disabled={switching}
                 className={"call-btn" + (cameraOn ? "" : " active")}
                 onClick={onToggleVideo}
@@ -296,21 +366,24 @@ export function CallOverlay({
                 {cameraOn ? <IconVideo /> : <IconVideoOff />}
                 <span>{t(cameraOn ? "chat.cameraOff" : "chat.cameraOn")}</span>
               </button>
-              <button
-                type="button"
-                data-testid="call-flip"
-                disabled={switching || !cameraOn}
-                className="call-btn"
-                onClick={onFlipCamera}
-              >
-                <Icon name="flip" />
-                <span>{t("chat.flipCamera")}</span>
-              </button>
+              {!compact && (
+                <button
+                  type="button"
+                  data-testid="call-flip"
+                  disabled={switching || !cameraOn}
+                  className="call-btn"
+                  onClick={onFlipCamera}
+                >
+                  <Icon name="flip" />
+                  <span>{t("chat.flipCamera")}</span>
+                </button>
+              )}
             </>
           )}
           <button
             type="button"
             className="call-btn hangup"
+            aria-label={endLabel}
             onClick={onHangup}
             data-testid="call-hangup"
           >

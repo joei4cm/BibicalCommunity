@@ -430,6 +430,290 @@
     gap: 0.32rem;
   }
   .im-thread .im-thread-peer .im-avatar {
-    display: none;
+    width: 28px;
+    height: 28px;
+    font-size: 0.85rem;
+  }
+}
+
+/* The recording strip replaces the composer in place. */
+.voice-recorder:not(.idle) {
+  position: relative;
+  min-height: 46px;
+}
+.voice-recorder .voice-main,
+.voice-player .voice-play {
+  width: 44px;
+  height: 44px;
+}
+.voice-recorder .voice-discard {
+  color: var(--lh-danger);
+}
+.voice-recorder .voice-pause {
+  background: var(--lh-accent-soft);
+  color: var(--lh-accent);
+  width: 40px;
+  height: 40px;
+}
+.voice-recorder.paused .voice-dot {
+  background: var(--lh-ink-muted);
+  box-shadow: none;
+}
+.voice-recorder.paused .voice-pause {
+  color: var(--lh-on-accent);
+  background: var(--lh-accent);
+}
+.voice-recorder .voice-lock {
+  position: absolute;
+  bottom: calc(100% + 1rem);
+  right: 0.1rem;
+  border-radius: 2rem;
+  display: grid;
+  justify-items: center;
+  padding: 0.55rem;
+  background: var(--surface);
+  color: var(--lh-accent);
+  box-shadow: var(--lh-shadow);
+  pointer-events: none;
+}
+.voice-lock .ui-icon {
+  width: 1.3rem;
+}
+.voice-track input[type="range"] {
+  cursor: ew-resize;
+}
+.voice-track .voice-wave + input[type="range"] {
+  height: 100%;
+}
+.voice-track time {
+  white-space: nowrap;
+  font-size: 0.72rem;
+}
+.voice-track .voice-wave i {
+  min-width: 1px;
+}
+.voice-player .voice-speed {
+  height: 38px;
+}
+.voice-player .voice-track {
+  min-height: 42px;
+  align-content: center;
+}
+.voice-player .voice-track:has(input:active) .voice-wave {
+  transform: scaleY(1.18);
+}
+.voice-live time {
+  font-weight: 600;
+}
+.voice-live .voice-wave {
+  color: var(--lh-accent);
+}
+.voice-recorder .voice-live {
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .voice-recorder.recording .voice-dot {
+    animation: recording-dot 1s ease-in-out infinite alternate;
+  }
+  @keyframes recording-dot {
+    from {
+      opacity: 0.6;
+    }
+    to {
+      opacity: 1;
+      box-shadow: 0 0 0 6px #d3424a24;
+    }
+  }
+}
+@media (max-width: 365px) {
+  .voice-player .voice-track .voice-wave {
+    gap: 1px;
+  }
+  .voice-player .voice-track time {
+    font-size: 0.68rem;
+  }
+}
+
+.call-size {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  background: #0a232f75;
+  color: white;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+.call-size .ui-icon {
+  color: inherit;
+  margin: 0 auto;
+  flex: none;
+}
+.call-overlay:not(.call-compact) .call-size {
+  position: absolute;
+  left: max(1rem, env(safe-area-inset-left));
+  top: max(1rem, env(safe-area-inset-top));
+  width: 44px;
+  height: 44px;
+  z-index: 1;
+}
+.call-overlay:not(.call-compact) .has-video .call-info {
+  max-width: min(64%, 24rem);
+}
+.call-overlay .call-local {
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 2;
+}
+.call-overlay .call-local:active {
+  cursor: grabbing;
+}
+.call-overlay .call-local[data-left="true"] {
+  left: 1rem;
+  right: auto;
+}
+.call-overlay .call-local[data-top="true"] {
+  bottom: auto;
+  top: max(5rem, calc(env(safe-area-inset-top) + 3.8rem));
+}
+.call-muted {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+  gap: 0.4rem;
+  padding: 0.35rem 0.75rem;
+  margin: 0.5rem auto;
+  border-radius: 2rem;
+  background: #0b2129ab;
+  font-size: 0.85rem;
+}
+.call-muted .ui-icon {
+  margin: 0;
+  color: white;
+  width: 1rem;
+}
+.call-overlay .call-btn:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 1px;
+  border-radius: 14px;
+}
+.call-overlay .call-actions button span {
+  overflow-wrap: anywhere;
+}
+.call-overlay .call-peer-name {
+  max-width: 100%;
+}
+.call-overlay .call-info {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.call-overlay .call-actions {
+  flex: none;
+}
+.call-overlay .has-video .call-peer-name {
+  font-size: 1.18rem;
+}
+.call-overlay .has-video .call-status {
+  font-size: 0.85rem;
+}
+.call-overlay.call-compact {
+  position: fixed;
+  top: 0;
+  bottom: auto;
+  z-index: 175;
+  height: calc(56px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  background: #125953;
+}
+.call-compact .call-overlay-body {
+  flex-direction: row;
+  padding: 0 0.6rem;
+  gap: 0.35rem;
+}
+.call-compact .call-overlay-bg,
+.call-compact .has-video::before {
+  display: none;
+}
+.call-compact .call-remote {
+  width: 0;
+  height: 0;
+}
+.call-compact .has-video .call-remote {
+  position: static;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  order: -1;
+}
+.call-compact .call-size {
+  flex: 1;
+  background: transparent;
+  border-radius: 10px;
+  min-width: 0;
+  min-height: 46px;
+  padding-inline: 0.35rem;
+}
+.call-compact .call-size .ui-icon {
+  margin: 0;
+}
+.call-compact .call-size span {
+  min-width: 0;
+}
+.call-compact .call-size :is(strong, small) {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.call-compact .call-size small {
+  color: #d8f4ed;
+  font-variant-numeric: tabular-nums;
+}
+.call-compact .call-actions {
+  width: auto;
+  margin: 0;
+  gap: 0.45rem;
+}
+.call-compact .call-btn span {
+  display: none;
+}
+.call-compact .call-btn {
+  display: block;
+  flex: none;
+}
+.call-compact .call-actions .ui-icon {
+  width: 44px;
+  height: 44px;
+  padding: 11px;
+}
+#root:has(.call-compact) .app-shell {
+  margin-top: 56px;
+  height: calc(100% - 56px);
+  min-height: 0;
+}
+@media (max-width: 899px) {
+  #root:has(.call-compact) .im-shell.is-thread {
+    top: calc(var(--thread-top, 0px) + 56px + env(safe-area-inset-top));
+    height: calc(var(--thread-height, 100dvh) - 56px - env(safe-area-inset-top));
+  }
+  #root:has(.call-compact) .im-thread .im-thread-bar {
+    padding-top: 0.36rem;
+  }
+}
+@media (max-height: 540px) {
+  .call-overlay .call-local[data-top="false"] {
+    top: auto;
+    bottom: calc(6.7rem + var(--safe-bottom));
+  }
+  .call-overlay .call-info {
+    max-width: 60%;
+    padding-block: 0.15rem;
   }
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPair, exportPKCS8 } from "jose";
-import { pushTarget, sendCallPush, trustedPushEndpoint, notifyCall } from "./call-push.ts";
+import { pushConfig, pushTarget, sendCallPush, trustedPushEndpoint, notifyCall } from "./call-push.ts";
 import type { Env } from "../env";
 
 test("push destinations are limited to known HTTPS services and native tokens", () => {
@@ -52,10 +52,118 @@ test("FCM and APNs send time-limited generic alerts without including caller ide
   assert.equal(message.android.ttl, "25s");
   assert.equal(message.android.notification.channel_id, "incoming-calls");
   assert.equal(message.android.priority, "HIGH");
+  assert.equal(message.android.notification.tag, "lh-call-testRoom");
+  assert.equal(message.android.notification.visibility, "PRIVATE");
   assert.deepEqual(Object.keys(message.data).sort(), ["conversationId", "expires", "kind"]);
   assert.equal(requests[1]!.headers.get("apns-topic"), "app.logoshome.mobile");
   assert.equal(requests[1]!.headers.get("apns-push-type"), "alert");
   assert.equal((await requests[1]!.json()).aps.alert.body, message.notification.body);
+});
+
+test("invalid provider configuration is not advertised to phones", () => {
+  const config = pushConfig({
+    CALL_FCM_SERVICE_ACCOUNT: "{}",
+    CALL_APNS_TEAM: "team",
+    CALL_APNS_KEY_ID: "id",
+    CALL_APNS_KEY: "wrong",
+  } as Env);
+  assert.equal(config.android, false);
+  assert.equal(config.ios, false);
+});
+
+test("APNs uses each build's environment, topic, bounded collapse id and deadline", async (t) => {
+  const pair = await generateKeyPair("ES256", { extractable: true });
+  const env = {
+    CALL_APNS_TEAM: "team",
+    CALL_APNS_KEY_ID: "id",
+    CALL_APNS_KEY: await exportPKCS8(pair.privateKey),
+    CALL_APNS_SANDBOX: "true",
+  } as Env;
+  const requests: Request[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    requests.push(new Request(url, init));
+    return Response.json({});
+  });
+  const expires = Date.now() + 28000;
+  for (const environment of ["production", "development", undefined] as const) {
+    await sendCallPush(
+      env,
+      { kind: "ios", app: "shell", token: "a".repeat(64), environment },
+      "room".repeat(25),
+      expires,
+    );
+  }
+  assert.deepEqual(
+    requests.map((r) => new URL(r.url).host),
+    ["api.push.apple.com", "api.sandbox.push.apple.com", "api.sandbox.push.apple.com"],
+  );
+  for (const req of requests) {
+    assert.equal(req.headers.get("apns-topic"), "app.logoshome.shell");
+    assert.equal(req.headers.get("apns-expiration"), String(Math.floor(expires / 1000)));
+    assert.ok(req.headers.get("apns-collapse-id")!.length <= 64);
+    assert.equal(req.headers.get("apns-priority"), "10");
+  }
+});
+
+test("only capable Android shells receive a data-only ring and matching dismissal", async (t) => {
+  const pair = await generateKeyPair("RS256", { extractable: true });
+  const target = { kind: "android", app: "shell", nativeCalls: true, token: "c".repeat(64) };
+  const env = {
+    CALL_FCM_SERVICE_ACCOUNT: JSON.stringify({
+      project_id: "demo",
+      client_email: "test2@example.org",
+      private_key: await exportPKCS8(pair.privateKey),
+    }),
+    DB: {
+      prepare: () => ({
+        bind() {
+          return this;
+        },
+        first: () => null,
+        run() {},
+        all: () => ({
+          results: [target, { ...target, app: "mobile", token: "b".repeat(64) }].map((payload) => ({
+            payload: JSON.stringify(payload),
+            privacy_json: "{}",
+          })),
+        }),
+      }),
+    },
+  } as unknown as Env;
+  const messages: {
+    token: string;
+    data: { kind: string; expires: string };
+    notification?: object;
+    android: { notification?: object; priority: string };
+  }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith("https://oauth2.googleapis.com/"))
+      return Response.json({ access_token: "mock" });
+    messages.push(JSON.parse(init.body as string).message);
+    return Response.json({});
+  });
+  const expires = Date.now() + 28000;
+  const controller = new AbortController();
+  const tasks: Promise<unknown>[] = [];
+  const lifecycle = { signal: controller.signal, waitUntil: (p: Promise<unknown>) => tasks.push(p) };
+  await notifyCall(env, "room", "alice", expires, lifecycle);
+  controller.abort();
+  await Promise.all(tasks);
+  assert.equal(messages.length, 3);
+  const native = messages.filter((m) => m.token === target.token);
+  assert.deepEqual(
+    native.map((m) => m.data.kind),
+    ["incoming-call", "call-ended"],
+  );
+  for (const m of native) {
+    assert.equal(m.notification, undefined);
+    assert.equal(m.android.notification, undefined);
+    assert.equal(m.android.priority, "HIGH");
+    assert.equal(m.data.expires, String(expires));
+  }
+  assert.ok(messages.find((m) => m.token !== target.token)?.notification);
+  await notifyCall(env, "room", "alice", expires, lifecycle);
+  assert.equal(messages.length, 3);
 });
 
 test("privacy opt-out, invalid privacy and stale registrations fail closed", async (t) => {
@@ -129,4 +237,42 @@ test("Web Push builds an encrypted, short-lived request without following redire
   });
   await sendCallPush(env, { kind: "web", endpoint, keys }, "testRoom", Date.now() + 28000);
   assert.equal(calls, 1);
+});
+
+test("PushKit uses a distinct token, immediate delivery and only falls back on rejection", async (t) => {
+  const keys = await generateKeyPair("ES256", { extractable: true });
+  const env = {
+    CALL_APNS_KEY: await exportPKCS8(keys.privateKey),
+    CALL_APNS_TEAM: "team",
+    CALL_APNS_KEY_ID: "test",
+  } as Env;
+  const target = {
+    kind: "ios" as const,
+    app: "shell" as const,
+    token: "a".repeat(64),
+    voipToken: "b".repeat(64),
+    callKeyHash: "d".repeat(64),
+  };
+  const requests: Request[] = [];
+  let reject = false;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    requests.push(new Request(url, init));
+    return new Response(null, { status: reject && url.endsWith(target.voipToken) ? 410 : 200 });
+  });
+  await sendCallPush(env, target, "room", Date.now() + 28000, false, true);
+  await sendCallPush(env, target, "room", Date.now() + 28000, true);
+  assert.equal(requests.length, 1);
+  const request = requests[0]!;
+  assert.ok(request.url.endsWith(target.voipToken));
+  assert.equal(request.headers.get("apns-topic"), "app.logoshome.shell.voip");
+  assert.equal(request.headers.get("apns-expiration"), "0");
+  assert.equal(request.headers.get("apns-push-type"), "voip");
+  const body = await request.json();
+  assert.deepEqual(Object.keys(body).sort(), ["aps", "conversationId", "expires", "kind", "video"]);
+  assert.equal(body.video, true);
+  reject = true;
+  await sendCallPush(env, target, "room", Date.now() + 28000);
+  assert.equal(requests.length, 3);
+  assert.ok(requests[2]!.url.endsWith(target.token));
+  assert.equal(requests[2]!.headers.get("apns-push-type"), "alert");
 });

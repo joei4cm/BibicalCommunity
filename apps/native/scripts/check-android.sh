@@ -40,17 +40,67 @@ for renderer in swiftshader off; do
     sleep 2
   done
 done
-adb shell input keyevent 82
+# sys.boot_completed can precede launcher focus and user storage unlock.
+# Keep this disposable AVD awake while the APK is copied and dex-optimized.
+adb shell svc power stayon true
+adb shell settings put system screen_off_timeout 600000
+for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+  adb shell settings put global "$scale" 0
+done
+
+wake_avd() {
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard
+}
+wake_avd
 adb install --no-streaming -r release/*.apk
-adb shell am start -W -n app.logoshome.shell/.MainActivity
-for i in {1..15}; do
+wake_avd
+component=app.logoshome.shell/.MainActivity
+adb shell am start -W -n "$component"
+pid=$(adb shell pidof app.logoshome.shell | tr -d '\r')
+test -n "$pid"
+deadline=$((SECONDS + 120))
+attempt=0
+while (( SECONDS < deadline )); do
   sleep 2
-  adb shell pidof app.logoshome.shell
-  if adb shell uiautomator dump /sdcard/window.xml >/dev/null &&
-    adb shell cat /sdcard/window.xml | grep 'android.webkit.WebView' >/dev/null; then
+  attempt=$((attempt + 1))
+  if [[ "$(adb shell pidof app.logoshome.shell | tr -d '\r')" != "$pid" ]]; then
+    echo "::error::Android app died or restarted during launch"
+    adb logcat -b crash -d -t 30 || true
+    exit 1
+  fi
+  focus=$(adb shell dumpsys window | grep -m1 'mCurrentFocus=' || true)
+  if [[ -n "$focus" && "$focus" != *app.logoshome.shell* ]]; then
+    echo "Waiting for app focus ($attempt) $focus"
+    if (( attempt % 4 == 0 )); then
+      wake_avd
+      adb shell am start -W -n "$component"
+    fi
+    continue
+  fi
+  # UI Automator may report success even when idle detection failed. Never
+  # accept a stale tree, another app's WebView or just a running process.
+  dump="/sdcard/launch-$attempt.xml"
+  if timeout 15s adb shell uiautomator dump "$dump" > /dev/null &&
+    adb exec-out cat "$dump" > "$RUNNER_TEMP/window.xml" &&
+    python3 - "$RUNNER_TEMP/window.xml" <<'PYTHON'
+import sys
+import xml.etree.ElementTree as ET
+try:
+    tree = ET.parse(sys.argv[1])
+except ET.ParseError:
+    sys.exit(1)
+for view in tree.iter("node"):
+    if view.get("package") == "app.logoshome.shell" and view.get("class") == "android.webkit.WebView":
+        sys.exit(0)
+sys.exit(1)
+PYTHON
+  then
     echo "Installed and launched the signed release APK with a visible WebView."
     exit 0
   fi
 done
-echo "::error::No Android WebView after startup"
+echo "::error::No Android WebView after startup. Last focus $focus"
+adb shell dumpsys webviewupdate | head -12 || true
+adb shell dumpsys activity top | grep -E 'MainActivity|WebView' | tail -12 || true
 exit 1

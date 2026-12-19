@@ -2,7 +2,17 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 // Capacitor platform folders are generated from scratch in release builds.
 export function androidPermissions(xml) {
-  const declarations = ["CAMERA", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS", "POST_NOTIFICATIONS"]
+  const declarations = [
+    "CAMERA",
+    "RECORD_AUDIO",
+    "MODIFY_AUDIO_SETTINGS",
+    "POST_NOTIFICATIONS",
+    "VIBRATE",
+    "USE_FULL_SCREEN_INTENT",
+    "FOREGROUND_SERVICE",
+    "FOREGROUND_SERVICE_MICROPHONE",
+    "WAKE_LOCK",
+  ]
     .filter((key) => !xml.includes(`android:name="android.permission.${key}"`))
     .map((key) => `    <uses-permission android:name="android.permission.${key}" />`);
   for (const feature of ["camera", "microphone"]) {
@@ -25,7 +35,22 @@ export function iosPermissions(xml) {
     .filter(([key]) => !xml.includes(`<key>${key}</key>`))
     .map(([key, text]) => `\t<key>${key}</key>\n\t<string>${text}</string>`);
   if (!xml.includes("<key>UIBackgroundModes</key>")) {
-    entries.push("\t<key>UIBackgroundModes</key>\n\t<array><string>audio</string></array>");
+    entries.push(
+      "\t<key>UIBackgroundModes</key>\n\t<array><string>audio</string><string>voip</string></array>",
+    );
+  } else {
+    xml = xml.replace(/(<key>UIBackgroundModes<\/key>\s*)<array\s*\/>/, "$1<array></array>");
+    xml = xml.replace(
+      /(<key>UIBackgroundModes<\/key>\s*<array>)([\s\S]*?)<\/array>/,
+      (_, start, modes) =>
+        start +
+        modes +
+        ["audio", "voip"]
+          .filter((mode) => !modes.includes(`<string>${mode}</string>`))
+          .map((mode) => `<string>${mode}</string>`)
+          .join("") +
+        "</array>",
+    );
   }
   if (!entries.length) return xml;
   const end = xml.lastIndexOf("</dict>");

@@ -4,6 +4,8 @@ import { CallLink } from "@logoshome/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppState,
+  DeviceEventEmitter,
+  Platform,
   Modal,
   Text,
   View,
@@ -74,12 +76,15 @@ export default function MessagesScreen() {
   const [draft, setDraft] = useState("");
   const [composerHeight, setComposerHeight] = useState(40);
   const [note, setNote] = useState<string | null>(null);
-  const [speaker, setSpeaker] = useState(false);
+  const [route, setRoute] = useState<"speaker" | "earpiece" | "external">("earpiece");
+  const [routeBusy, setRouteBusy] = useState(false);
+  const [routeError, setRouteError] = useState(false);
+  const speaker = route === "speaker";
   const [recovering, setRecovering] = useState(false);
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [alertStatus, setAlertStatus] = useState("");
-  const { room } = useLocalSearchParams<{ room?: string }>();
+  const { room, wake } = useLocalSearchParams<{ room?: string; wake?: string }>();
   const [listenEpoch, setListenEpoch] = useState(0);
   const [callNote, setCallNote] = useState<string | null>(null);
   const [callPhase, setCallPhase] = useState<"idle" | "incoming" | "outgoing" | "connected">("idle");
@@ -104,8 +109,11 @@ export default function MessagesScreen() {
   const messagesRef = useRef<ChatMessage[]>([]);
 
   useEffect(() => {
-    void AsyncStorage.getItem("lh.callPush")
-      .then((value) => setPushEnabled(value === "on"))
+    void hydrateToken()
+      .then(async () => {
+        if (getToken())
+          setPushEnabled((await api<{ registered: boolean }>("/v1/calls/push")).registered);
+      })
       .catch(() => {});
     const listener = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;
@@ -118,10 +126,60 @@ export default function MessagesScreen() {
 
   useEffect(() => {
     if (!localUrl) return;
+    let active = true;
+    setRouteBusy(false);
+    setRouteError(false);
+    setRoute(video ? "speaker" : "earpiece");
+    const listener =
+      Platform.OS === "android"
+        ? DeviceEventEmitter.addListener("onAudioDeviceChanged", ({ selectedAudioDevice }) => {
+            if (active) setRoute(androidOutput(selectedAudioDevice));
+          })
+        : DeviceEventEmitter.addListener("WiredHeadset", ({ isPlugged }) => {
+            if (active) setRoute(isPlugged ? "external" : video ? "speaker" : "earpiece");
+          });
     InCallManager.start({ media: video ? "video" : "audio", auto: true });
-    setSpeaker(video);
-    return () => InCallManager.stop();
+    if (Platform.OS === "ios")
+      void InCallManager.getIsWiredHeadsetPluggedIn()
+        .then(({ isWiredHeadsetPluggedIn }) => {
+          if (active && isWiredHeadsetPluggedIn) setRoute("external");
+        })
+        .catch(() => {});
+    return () => {
+      active = false;
+      listener.remove();
+      InCallManager.stop();
+    };
   }, [!!localUrl, video]);
+
+  function androidOutput(device: string) {
+    return device === "SPEAKER_PHONE" ? "speaker" : device === "EARPIECE" ? "earpiece" : "external";
+  }
+
+  async function toggleRoute() {
+    const session = callRef.current;
+    if (!session || routeBusy) return;
+    setRouteBusy(true);
+    setRouteError(false);
+    try {
+      if (Platform.OS === "android") {
+        const target = speaker ? "EARPIECE" : "SPEAKER_PHONE";
+        const { selectedAudioDevice } = await InCallManager.chooseAudioRoute(target);
+        if (callRef.current !== session) return;
+        setRoute(androidOutput(selectedAudioDevice));
+        setRouteError(selectedAudioDevice !== target);
+      } else {
+        InCallManager.setForceSpeakerphoneOn(!speaker);
+        const wired = await InCallManager.getIsWiredHeadsetPluggedIn();
+        if (callRef.current === session)
+          setRoute(!speaker ? "speaker" : wired.isWiredHeadsetPluggedIn ? "external" : "earpiece");
+      }
+    } catch {
+      if (callRef.current === session) setRouteError(true);
+    } finally {
+      if (callRef.current === session) setRouteBusy(false);
+    }
+  }
 
   const selected = conversations.find((c) => c.id === selectedId) ?? null;
 
@@ -617,6 +675,15 @@ export default function MessagesScreen() {
     return () => clearTimeout(timer);
   }, [recovering]);
 
+  // A resumed WebSocket can remain OPEN but no longer deliver the buffered invite.
+  useEffect(() => {
+    if (!room || !wake || callRef.current || incomingConvoRef.current) return;
+    const stale = listenSocksRef.current.get(room);
+    listenSocksRef.current.delete(room);
+    stale?.close();
+    void hydrateToken().then(() => setListenEpoch((n) => n + 1));
+  }, [room, wake]);
+
   // Listen on active DM rooms so inbound ring/offer shows Accept (web parity).
   useEffect(() => {
     if (callSessionActive) {
@@ -632,10 +699,14 @@ export default function MessagesScreen() {
       .filter((c) => c.kind === "dm" && !c.membership.archived)
       .map((c) => c.id)
       .slice(0, 8);
-    if (room && /^[\w-]{1,100}$/.test(room) && !dmIds.includes(room)) dmIds.unshift(room);
+    if (room && /^[\w-]{1,100}$/.test(room)) {
+      const index = dmIds.indexOf(room);
+      if (index >= 0) dmIds.splice(index, 1);
+      dmIds.unshift(room);
+    }
     const wanted = new Set(dmIds);
     for (const [id, sock] of [...listenSocksRef.current]) {
-      if (!wanted.has(id)) {
+      if (!wanted.has(id) || sock.readyState >= WebSocket.CLOSING) {
         sock.close();
         listenSocksRef.current.delete(id);
       }
@@ -740,7 +811,6 @@ export default function MessagesScreen() {
           try {
             await toggleCallPush(!pushEnabled);
             setPushEnabled(!pushEnabled);
-            await AsyncStorage.setItem("lh.callPush", pushEnabled ? "off" : "on");
           } catch (error) {
             setAlertStatus(
               t(
@@ -859,6 +929,11 @@ export default function MessagesScreen() {
                       ? formatCallDuration(elapsed)
                       : t(locale, "chat.callConnecting")}
               </Text>
+              {routeError && !!localUrl && (
+                <Text accessibilityRole="alert" style={styles.callCaption}>
+                  {t(locale, "chat.routeFailed")}
+                </Text>
+              )}
               {video && cameraOn && !!localUrl && (
                 <RTCView
                   streamURL={localUrl}
@@ -897,13 +972,18 @@ export default function MessagesScreen() {
                         style={styles.btn}
                         testID="call-output"
                         accessibilityState={{ selected: speaker }}
-                        onPress={() => {
-                          InCallManager.setForceSpeakerphoneOn(!speaker);
-                          setSpeaker(!speaker);
-                        }}
+                        disabled={routeBusy}
+                        onPress={() => void toggleRoute()}
                       >
                         <Text style={styles.btnText}>
-                          {t(locale, speaker ? "chat.speaker" : "chat.earpiece")}
+                          {t(
+                            locale,
+                            route === "external"
+                              ? "chat.output"
+                              : speaker
+                                ? "chat.speaker"
+                                : "chat.earpiece",
+                          )}
                         </Text>
                       </Pressable>
                       {video && (
