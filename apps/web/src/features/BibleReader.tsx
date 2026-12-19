@@ -2499,7 +2499,7 @@ export function BibleReader() {
 
       <div className="bible-folio" data-testid="reader-folio" ref={folioRef}>
         {chapterLoading && !chapter ? (
-          <p className="bible-hint" data-testid="reader-chapter-loading">
+          <p className="chapter-loading" role="status" data-testid="reader-chapter-loading">
             {t("common.loading")}
           </p>
         ) : null}

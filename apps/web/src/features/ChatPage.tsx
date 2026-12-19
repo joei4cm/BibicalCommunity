@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useState } from "react";
+import { SectionHeader } from "../components/SectionHeader";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ChatPanel } from "./ChatPanel";
@@ -15,7 +16,6 @@ function parseTab(raw: string | null): CommsTab {
   return "chat";
 }
 
-/** 通讯：聊天 · 联系人 · 日程 · 站内信 — no duplicate page H1 (bottom nav already labels 通讯). */
 export function ChatPage() {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -66,12 +66,15 @@ export function ChatPage() {
     inbox: formatBadgeCount(badges.inboxUnread),
   };
 
-  return (
-    <section
-      className={`chat-page app-folio${immersive ? " is-im-thread" : ""}`}
-      data-testid="chat-page"
-    >
-      <div className="comms-tabs plans-tabs" role="tablist" data-testid="comms-tabs">
+  const renderHeader = (action?: ReactNode) => (
+    <>
+      <SectionHeader title={t("nav.chat")}>{action}</SectionHeader>
+      <div
+        className="comms-tabs plans-tabs"
+        role="tablist"
+        aria-label={t("nav.chat")}
+        data-testid="comms-tabs"
+      >
         {(
           [
             ["chat", "comms.chat"],
@@ -98,12 +101,28 @@ export function ChatPage() {
           </button>
         ))}
       </div>
+    </>
+  );
 
+  return (
+    <section
+      className={`chat-page app-folio${immersive ? " is-im-thread" : ""}`}
+      data-testid="chat-page"
+    >
+      {(tab === "calendar" || tab === "inbox") && renderHeader()}
       {tab === "chat" && (
-        <ChatPanel onThreadOpenChange={setThreadOpen} onBadgesMaybeChanged={notifyCommsBadgesChanged} />
+        <ChatPanel
+          renderHeader={renderHeader}
+          onThreadOpenChange={setThreadOpen}
+          onBadgesMaybeChanged={notifyCommsBadgesChanged}
+        />
       )}
       {tab === "contacts" && (
-        <ContactsPanel onOpenChat={openChatWith} onBadgesMaybeChanged={notifyCommsBadgesChanged} />
+        <ContactsPanel
+          renderHeader={renderHeader}
+          onOpenChat={openChatWith}
+          onBadgesMaybeChanged={notifyCommsBadgesChanged}
+        />
       )}
       {tab === "calendar" && <CalendarPanel onBadgesMaybeChanged={notifyCommsBadgesChanged} />}
       {tab === "inbox" && (

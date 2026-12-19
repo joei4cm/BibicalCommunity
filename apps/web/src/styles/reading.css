@@ -115,7 +115,7 @@
 .chapter-opening button,
 .study-quote button,
 .guide-close,
-.reading-head button {
+.section-head button:not(.comms-action) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -255,7 +255,7 @@
   color: var(--lh-ink);
 }
 .bible-reader .bible-study-tabs,
-.plans-page.app-folio .plans-tabs {
+.app-folio .plans-tabs {
   display: flex;
   gap: 0.25rem;
   padding: 0.24rem;
@@ -265,7 +265,7 @@
   margin: 0 0 1rem;
 }
 .bible-reader .bible-study-tab,
-.plans-page.app-folio .plans-tab {
+.app-folio .plans-tab {
   flex: 1;
   min-height: 2.35rem;
   white-space: normal;
@@ -280,12 +280,12 @@
   font-weight: 600;
 }
 .bible-reader .bible-study-tab.is-on,
-.plans-page.app-folio .plans-tab.is-active {
+.app-folio .plans-tab.is-active {
   background: var(--lh-bg-elevated);
   color: var(--lh-accent);
   box-shadow: 0 2px 6px #12293316;
 }
-.plans-page.app-folio .plans-tab:after {
+.app-folio .plans-tab:after {
   display: none;
 }
 .bible-reader .bible-study-source {
@@ -381,7 +381,7 @@
 .app-main:has(.plans-page) {
   padding: max(0.8rem, env(safe-area-inset-top)) 1rem 7rem;
 }
-.reading-head,
+.section-head,
 .reading-eyebrow,
 .daily-response a,
 .reading-journal summary,
@@ -392,23 +392,24 @@
   align-items: center;
   gap: 0.48rem;
 }
-.reading-head {
+.section-head {
+  min-height: 44px;
   justify-content: space-between;
   margin: 0 0 0.7rem;
 }
-.reading-head .page-title {
+.section-head .page-title {
   font: 700 1.6rem/1.45 var(--lh-font-reader);
   margin: 0;
   letter-spacing: 0.04em;
 }
-.reading-head button,
+.section-head button:not(.comms-action),
 .guide-close {
   background: var(--lh-accent-soft);
   border-radius: 50%;
   min-height: 2.6rem;
   min-width: 2.6rem;
 }
-.reading-head button .ui-icon {
+.section-head button:not(.comms-action) .ui-icon {
   width: 1.45rem;
   height: 1.45rem;
 }
@@ -740,7 +741,7 @@
 }
 @media (hover: hover) {
   .guide-item:hover strong,
-  .reading-head button:hover {
+  .section-head button:not(.comms-action):hover {
     color: var(--lh-accent);
     text-decoration: underline;
   }
@@ -917,4 +918,22 @@ body:has(.bible-reader) .tab-bar a.active {
   .bible-reader .bible-dock-panel[data-testid="reader-study-panel"] {
     height: 81dvh;
   }
+}
+
+.chapter-loading {
+  color: var(--lh-ink-muted);
+  min-height: 75dvh;
+  margin: 1.5rem 0;
+}
+.chapter-loading::before, .chapter-loading::after {
+  content: "";
+  display: block;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.chapter-loading::before { width: 36%; height: 1.65rem; }
+.chapter-loading::after {
+  margin-top: 1rem;
+  height: 55dvh;
+  mask-image: repeating-linear-gradient(black 0 1rem, transparent 1rem 2.6rem);
 }

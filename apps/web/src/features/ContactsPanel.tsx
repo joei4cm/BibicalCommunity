@@ -47,10 +47,12 @@ function contactSubtitle(c: Contact, noGroup: string) {
 }
 
 export function ContactsPanel({
+  renderHeader,
   onOpenChat,
   onBadgesMaybeChanged,
 }: {
   onOpenChat: (userId: string) => void;
+  renderHeader: (action?: React.ReactNode) => React.ReactNode;
   onBadgesMaybeChanged?: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -168,7 +170,7 @@ export function ContactsPanel({
   if (isAuthBlocked(note)) {
     return (
       <div className="contacts-panel" data-testid="comms-contacts">
-        <CommsLoginGate titleKey="comms.loginGate" testIdPrefix="contacts" />
+        {renderHeader()}<CommsLoginGate titleKey="comms.loginGate" testIdPrefix="contacts" />
       </div>
     );
   }
@@ -178,8 +180,7 @@ export function ContactsPanel({
 
   return (
     <div className="contacts-panel" data-testid="comms-contacts">
-      <div className="im-list-head">
-        <h2 className="im-list-title">{t("comms.contacts")}</h2>
+      {renderHeader(
         <button
           type="button"
           className="comms-action"
@@ -191,7 +192,7 @@ export function ContactsPanel({
         >
           <IconPlus /> {t("comms.addFriend")}
         </button>
-      </div>
+      )}
       {!sheetOpen && showNote && (
         <p role="status" className="muted im-note">
           {humanizeStatus(t, note)}

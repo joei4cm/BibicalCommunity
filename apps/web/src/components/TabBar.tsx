@@ -1,5 +1,6 @@
+import { BrandMark } from "./BrandMark";
 import { Icon } from "./icons";
-import { NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useCommsBadges } from "../hooks/useCommsBadges";
 import { formatBadgeCount } from "../lib/comms-badges";
@@ -22,9 +23,13 @@ export function TabBar() {
 
   return (
     <nav className="tab-bar" aria-label="Primary" data-tabs={tabs.length} data-testid="tab-bar">
+      <Link to="/" className="rail-brand">
+        <BrandMark />
+        {t("app.name")}
+      </Link>
       {tabs.map((tab) => (
         <NavLink
-          key={tab.to}
+          key={tab.icon}
           to={tab.to}
           className={({ isActive }) => {
             const bibleActive =

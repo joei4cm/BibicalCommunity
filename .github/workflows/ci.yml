@@ -54,6 +54,7 @@ jobs:
           trap 'kill "$worker" "$web" || true' EXIT
           curl -fsS --retry 20 --retry-delay 2 --retry-all-errors http://localhost:5173/health
           CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-reading-local.mjs
+          CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-navigation-local.mjs
       - name: Compile Expo Android and iOS Hermes bundles
         working-directory: apps/mobile
         env:

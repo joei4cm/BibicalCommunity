@@ -1,3 +1,4 @@
+import { SectionHeader } from "../components/SectionHeader";
 import { Icon, IconPlus } from "../components/icons";
 import { Journal, DailyCard, Picks, Scenery, type Guide } from "./ReadingCards";
 import { copy, responseFor } from "./reading-copy";
@@ -606,8 +607,7 @@ export function PlansPage() {
   }
   return (
     <section className="plans-page app-folio" data-testid="plans-page">
-      <header className="reading-head">
-        <h1 className="page-title">{r("title")}</h1>
+      <SectionHeader title={r("title")}>
         {loggedIn && (
           <button
             type="button"
@@ -618,7 +618,7 @@ export function PlansPage() {
             <IconPlus />
           </button>
         )}
-      </header>
+      </SectionHeader>
       {!preview && sheet === "none" && notice}
       {loadError && (
         <p role="alert">

@@ -7,6 +7,7 @@ import "./styles/global.css";
 import "./styles/comms.css";
 import "./styles/media.css";
 import "./styles/reading.css";
+import "./styles/shell.css";
 import "./pwa-update";
 import { App } from "./App";
 

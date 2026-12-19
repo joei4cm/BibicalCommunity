@@ -1,10 +1,4 @@
 /* Keep primary actions in the same place across chats and contacts. */
-.chat-page .im-list-head {
-  margin: 1.45rem 0 1rem;
-}
-.chat-page .im-list-title {
-  font: 700 1.65rem var(--lh-font-reader);
-}
 .comms-action {
   display: inline-flex;
   align-items: center;
@@ -154,9 +148,6 @@
     height: 100%;
   }
 }
-.tab-bar[data-tabs="5"] a.active::after {
-  display: none;
-}
 .tab-bar[data-tabs="5"] a {
   display: flex;
   flex-direction: column;
@@ -212,15 +203,10 @@
 }
 [data-theme="day"] .chat-page:has(.im-shell) {
   --surface: #fff;
-  --lh-ink: #183536;
-  --lh-accent: #116d67;
-  --lh-ink-muted: #5b7476;
-  --br-muted: #5b7476;
   --thread-bg: #e5f1ec;
   --mine: #c8f0dc;
 }
 .im-welcome,
-.is-im-thread .comms-tabs,
 .is-thread .im-sidebar {
   display: none;
 }
@@ -228,13 +214,7 @@
   width: 100%;
   min-width: 0;
 }
-.chat-page .im-list-head {
-  margin: 1.1rem 0 0.9rem;
-}
-.chat-page .im-list-title {
-  font: 700 1.42rem var(--lh-font-ui);
-}
-.chat-page .im-list-head .comms-action {
+.chat-page .section-head .comms-action {
   font-size: 0.9rem;
   padding: 0.55rem 0.9rem;
   min-height: 38px;
@@ -609,22 +589,6 @@ button.im-quote {
     overflow: hidden;
     box-shadow: var(--lh-shadow);
   }
-  .chat-page:has(.im-shell) .comms-tabs {
-    display: grid;
-    position: absolute;
-    top: 0.45rem;
-    left: 0;
-    width: var(--rail);
-    z-index: 1;
-    margin: 0;
-    padding-inline: 0.45rem;
-    gap: 0;
-  }
-  .chat-page:has(.im-shell) .comms-tabs button {
-    padding-inline: 0;
-    font-size: 0.87rem;
-    white-space: nowrap;
-  }
   .chat-page .im-shell,
   .chat-page .im-shell.is-thread {
     display: grid;
@@ -644,7 +608,8 @@ button.im-quote {
     flex-direction: column;
     min-height: 0;
     border-right: 1px solid var(--lh-border);
-    padding: 3.6rem 0.85rem 0;
+    padding: 0.85rem 0.85rem 0;
+    overflow-y: auto;
   }
   .im-sidebar > * {
     flex: none;
@@ -686,9 +651,6 @@ button.im-quote {
   }
   .im-thread .im-composer {
     padding: 0.9rem 1rem;
-  }
-  .chat-page .im-list-head {
-    margin: 0.65rem 0 1rem;
   }
 }
 @media (max-width: 899px) {

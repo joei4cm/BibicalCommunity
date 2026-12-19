@@ -231,15 +231,6 @@ html.lh-native-android .tab-bar {
   box-shadow: none;
 }
 
-.tab-bar a.active::after {
-  content: "";
-  position: absolute;
-  left: 30%;
-  right: 30%;
-  bottom: 0.18rem;
-  height: 1.5px;
-  background: var(--lh-accent);
-}
 
 .brand {
   font-family: var(--lh-font-reader);
@@ -1172,38 +1163,6 @@ body:has(.app-folio) {
     );
 }
 
-body:has(.app-folio) .tab-bar {
-  background: var(--lh-glass);
-  border-top: 1px solid var(--lh-glass-border);
-  backdrop-filter: var(--lh-glass-blur);
-}
-
-body:has(.app-folio) .tab-bar a {
-  border-radius: 0;
-}
-
-body:has(.app-folio) .tab-bar a.active {
-  color: var(--lh-accent);
-  background: transparent;
-  box-shadow: none;
-  font-weight: 700;
-}
-
-body:has(.app-folio) .tab-bar a.active::after {
-  content: "";
-  position: absolute;
-  left: 30%;
-  right: 30%;
-  bottom: 0.18rem;
-  height: 1.5px;
-  background: var(--lh-accent);
-}
-
-body:has(.app-folio) .tab-bar a {
-  position: relative;
-  padding-bottom: 0.65rem;
-}
-
 .app-main:has(.app-folio) {
   width: min(720px, 100%);
   padding: 1.1rem 1.25rem 6.5rem;
@@ -1689,39 +1648,10 @@ body:has(.bible-reader)::after {
   padding: 1.1rem 1.25rem 7.75rem;
 }
 
-/* Reading tab bar: keep translucent so it doesn't cut a color band */
-body:has(.bible-reader) .tab-bar {
-  background: color-mix(in srgb, var(--lh-reader-bg, var(--lh-bg)) 72%, transparent);
-  border-top: 1px solid color-mix(in srgb, var(--lh-glass-border) 70%, transparent);
-  backdrop-filter: blur(14px) saturate(1.05);
-  -webkit-backdrop-filter: blur(14px) saturate(1.05);
-  box-shadow: none;
-}
 
-body:has(.bible-reader) .tab-bar a {
-  border-radius: 0;
-  background: transparent;
-  transform: none;
-  position: relative;
-  padding-bottom: 0.65rem;
-}
 
-body:has(.bible-reader) .tab-bar a.active {
-  color: var(--br-accent, #1c3d48);
-  background: transparent;
-  transform: none;
-  font-weight: 700;
-}
 
-body:has(.bible-reader) .tab-bar a.active::after {
-  content: "";
-  position: absolute;
-  left: 30%;
-  right: 30%;
-  bottom: 0.18rem;
-  height: 1.5px;
-  background: var(--br-accent, #1c3d48);
-}
+
 
 .sr-only {
   position: absolute;
@@ -4794,34 +4724,7 @@ body:has(.bible-reader) .tab-bar a.active::after {
 }
 
 /* —— Brand mark —— */
-.brand-mark {
-  display: block;
-  width: 1em;
-  height: 1em;
-}
 
-.brand-mark .bm-field {
-  fill: var(--lh-accent);
-}
-
-.brand-mark .bm-glow {
-  fill: var(--lh-bg-elevated);
-  opacity: 0.12;
-}
-
-.brand-mark .bm-paper {
-  fill: var(--lh-bg-elevated);
-}
-
-.brand-mark .bm-paper-stroke {
-  stroke: var(--lh-bg-elevated);
-  fill: none;
-}
-
-.brand-mark .bm-field-stroke {
-  stroke: var(--lh-accent);
-  fill: none;
-}
 
 @media (prefers-reduced-motion: reduce) {
   .fade-up { animation:none !important; }
@@ -5054,43 +4957,6 @@ body:has(.bible-reader) .tab-bar a.active::after {
   padding-top: 0.35rem;
 }
 
-.home-atmosphere {
-  position: absolute;
-  inset: -2rem -1rem auto;
-  height: 14rem;
-  z-index: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse 70% 80% at 10% 0%, var(--lh-accent-soft), transparent 70%),
-    radial-gradient(ellipse 50% 60% at 90% 20%, color-mix(in srgb, var(--lh-accent) 12%, transparent), transparent 65%);
-}
-
-.home-page > *:not(.home-atmosphere) {
-  position: relative;
-  z-index: 1;
-}
-
-.home-hub-header {
-  margin: 0.15rem 0 0.85rem;
-}
-
-.home-hub-kicker {
-  font-family: "Fraunces", "Noto Serif SC", serif;
-  font-size: clamp(1.55rem, 4vw, 1.95rem);
-  font-weight: 650;
-  letter-spacing: 0.02em;
-  color: var(--lh-ink);
-  line-height: 1.15;
-}
-
-.home-hub-support {
-  margin: 0.35rem 0 0;
-  color: var(--lh-ink-muted);
-  font-size: 0.95rem;
-  max-width: 40ch;
-  line-height: 1.5;
-}
-
 .home-note {
   margin: 0 0 0.65rem;
 }
@@ -5165,18 +5031,6 @@ body:has(.bible-reader) .tab-bar a.active::after {
   flex-direction: column;
   gap: 1rem;
   padding: 0.35rem 0 0.5rem;
-}
-
-.home-empty-title {
-  margin: 0;
-  font-family: "Fraunces", "Noto Serif SC", serif;
-  font-size: clamp(1.35rem, 3.2vw, 1.7rem);
-  font-weight: 650;
-}
-
-.home-empty-lead {
-  margin: 0;
-  line-height: 1.5;
 }
 
 .home-empty-card {

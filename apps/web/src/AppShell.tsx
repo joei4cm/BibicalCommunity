@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { TabBar } from "./components/TabBar";
 import { CallProvider } from "./features/CallProvider";
@@ -23,6 +23,12 @@ function ReaderEntry() {
 // Keep calls and navigation mounted while individual tabs load.
 export default function AppShell() {
   const { t } = useTranslation();
+  const main = useRef<HTMLElement>(null);
+  const section = useLocation().pathname.split("/")[2];
+  // Bible chapters and conversation changes manage their own scroll position.
+  useLayoutEffect(() => {
+    if (main.current) main.current.scrollTop = 0;
+  }, [section]);
   useEffect(() => {
     void scheduleBiblePreload();
     scheduleChatLocalDecrypt();
@@ -31,7 +37,7 @@ export default function AppShell() {
     <CallProvider>
       <div className="app-shell">
         <ApkUpdateBanner />
-        <main className="app-main">
+        <main ref={main} className="app-main">
           <Suspense
             fallback={
               <p className="route-loading" role="status">

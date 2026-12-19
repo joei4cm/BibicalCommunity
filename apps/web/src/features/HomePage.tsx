@@ -1,3 +1,4 @@
+import { SectionHeader } from "../components/SectionHeader";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -805,13 +806,8 @@ export function HomePage() {
 
   return (
     <section className="fade-up home-page app-folio" data-testid="home-page">
-      <div className="home-atmosphere" aria-hidden="true" />
-      {note && <p className="muted home-note">{humanizeStatus(t, note)}</p>}
-
-      <header className="home-hub-header">
-        <div className="home-hub-kicker">{t("nav.community")}</div>
-        <p className="home-hub-support">{t("home.communityHint")}</p>
-      </header>
+      <SectionHeader title={t("nav.community")} />
+      {note && <p role="status" className="muted home-note">{humanizeStatus(t, note)}</p>}
 
       <div className="plans-tabs home-section-tabs" role="tablist" data-testid="home-section-tabs">
         {sectionTabs.map(([id, label]) => (
@@ -834,42 +830,35 @@ export function HomePage() {
           <div className="home-church-hub" data-testid="home-church-panel">
             {churches.length === 0 ? (
               <div className="home-empty-onboard" data-testid="home-empty-onboard">
-                <h2 className="home-empty-title">{t("home.noHomes")}</h2>
-                <p className="muted home-empty-lead">{t("home.emptyLead")}</p>
-                <div className="home-empty-card" data-testid="home-join-form">
-                  <h3>{t("home.joinHome")}</h3>
-                  <p className="muted" style={{ marginTop: 0 }}>
-                    {t("home.joinInviteHint")}
-                  </p>
+                <form className="home-empty-card" data-testid="home-join-form"
+                  onSubmit={(e) => { e.preventDefault(); if (!busy && joinSlug.trim()) void joinBySlug(); }}>
+                  <div className="join-intro">
+                    <h2>{t("home.joinHome")}</h2>
+                    <p className="muted">{t("home.joinInviteHint")}</p>
+                  </div>
                   <div className="field">
-                    <label>{t("home.joinSlug")}</label>
+                    <label htmlFor="join-slug">{t("home.joinSlug")}</label>
                     <input
-                      value={joinSlug}
+                      id="join-slug" required autoCapitalize="none" spellCheck={false} value={joinSlug}
                       onChange={(e) => setJoinSlug(e.target.value)}
                       placeholder={t("home.slugPlaceholder")}
                       data-testid="home-join-slug"
                     />
                   </div>
                   <div className="field">
-                    <label>{t("home.inviteCode")}</label>
+                    <label htmlFor="join-invite">{t("home.inviteCode")}</label>
                     <input
-                      value={joinInviteCode}
+                      id="join-invite" autoCapitalize="none" spellCheck={false} value={joinInviteCode}
                       onChange={(e) => setJoinInviteCode(e.target.value)}
                       placeholder={t("home.inviteCodePlaceholder")}
                       autoComplete="off"
                       data-testid="home-join-invite"
                     />
                   </div>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={busy}
-                    data-testid="home-join-submit"
-                    onClick={() => void joinBySlug()}
-                  >
-                    {t("home.joinHome")}
+                  <button type="submit" className="btn" disabled={busy || !joinSlug.trim()} data-testid="home-join-submit">
+                    {busy ? t("common.loading") : t("home.joinHome")}
                   </button>
-                </div>
+                </form>
                 {platformAdmin && (
                   <div className="home-empty-card" data-testid="home-create-form">
                     <h3>{t("home.createHome")}</h3>

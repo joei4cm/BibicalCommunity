@@ -1,26 +1,26 @@
-/* Default: cement — cool slate atmosphere (kept as `day` for stored prefs). */
+/* Default: warm paper (kept as `day` for stored prefs). */
 :root,
 [data-theme="day"] {
-  --lh-bg: #e4e8ee;
-  --lh-bg-elevated: #f7f5f1;
-  --lh-ink: #18232b;
-  --lh-ink-muted: #5f6d78;
-  --lh-accent: #1c3d48;
-  --lh-on-accent: #f7f5f1;
-  --lh-accent-soft: rgba(28, 61, 72, 0.1);
+  --lh-bg: #f8f7f1;
+  --lh-bg-elevated: #fffefa;
+  --lh-ink: #192f2d;
+  --lh-ink-muted: #566965;
+  --lh-accent: #154e4a;
+  --lh-on-accent: #fffefa;
+  --lh-accent-soft: #e1ece7;
   --lh-danger: #9b2c2c;
   --lh-border: rgba(28, 42, 50, 0.12);
-  --lh-reader-bg: #f7f5f1;
-  --lh-reader-verse: #18232b;
-  --lh-reader-verse-num: #1c3d48;
+  --lh-reader-bg: #f8f7f1;
+  --lh-reader-verse: #192f2d;
+  --lh-reader-verse-num: #154e4a;
   --lh-reader-border: rgba(28, 42, 50, 0.12);
   --lh-font-ui: "Source Sans 3", "Noto Sans SC", "Noto Sans JP", sans-serif;
   --lh-font-reader: "Noto Serif SC", "Literata", "Source Serif 4", "Noto Serif JP", serif;
   --lh-radius: 4px;
   --lh-shadow: 0 10px 28px rgba(24, 35, 43, 0.08);
   --lh-glow: rgba(255, 248, 236, 0.72);
-  --lh-atmosphere-mid: #dde3ea;
-  --lh-atmosphere-deep: #c8d0db;
+  --lh-atmosphere-mid: #f5f4ee;
+  --lh-atmosphere-deep: #edf1e9;
   --lh-glass: color-mix(in srgb, #faf8f4 68%, transparent);
   --lh-glass-strong: color-mix(in srgb, #faf8f4 82%, transparent);
   --lh-glass-border: rgba(28, 42, 50, 0.1);
@@ -33,14 +33,14 @@
   --lh-bg-elevated: #fff8f9;
   --lh-ink: #3a2428;
   --lh-ink-muted: #8a6570;
-  --lh-accent: #c45c6a;
+  --lh-accent: #a43e54;
   --lh-on-accent: #fff8f9;
   --lh-accent-soft: rgba(196, 92, 106, 0.12);
   --lh-danger: #9b2c2c;
   --lh-border: rgba(58, 36, 40, 0.12);
   --lh-reader-bg: #fff6f7;
   --lh-reader-verse: #3a2428;
-  --lh-reader-verse-num: #c45c6a;
+  --lh-reader-verse-num: #a43e54;
   --lh-reader-border: rgba(58, 36, 40, 0.12);
   --lh-font-ui: "Source Sans 3", "Noto Sans SC", "Noto Sans JP", sans-serif;
   --lh-font-reader: "Noto Serif SC", "Literata", "Source Serif 4", "Noto Serif JP", serif;
@@ -83,8 +83,8 @@
   --lh-ink: #e7efed;
   --lh-ink-muted: #9bb0ac;
   --lh-accent: #3dbaa4;
-  /* Light glyph on teal primary — matches other night chrome icons */
-  --lh-on-accent: #f4fffc;
+  /* Dark text keeps contrast on bright teal buttons */
+  --lh-on-accent: #092b26;
   --lh-accent-soft: #1e3d38;
   --lh-reader-bg: #0e1514;
   --lh-reader-verse: #e7efed;

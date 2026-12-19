@@ -1,3 +1,4 @@
+import { SectionHeader } from "../components/SectionHeader";
 import {enableAlerts,disableCallAlerts} from "../lib/call-alerts";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -504,21 +505,13 @@ export function MePage() {
 
   return (
     <section className="fade-up me-page app-folio" data-testid="me-page">
-      <h1 className="page-title">{t("nav.me")}</h1>
+      <SectionHeader title={t("nav.me")} />
 
       {pendingWipes.length > 0 && (
         <div className="panel" role="alert">
           <p>{t("security.wipePending")}</p>
         </div>
       )}
-
-      <div className="folio-hero" data-testid="me-auth-status">
-        <p className="folio-hero-name">{nickname || profile?.nickname || profile?.uid}</p>
-        <p className="folio-hero-meta">
-          {t("me.signedIn")} · UID <strong data-testid="me-uid">{profile?.uid}</strong>
-          {msg ? ` · ${humanizeStatus(t, msg)}` : null}
-        </p>
-      </div>
 
       <div className="plans-tabs me-tabs" role="tablist" data-testid="me-section-tabs">
         {(
@@ -548,39 +541,22 @@ export function MePage() {
         ))}
       </div>
 
+      <div className="profile-identity" data-testid="me-auth-status">
+        <span aria-hidden="true">{Array.from((profile?.nickname || profile?.uid || "…").trim())[0]}</span>
+        <div>
+          <strong>{profile?.nickname || profile?.uid}</strong>
+          <p className="muted">{t("me.signedIn")} · UID <b data-testid="me-uid">{profile?.uid}</b></p>
+        </div>
+      </div>
+      {msg && <p role="status">{humanizeStatus(t, msg)}</p>}
+
       {meSection === "personal" && (
         <div className="plans-tab-panel" data-testid="me-personal-panel">
-          <div className="panel" data-testid="me-account-panel">
-            <h2>{t("me.account")}</h2>
-            <p className="muted" style={{ marginTop: 0 }}>
-              {t("me.signedInAs", { uid: profile?.uid ?? "" })}
-            </p>
-
-            <div className="toolbar">
-              <button type="button" className="btn ghost" data-testid="me-sign-out" onClick={signOut}>
-                {t("me.signOut")}
-              </button>
-            </div>
-            {(profile?.canAccessAdminConsole || isChurchAdmin) && (
-              <div className="me-admin-entry" data-testid="me-admin-console-link">
-                <h3 style={{ marginBottom: "0.35rem" }}>{t("admin.title")}</h3>
-                <p className="muted" style={{ marginTop: 0 }}>
-                  {t("admin.openHint")}
-                </p>
-                <Link className="btn" to="/app/admin" data-testid="me-open-admin">
-                  {t("admin.open")}
-                </Link>
-                <p className="muted" style={{ marginTop: "0.65rem", fontSize: "0.85rem" }}>
-                  {t("admin.desktopHint")}
-                </p>
-              </div>
-            )}
-          </div>
-
           <div className="panel" data-testid="me-churches-panel">
             <h2>{t("me.myChurches")}</h2>
             {(!profile?.churches || profile.churches.length === 0) && (
-              <p className="muted">{t("home.noHomes")}</p>
+              <div className="church-invite"><span className="muted">{t("home.noHomes")}</span>
+                <Link to="/app/home">{t("home.joinHome")} →</Link></div>
             )}
             <ul className="list">
               {(profile?.churches ?? []).map((c) => (
@@ -618,16 +594,16 @@ export function MePage() {
           <div className="panel" data-testid="me-profile-panel">
             <h2>{t("me.profile")}</h2>
             <div className="field">
-              <label>{t("me.nickname")}</label>
-              <input value={nickname} onChange={(e) => setNickname(e.target.value)} />
+              <label htmlFor="profile-nickname">{t("me.nickname")}</label>
+              <input id="profile-nickname" value={nickname} onChange={(e) => setNickname(e.target.value)} />
             </div>
             <div className="field">
-              <label>{t("me.legalName")}</label>
-              <input value={legalName} onChange={(e) => setLegalName(e.target.value)} />
+              <label htmlFor="profile-legalName">{t("me.legalName")}</label>
+              <input id="profile-legalName" value={legalName} onChange={(e) => setLegalName(e.target.value)} />
             </div>
             <div className="field">
-              <label>{t("me.signature")}</label>
-              <textarea rows={3} value={signature} onChange={(e) => setSignature(e.target.value)} />
+              <label htmlFor="profile-signature">{t("me.signature")}</label>
+              <textarea rows={3} id="profile-signature" value={signature} onChange={(e) => setSignature(e.target.value)} />
             </div>
             <button type="button" className="btn" onClick={() => void saveProfile()}>
               {t("me.save")}
@@ -690,6 +666,29 @@ export function MePage() {
             <button type="button" className="btn" onClick={() => void saveProfile()}>
               {t("me.save")}
             </button>
+          </div>
+
+          <div className="panel" data-testid="me-account-panel">
+            <h2>{t("me.account")}</h2>
+            <div className="toolbar">
+              <button type="button" className="btn ghost" data-testid="me-sign-out" onClick={signOut}>
+                {t("me.signOut")}
+              </button>
+            </div>
+            {(profile?.canAccessAdminConsole || isChurchAdmin) && (
+              <div className="me-admin-entry" data-testid="me-admin-console-link">
+                <h3 style={{ marginBottom: "0.35rem" }}>{t("admin.title")}</h3>
+                <p className="muted" style={{ marginTop: 0 }}>
+                  {t("admin.openHint")}
+                </p>
+                <Link className="btn" to="/app/admin" data-testid="me-open-admin">
+                  {t("admin.open")}
+                </Link>
+                <p className="muted" style={{ marginTop: "0.65rem", fontSize: "0.85rem" }}>
+                  {t("admin.desktopHint")}
+                </p>
+              </div>
+            )}
           </div>
 
         </div>

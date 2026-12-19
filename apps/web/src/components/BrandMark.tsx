@@ -1,54 +1,9 @@
-/** Inline brand mark — open book under a roof (home + scripture). */
-export function BrandMark({
-  className,
-  title = "圣言家",
-}: {
-  className?: string;
-  title?: string;
-}) {
+export function BrandMark({ className }: { className?: string }) {
   return (
-    <svg
-      className={`brand-mark${className ? ` ${className}` : ""}`}
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 128 128"
-      fill="none"
-      role="img"
-      aria-label={title}
-    >
-      <rect className="bm-field" width="128" height="128" rx="30" />
-      <circle className="bm-glow" cx="64" cy="70" r="42" />
-      <path
-        className="bm-paper-stroke"
-        d="M28 58 L64 28 L100 58"
-        strokeWidth="7"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        fill="none"
-      />
-      <path
-        className="bm-paper"
-        d="M36 62 C48 58 56 58 64 64 C72 58 80 58 92 62 L92 96 C80 90 72 90 64 96 C56 90 48 90 36 96 Z"
-      />
-      <path
-        className="bm-field-stroke"
-        d="M64 64 V96"
-        strokeWidth="3.5"
-        strokeLinecap="round"
-      />
-      <path
-        className="bm-field-stroke"
-        d="M44 74 H56 M44 82 H54"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        opacity="0.55"
-      />
-      <path
-        className="bm-field-stroke"
-        d="M72 74 H84 M74 82 H84"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        opacity="0.55"
-      />
+    <svg className={className} viewBox="0 0 48 44" aria-hidden="true" fill="none">
+      <path stroke="var(--gold, #ae762f)" strokeWidth="2.5" d="M24 2v17M17 8h14" />
+      <path fill="currentColor" d="M4 14q11 0 19 8v17Q14 31 4 31zm40 0q-11 0-19 8v17q9-8 19-8z" />
+      <path stroke="currentColor" strokeWidth="2" d="M1 18v17q10 0 20 6m26-23v17q-10 0-20 6" />
     </svg>
   );
 }

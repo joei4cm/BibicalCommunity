@@ -1,0 +1,91 @@
+// Uses local Wrangler D1 only. Check the same account on touch and desktop layouts.
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+
+const url = "http://localhost:" + (Number(process.env.LOCAL_WEB_PORT) || 5173);
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+try {
+  const api = await browser.newContext();
+  assert.equal((await (await api.request.get(url + "/health")).json()).env, "development");
+  const reg = await api.request.post(url + "/v1/auth/register", {
+    data: {
+      handle: "nav" + crypto.randomUUID().slice(0, 8),
+      password: crypto.randomUUID(),
+      nickname: "小溪",
+      locale: "zh-CN",
+    },
+  });
+  assert.ok(reg.ok());
+  const user = await reg.json();
+  for (const [width, theme, language] of [
+    [320, "night", "en"],
+    [390, "day", "zh-CN"],
+    [1100, "day", "ja"],
+  ]) {
+    const p = await browser.newPage({
+      viewport: { width, height: 760 },
+      isMobile: width < 900,
+      hasTouch: width < 900,
+      serviceWorkers: "block",
+    });
+    p.setDefaultTimeout(15000);
+    const errors = [];
+    p.on("pageerror", (e) => errors.push(e.message));
+    await p.route("https://**", (r) => r.abort());
+    await p.addInitScript(
+      ({ user, theme, language }) => {
+        for (const key of ["token", "uid", "deviceId", "userId"])
+          localStorage.setItem("lh." + key, user[key]);
+        localStorage.setItem("lh.theme", theme);
+        localStorage.setItem("lh.locale", language);
+      },
+      { user, theme, language },
+    );
+    const id = (name) => p.getByTestId(name);
+    await p.goto(url + "/app/me");
+    await id("me-uid").filter({ hasText: user.uid }).waitFor();
+    const nav = id("tab-bar");
+    assert.equal(await nav.locator(".rail-brand").isVisible(), width >= 900);
+    const check = async (route) => {
+      await id(route + "-page").waitFor();
+      const active = nav.locator("a.active");
+      assert.equal(await active.count(), 1);
+      assert.equal(await active.getAttribute("href"), "/app/" + route);
+      assert.equal(await p.locator(".section-head:visible").count(), 1);
+      for (const el of await p
+        .locator(".section-head:visible, .plans-tabs:visible, .tab-bar a:visible")
+        .all()) {
+        const box = await el.boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width + 1, route + " at " + width);
+        assert.ok(
+          await el.evaluate((e) => e.scrollWidth <= e.clientWidth + 2),
+          route + " overflow at " + width,
+        );
+      }
+    };
+    await check("me");
+    await p.locator(".church-invite a").click();
+    await check("home");
+    assert.ok(await id("home-join-submit").isDisabled());
+    await id("home-join-slug").fill("sunday");
+    assert.ok(await id("home-join-submit").isEnabled());
+    await nav.locator('a[href="/app/me"]').click();
+    await id("me-sign-out").scrollIntoViewIfNeeded();
+    await nav.locator('a[href="/app/chat"]').click();
+    await id("chat-compose-open").waitFor();
+    await check("chat");
+    assert.equal(await p.locator(".app-main").evaluate((e) => e.scrollTop), 0);
+    for (const tab of ["contacts", "calendar", "inbox", "chat"]) {
+      await id("comms-tab-" + tab).click();
+      await p.locator('[data-testid="comms-tab-' + tab + '"][aria-selected="true"]').waitFor();
+      await check("chat");
+    }
+    await nav.locator('a[href="/app/plans"]').click();
+    await check("plans");
+    assert.deepEqual(errors, []);
+    await p.close();
+    console.log("Navigation passed", width, theme, language);
+  }
+} finally {
+  await browser.close();
+}

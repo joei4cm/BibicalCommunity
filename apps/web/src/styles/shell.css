@@ -1,0 +1,250 @@
+/* Shared application frame. Reader skins only affect the reading surface. */
+.app-shell {
+  background: var(--lh-bg);
+  --gutter: clamp(0.75rem, 4.2vw, 1.25rem);
+}
+.app-shell:has(.bible-reader) {
+  background: var(--lh-reader-bg);
+}
+.app-shell .app-main:has(.app-folio) {
+  width: min(44rem, 100%);
+  padding: 1rem var(--gutter) calc(6rem + env(safe-area-inset-bottom));
+}
+.app-main > .app-folio {
+  max-width: 38.5rem;
+  padding-top: 0;
+  animation: none;
+}
+.app-folio .section-head .page-title {
+  color: var(--lh-ink);
+  margin: 0;
+  font: 700 1.6rem/1.4 var(--lh-font-reader);
+  letter-spacing: 0.03em;
+}
+.app-folio .plans-tabs .plans-tab {
+  min-width: 0;
+  min-height: 40px;
+  padding-inline: 0.2rem;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.app-folio .plans-tabs .plans-tab.is-active {
+  outline: 1px solid var(--lh-border);
+}
+.app-shell :where(button, a, summary):focus-visible {
+  outline: 2px solid var(--lh-accent);
+  outline-offset: 2px;
+}
+.app-shell :is(.home-page, .me-page) :is(.home-empty-card, .panel) {
+  padding: clamp(1rem, 4vw, 1.45rem);
+  margin: 0;
+  background: var(--lh-bg-elevated);
+  border: 1px solid var(--lh-border);
+  border-radius: 1.15rem;
+  box-shadow: 0 3px 10px #132e2a04;
+  backdrop-filter: none;
+}
+.app-shell :is(.home-page, .me-page) .field :is(input, select, textarea) {
+  font: inherit;
+  font-size: 1rem;
+  color: var(--lh-ink);
+  background: var(--lh-bg);
+  border-color: var(--lh-border);
+  box-shadow: none;
+  min-height: 46px;
+}
+.app-shell :is(.home-page, .me-page) .field :is(input, select, textarea):focus {
+  border-color: var(--lh-accent);
+  box-shadow: 0 0 0 3px var(--lh-accent-soft);
+}
+.app-shell :is(.home-page, .me-page) .btn {
+  min-height: 44px;
+  border-radius: 1.6rem;
+  background: var(--lh-accent);
+  color: var(--lh-on-accent);
+  padding-inline: 1.25rem;
+  box-shadow: none;
+}
+.app-shell :is(.home-page, .me-page) .btn.ghost:not(.active-toggle, .is-on) {
+  background: transparent;
+  border: 1px solid var(--lh-border);
+  color: var(--lh-accent);
+}
+.app-shell .home-empty-onboard {
+  padding: 0;
+}
+.join-intro {
+  background: url(/olive.webp) right center / 26% auto no-repeat;
+  background-blend-mode: multiply;
+  background-color: var(--lh-bg-elevated);
+  padding-right: 26%;
+  margin-bottom: 1.25rem;
+}
+.join-intro h2,
+.profile-identity strong {
+  font: 700 1.25rem/1.5 var(--lh-font-reader);
+  margin: 0;
+}
+.join-intro p,
+.profile-identity p {
+  margin: 0.35rem 0 0;
+  font-size: 0.9rem;
+}
+.home-empty-card > button[type="submit"] {
+  width: 100%;
+}
+.home-empty-card > button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.me-page .plans-tab-panel {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+.profile-identity,
+.church-invite {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.profile-identity {
+  padding: 0.7rem 0.2rem 1.5rem;
+}
+.profile-identity > span {
+  display: grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  flex: none;
+  border-radius: 50%;
+  background: var(--lh-accent-soft);
+  color: var(--lh-accent);
+  font: 700 1.55rem var(--lh-font-reader);
+}
+.church-invite {
+  justify-content: space-between;
+}
+.church-invite a {
+  color: var(--lh-accent);
+  font-weight: 600;
+}
+.me-page .list:empty {
+  display: none;
+}
+.me-page .panel > :last-child {
+  margin-bottom: 0;
+}
+
+.app-shell .tab-bar {
+  background: var(--lh-bg-elevated);
+  border-color: var(--lh-border);
+  box-shadow: none;
+}
+.app-shell .tab-bar .rail-brand {
+  display: none;
+}
+.app-shell .tab-bar a.active {
+  border-radius: 0.9rem;
+  background: var(--lh-accent-soft);
+  color: var(--lh-accent);
+}
+.app-shell .tab-bar a {
+  min-height: 48px;
+  border-radius: 0.9rem;
+}
+@media (hover: hover) {
+  .app-shell .tab-bar a:not(.rail-brand):hover,
+  .app-folio .plans-tab:not(.is-active):hover {
+    color: var(--lh-accent);
+    background: color-mix(in srgb, var(--lh-accent) 7%, transparent);
+  }
+}
+@media (min-width: 900px) {
+  .app-shell {
+    --nav-width: clamp(11rem, 17vw, 15rem);
+    grid-template-columns: var(--nav-width) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .app-shell .app-main {
+    grid-area: 1 / 2;
+  }
+  .app-shell .app-main:has(.app-folio) {
+    padding-block: 2rem 3rem;
+  }
+  .app-shell .app-main:has(.chat-page .im-shell) {
+    width: min(100%, 1510px);
+    padding: 1.25rem;
+  }
+  .app-main > .app-folio.chat-page:has(.im-shell) {
+    max-width: none;
+    --rail: clamp(300px, 27vw, 390px);
+  }
+  .im-sidebar .section-head .page-title {
+    font-size: 1.35rem;
+  }
+  .im-sidebar .plans-tab {
+    font-size: 0.82rem;
+  }
+  .app-shell .tab-bar[data-tabs] {
+    grid-area: 1 / 1;
+    position: static;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 0.5rem;
+    padding: 1.5rem 0.85rem;
+    overflow-y: auto;
+    border: 0;
+    border-right: 1px solid var(--lh-border);
+  }
+  .app-shell .tab-bar[data-tabs] a {
+    display: flex;
+    flex-direction: row;
+    justify-content: flex-start;
+    text-align: left;
+    gap: 0.8rem;
+    padding: 0.85rem;
+    font-size: 1rem;
+  }
+  .app-shell .tab-bar[data-tabs] .rail-brand {
+    font: 700 1.22rem var(--lh-font-reader);
+    color: var(--lh-accent);
+    gap: 0.55rem;
+    margin-bottom: 1.3rem;
+    padding-inline: 0.45rem;
+  }
+  .rail-brand svg {
+    width: 2rem;
+    flex: none;
+  }
+  .tab-bar a .nav-badge {
+    position: static;
+    margin-left: auto;
+  }
+  .bible-reader .bible-reading-dock {
+    left: calc(50% + var(--nav-width) / 2);
+    bottom: 1.25rem;
+  }
+}
+.tab-bar a .ui-icon {
+  margin: 0;
+}
+.chat-page:not(.is-im-thread) .im-shell:not(.is-thread) {
+  background: transparent;
+}
+.im-sidebar .im-kind-tabs {
+  flex-wrap: nowrap;
+}
+:is([data-theme="night"], [data-theme="highContrast"]) .join-intro {
+  background: none;
+  padding-right: 0;
+}
+@media (max-width: 360px) {
+  .tab-bar[data-tabs="5"] {
+    padding-inline: 0.25rem;
+  }
+  .tab-bar[data-tabs="5"] a {
+    font-size: 0.67rem;
+  }
+}

@@ -107,12 +107,14 @@ async function sessionKeyFor(conversationId: string) {
 }
 
 export function ChatPanel({
+  renderHeader,
   onThreadOpenChange,
   onBadgesMaybeChanged,
 }: {
   onThreadOpenChange?: (open: boolean) => void;
+  renderHeader: (action?: React.ReactNode) => React.ReactNode;
   onBadgesMaybeChanged?: () => void;
-} = {}) {
+}) {
   const { t, i18n } = useTranslation();
   const { startOutboundCall, shareScreen, endScreen, screenShareReady, callSessionActive } = useCall();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -2145,11 +2147,10 @@ export function ChatPanel({
       )}
       <aside className="im-sidebar" aria-label={t("chat.tabChats")}>
         {authBlocked ? (
-          <CommsLoginGate titleKey="chat.loginGate" testIdPrefix="chat" />
+          <>{renderHeader()}<CommsLoginGate titleKey="chat.loginGate" testIdPrefix="chat" /></>
         ) : (
           <>
-            <div className="im-list-head">
-              <h2 className="im-list-title">{t("chat.tabChats")}</h2>
+            {renderHeader(
               <button
                 type="button"
                 className="comms-action"
@@ -2165,7 +2166,7 @@ export function ChatPanel({
               >
                 <Icon name="compose" /> {t("comms.newChat")}
               </button>
-            </div>
+            )}
             {listHydrated && loadFailed && visibleConversations.length === 0 ? (
               <CommsLoadError testId="chat-list-error" onRetry={() => void refreshConversations()} />
             ) : (
