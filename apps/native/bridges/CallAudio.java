@@ -24,8 +24,37 @@ public class CallAudio extends Plugin {
         return (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
     }
 
+    @PluginMethod public void prepareCalls(PluginCall call) {
+        JSObject result = new JSObject();
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                String hash = NativeCallService.configure(getContext(), call.getString("base", ""));
+                if (hash != null) result.put("callKeyHash", hash);
+            }
+            call.resolve(result);
+        } catch (Exception e) { call.reject("Cannot set up system calls", e); }
+    }
+
+    @PluginMethod public void callSettings(PluginCall call) {
+        try {
+            String action = Build.VERSION.SDK_INT >= 34
+                ? android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT
+                : android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS;
+            getActivity().startActivity(new android.content.Intent(action,
+                android.net.Uri.parse("package:" + getContext().getPackageName())));
+            call.resolve();
+        } catch (RuntimeException error) { call.reject("Settings unavailable", error); }
+    }
+
+    @PluginMethod public void disableCalls(PluginCall call) {
+        NativeCallService.disable(getContext());
+        call.resolve();
+    }
+
     @PluginMethod public void available(PluginCall call) {
         JSObject result = new JSObject();
+        if (Build.VERSION.SDK_INT >= 34)
+            result.put("fullScreen", getContext().getSystemService(android.app.NotificationManager.class).canUseFullScreenIntent());
         result.put("nativeCalls", Build.VERSION.SDK_INT >= 26);
         if (Build.VERSION.SDK_INT >= 26) {
             android.app.NotificationChannel channel = getContext().getSystemService(

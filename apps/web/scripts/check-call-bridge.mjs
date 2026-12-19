@@ -35,7 +35,15 @@ export async function installBridge(page, platform) {
     window.Capacitor = {
       getPlatform: () => platform,
       PluginHeaders: [
-        header("CallAudio", ["available", "route", "current", "reset"]),
+        header("CallAudio", [
+          "prepareCalls",
+          "disableCalls",
+          "callSettings",
+          "available",
+          "route",
+          "current",
+          "reset",
+        ]),
         header("PushNotifications", [
           "getDeliveredNotifications",
           "removeDeliveredNotifications",
@@ -50,10 +58,16 @@ export async function installBridge(page, platform) {
         return nextId;
       },
       async nativePromise(_, method, options) {
+        if (method === "prepareCalls")
+          return {
+            callKeyHash: "c".repeat(64),
+            ...(platform === "ios" ? { voipToken: "d".repeat(64) } : {}),
+          };
         if (method === "available")
           return {
             push: true,
             blocked: state.blocked,
+            fullScreen: !state.lockScreenDisabled,
             lockScreenDisabled: state.lockScreenDisabled,
             ...(platform === "ios" ? { environment: "development" } : { nativeCalls: true }),
           };
@@ -163,8 +177,11 @@ export async function verifyRegistration(page) {
   await page.evaluate(() => window.shell.emit("registration", { value: "b".repeat(64) }));
   for (const request of [await post, await renewed]) {
     const registration = request.postDataJSON();
-    if (registration.kind === "ios") assert.equal(registration.environment, "development");
-    else assert.equal(registration.nativeCalls, true);
+    assert.equal(registration.callKeyHash, "c".repeat(64));
+    if (registration.kind === "ios") {
+      assert.equal(registration.environment, "development");
+      assert.equal(registration.voipToken, "d".repeat(64));
+    } else assert.equal(registration.nativeCalls, true);
   }
   const result = await page.evaluate(async () => {
     const { enableAlerts } = await import("/src/lib/call-alerts.ts");
@@ -175,5 +192,5 @@ export async function verifyRegistration(page) {
     return [denied, await enableAlerts(true), window.Capacitor.getPlatform()];
   });
   assert.equal(result[0], "denied");
-  assert.equal(result[1], result[2] === "ios" ? "lockScreenDisabled" : "granted");
+  assert.equal(result[1], result[2] === "ios" ? "lockScreenDisabled" : "fullScreenDisabled");
 }

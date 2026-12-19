@@ -33,6 +33,13 @@ dependencies {
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }
 `;
+if (!build.includes("io.github.webrtc-sdk:android:"))
+  build += `
+dependencies {
+    implementation "io.github.webrtc-sdk:android:144.7559.08"
+    implementation "com.squareup.okhttp3:okhttp:4.12.0"
+}
+`;
 writeFileSync(gradle, build);
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -85,6 +92,13 @@ public class MainActivity extends BridgeActivity {
 if (!existsSync(mainActivity)) throw new Error("Missing generated Android activity");
 await brandAndroid();
 
-for (const name of ["CallAudio.java", "CallNotice.java", "CallMessagingService.java"])
+for (const name of [
+  "CallAudio.java",
+  "CallNotice.java",
+  "CallMessagingService.java",
+  "IncomingCallActivity.java",
+  "NativeCallService.java",
+  "NativePeer.java",
+])
   copyFileSync(path.join(root, "bridges", name), path.join(path.dirname(mainActivity), name));
 if (readFileSync(mainActivity, "utf8") !== MAIN_ACTIVITY) writeFileSync(mainActivity, MAIN_ACTIVITY);

@@ -186,7 +186,10 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
 // Native audio keeps an answered call independent of suspended JavaScript.
 // No audio track is created until the room confirms this exact invitation.
 private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
-    private static let factory = RTCPeerConnectionFactory()
+    private static let factory: RTCPeerConnectionFactory = {
+        _ = RTCInitializeSSL()
+        return RTCPeerConnectionFactory()
+    }()
     let id: UUID
     let expiry: TimeInterval
     private let socket: URLSessionWebSocketTask

@@ -69,6 +69,19 @@ export class CallRoomDO implements DurableObject {
     }
   }
 
+  // The scoped credential never grants a standing listener for future calls.
+  private closeNativeSockets() {
+    for (const [ws, session] of this.sessions) {
+      if (!session.nativeExpires) continue;
+      this.sessions.delete(ws);
+      try {
+        ws.close(1000, "ended");
+      } catch {
+        /* already closed */
+      }
+    }
+  }
+
   private clearBuffer() {
     clearTimeout(this.expiry ?? null);
     this.buffered?.dismiss?.();
@@ -162,6 +175,7 @@ export class CallRoomDO implements DurableObject {
         if (this.buffered !== buf) return;
         this.end();
         for (const peer of this.openPeers()) peer.send('{"type":"hangup","reason":"expired"}');
+        this.closeNativeSockets();
       }, BUFFER_TTL_MS);
       const controller = new AbortController();
       const delivery = notifyCall(this.env, session.conversationId, from, expires, {
@@ -187,6 +201,7 @@ export class CallRoomDO implements DurableObject {
     for (const peer of this.openPeers()) {
       if (peer !== fromWs) peer.send(type === "ring" ? this.buffered!.ring! : stamped);
     }
+    if (type === "hangup") this.closeNativeSockets();
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -309,6 +324,7 @@ export class CallRoomDO implements DurableObject {
           code,
         });
         for (const peer of this.openPeers()) peer.send(hangup);
+        this.closeNativeSockets();
       }, 25000),
     );
   }

@@ -7,7 +7,9 @@ import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.Intent;
 import android.service.notification.StatusBarNotification;
+
 import com.google.firebase.messaging.RemoteMessage;
+
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -20,18 +22,21 @@ import org.robolectric.annotation.Config;
 @org.robolectric.annotation.SQLiteMode(org.robolectric.annotation.SQLiteMode.Mode.LEGACY)
 public class CallMessagingTest {
     private final CallMessagingService service =
-        Robolectric.buildService(CallMessagingService.class).create().get();
+            Robolectric.buildService(CallMessagingService.class).create().get();
     private final NotificationManager manager = service.getSystemService(NotificationManager.class);
 
     private void deliver(String kind, long expires) {
-        service.onMessageReceived(new RemoteMessage.Builder("test")
-            .setMessageId("message")
-            .addData("kind", kind)
-            .addData("conversationId", "room")
-            .addData("expires", Long.toString(expires)).build());
+        service.onMessageReceived(
+                new RemoteMessage.Builder("test")
+                        .setMessageId("message")
+                        .addData("kind", kind)
+                        .addData("conversationId", "room")
+                        .addData("expires", Long.toString(expires))
+                        .build());
     }
 
-    @Test public void backgroundNotificationHasPrivateTapAndBoundedLifetime() {
+    @Test
+    public void backgroundNotificationHasPrivateTapAndBoundedLifetime() {
         long deadline = System.currentTimeMillis() + 27000;
         deliver("incoming-call", deadline);
         StatusBarNotification[] alerts = manager.getActiveNotifications();
@@ -40,8 +45,9 @@ public class CallMessagingTest {
         Notification notification = alerts[0].getNotification();
         assertEquals(Notification.CATEGORY_CALL, notification.category);
         assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility);
-        assertEquals(NotificationManager.IMPORTANCE_HIGH,
-            manager.getNotificationChannel(notification.getChannelId()).getImportance());
+        assertEquals(
+                NotificationManager.IMPORTANCE_HIGH,
+                manager.getNotificationChannel(notification.getChannelId()).getImportance());
         assertTrue(notification.getTimeoutAfter() > 0 && notification.getTimeoutAfter() <= 27000);
         Intent intent = shadowOf(notification.contentIntent).getSavedIntent();
         assertEquals("room", intent.getStringExtra("conversationId"));
@@ -52,22 +58,61 @@ public class CallMessagingTest {
         assertEquals(0, manager.getActiveNotifications().length);
     }
 
-    @Test public void keyguardOverridesAStillResumedWebView() {
+    @Test
+    public void keyguardOverridesAStillResumedWebView() {
         CallMessagingService.resumed = true;
         try {
-            shadowOf(service.getSystemService(android.app.KeyguardManager.class)).setKeyguardLocked(true);
+            shadowOf(service.getSystemService(android.app.KeyguardManager.class))
+                    .setKeyguardLocked(true);
             deliver("incoming-call", System.currentTimeMillis() + 26000);
             assertEquals(1, manager.getActiveNotifications().length);
-        } finally { CallMessagingService.resumed = false; }
+        } finally {
+            CallMessagingService.resumed = false;
+        }
     }
 
-    @Test public void disabledNotificationsStayDisabled() {
+    @Test
+    public void disabledNotificationsStayDisabled() {
         shadowOf(manager).setNotificationsEnabled(false);
         deliver("incoming-call", System.currentTimeMillis() + 20000);
         assertEquals(0, manager.getActiveNotifications().length);
     }
 
-    @Test public void lateDismissalDoesNotSilenceTheNextRing() {
+    @Test
+    public void systemCallUsesIsolatedScreenAndRejectsLateTaps() throws Exception {
+        long deadline = System.currentTimeMillis() + 24000;
+        String hash = NativeCallService.configure(service, "https://example.invalid");
+        assertTrue(hash.matches("[a-f0-9]{64}"));
+        assertEquals(hash, NativeCallService.configure(service, "https://example.invalid"));
+        assertNull(NativeCallService.configure(service, "http://example.invalid"));
+        service.onMessageReceived(
+                new RemoteMessage.Builder("test")
+                        .setMessageId("message")
+                        .addData("systemCall", "1")
+                        .addData("video", "true")
+                        .addData("kind", "incoming-call")
+                        .addData("conversationId", "room")
+                        .addData("expires", Long.toString(deadline))
+                        .build());
+        Notification call = manager.getActiveNotifications()[0].getNotification();
+        Intent intent = shadowOf(call.contentIntent).getSavedIntent();
+        assertEquals(IncomingCallActivity.class.getName(), intent.getComponent().getClassName());
+        assertTrue(intent.getBooleanExtra("video", false));
+        assertTrue(NativeCallService.canOpen(service, "room", deadline));
+        assertFalse(NativeCallService.canOpen(service, "room", deadline + 1));
+        assertTrue(call.actions.length >= 2);
+        if (android.os.Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent())
+            assertNotNull(call.fullScreenIntent);
+        else assertNull(call.fullScreenIntent);
+        deliver("call-ended", deadline);
+        assertFalse(NativeCallService.canOpen(service, "room", deadline));
+        assertEquals(0, manager.getActiveNotifications().length);
+        NativeCallService.disable(service);
+        assertFalse(NativeCallService.configured(service));
+    }
+
+    @Test
+    public void lateDismissalDoesNotSilenceTheNextRing() {
         long now = System.currentTimeMillis();
         deliver("incoming-call", now - 1);
         deliver("call-ended", now + 15000);

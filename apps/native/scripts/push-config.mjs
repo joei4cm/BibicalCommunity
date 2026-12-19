@@ -37,6 +37,19 @@ export function configureAndroid() {
 }
 
 export function callService(xml) {
+  if (!xml.includes('android:name=".IncomingCallActivity"'))
+    xml = xml.replace(
+      "</application>",
+      `
+        <activity android:name=".IncomingCallActivity" android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:showWhenLocked="true" android:turnScreenOn="true"
+            android:launchMode="singleTask" android:taskAffinity="app.logoshome.shell.calls"
+            android:excludeFromRecents="true" />
+        <service android:name=".NativeCallService" android:exported="false"
+            android:foregroundServiceType="microphone" />
+    </application>`,
+    );
   if (xml.includes('android:name=".CallMessagingService"')) return xml;
   if (!xml.includes("</application>")) throw new Error("Missing Android application");
   if (!xml.includes("xmlns:tools="))

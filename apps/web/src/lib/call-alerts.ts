@@ -14,6 +14,10 @@ async function capabilities() {
   const { plugin } = await callAudio();
   return plugin.available();
 }
+export async function openCallSettings() {
+  const { plugin } = await (await import("./call-output")).callAudio();
+  await plugin.callSettings?.();
+}
 async function prepareCalls(prompt: boolean) {
   const { plugin } = await (await import("./call-output")).callAudio();
   try {
@@ -91,6 +95,8 @@ export async function enableAlerts(calls: boolean) {
     // A PushKit token can arrive between the system prompt and the first POST.
     if (kind === "ios" && !system.voipToken && (await prepareCalls(false)).voipToken)
       await push.register();
+    if (kind === "android" && info.fullScreen === false && system.callKeyHash)
+      return "fullScreenDisabled";
     if (kind === "ios" && (await capabilities()).lockScreenDisabled) return "lockScreenDisabled";
     return "granted";
   } finally {

@@ -791,6 +791,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
                 try {
                   const msg = JSON.parse(String(ev.data)) as {
                     type?: string;
+                    reason?: string;
                     sdp?: string;
                     candidate?: RTCIceCandidateInit | null;
                     video?: boolean;
@@ -798,7 +799,10 @@ export function CallProvider({ children }: { children: ReactNode }) {
                     expires?: number;
                   };
                   if (msg.type === "hangup") {
-                    if (incomingConvoRef.current === conversationId) endCallRef.current("peer-hangup");
+                    if (incomingConvoRef.current === conversationId) {
+                      if (msg.reason === "answered-elsewhere") clearCallUi();
+                      else endCallRef.current("peer-hangup");
+                    }
                     return;
                   }
                   if (
@@ -886,6 +890,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     };
   }, [
     alertIncoming,
+    clearCallUi,
     callSessionActive,
     callListenKey,
     priority,

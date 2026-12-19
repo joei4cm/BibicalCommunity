@@ -8,6 +8,10 @@ export function androidPermissions(xml) {
     "MODIFY_AUDIO_SETTINGS",
     "POST_NOTIFICATIONS",
     "VIBRATE",
+    "USE_FULL_SCREEN_INTENT",
+    "FOREGROUND_SERVICE",
+    "FOREGROUND_SERVICE_MICROPHONE",
+    "WAKE_LOCK",
   ]
     .filter((key) => !xml.includes(`android:name="android.permission.${key}"`))
     .map((key) => `    <uses-permission android:name="android.permission.${key}" />`);
