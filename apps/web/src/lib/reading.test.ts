@@ -2,16 +2,18 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { BOOK_LIST, sanitizeCorpusVerses } from "@logoshome/bible";
+import { BOOK_LIST, relatedReadings, sanitizeCorpusVerses } from "@logoshome/bible";
 import counts from "./cuvs-counts.json";
 import { findVerses, passage, readingLabel, readingPath } from "./reading.ts";
-import { guidedPlans, dailyReading, relatedReadings, responseFor } from "../features/reading-copy.ts";
+import { guidedPlans, dailyReading, responseFor } from "../features/reading-copy.ts";
 import { devotionProgress, nextStep } from "../features/devotion.ts";
 
 describe("reader, plans and reflection", () => {
   it("matches the local edition's books, chapters, verse bounds and merged verses", () => {
     const books: string[][][] = JSON.parse(
-      gunzipSync(readFileSync(new URL("../../public/corpus/cuvs-v1.pack", import.meta.url))).toString(),
+      gunzipSync(
+        readFileSync(new URL("../../public/corpus/cuvs-v1.pack", import.meta.url)),
+      ).toString(),
     );
     assert.equal(books.length, 66);
     assert.equal(books.flat().length, 1189);
@@ -45,7 +47,15 @@ describe("reader, plans and reflection", () => {
       );
     }
     assert.equal(passage("Psalm 23")?.book, "Ps");
-    for (const raw of ["Unknown.1", "约 22", "约 3:37", "约 3:0", "John.1.7-2", "Ps.119.177", "Ps.0"])
+    for (const raw of [
+      "Unknown.1",
+      "约 22",
+      "约 3:37",
+      "约 3:0",
+      "John.1.7-2",
+      "Ps.119.177",
+      "Ps.0",
+    ])
       assert.equal(passage(raw), null);
   });
   it("every guided day, daily verse and suggested cross-reference has a destination", () => {
@@ -72,4 +82,26 @@ describe("reader, plans and reflection", () => {
     assert.equal(devotionProgress("pray", steps).index, 2);
     assert.equal(devotionProgress("pray", ["pause", "read", "reflect", "pray"]).done, true);
   });
+});
+
+it("offline OpenBible links stay in corpus bounds and never point back to themselves", () => {
+  const index = JSON.parse(
+    gunzipSync(
+      readFileSync(new URL("../../public/study/openbible-v1.pack", import.meta.url)),
+    ).toString(),
+  ) as Record<string, string[]>;
+  assert.ok(Object.keys(index).length > 25000);
+  assert.ok(index["John.1.3"]?.includes("Col.1.16"));
+  const valid = new Set<string>();
+  BOOK_LIST.forEach((book, i) =>
+    counts[i]!.forEach((count, c) => {
+      for (let verse = 1; verse <= count; verse++) valid.add([book.id, c + 1, verse].join("."));
+    }),
+  );
+  for (const [source, refs] of Object.entries(index)) {
+    assert.ok(valid.has(source));
+    assert.ok(refs.length > 0 && refs.length <= 5);
+    assert.equal(refs.length, new Set(refs).size);
+    assert.ok(refs.every((ref) => ref !== source && valid.has(ref)));
+  }
 });

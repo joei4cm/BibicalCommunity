@@ -126,3 +126,20 @@ test("lookupEaston + searchEaston match headword and body", () => {
   const prefix = searchEaston("shep", dict, 5);
   assert.ok(prefix.some((x) => x.headword === "Shepherd"));
 });
+
+test("explicit commentary ranges neither leak into a gap nor override a later passage", () => {
+  const chapter: CommentaryChapter = {
+    commentary: "mhcc-zh",
+    book: 43,
+    chapter: 1,
+    entries: [{ book: 43, chapter: 1, verse: 1, verses: [1, 2, 3, 4, 5], text: "prologue" }],
+  };
+  assert.equal(entriesForVerse(chapter, 3)[0]?.text, "prologue");
+  assert.deepEqual(entriesForVerse(chapter, 6), []);
+});
+
+test("Chinese cues find common original words offline alongside the English definitions", () => {
+  const hits = searchStrongs("爱心", STRONGS_SEED);
+  assert.equal(hits[0]?.id, "G26");
+  assert.match(hits[0]!.entry.gloss, /love/i);
+});

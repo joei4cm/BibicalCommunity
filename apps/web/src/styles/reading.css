@@ -113,7 +113,6 @@
   color: var(--lh-ink);
 }
 .chapter-opening button,
-.study-quote button,
 .guide-close,
 .section-head button:not(.comms-action) {
   display: inline-flex;
@@ -270,23 +269,6 @@
   margin: 0 0 1rem;
   padding-right: 2.15rem;
 }
-.study-quote {
-  display: flex;
-  clear: both;
-  align-items: center;
-  border-radius: 1rem;
-  background: var(--lh-accent-soft);
-  margin: 0 0 0.85rem;
-}
-.study-quote blockquote {
-  margin: 0;
-  flex: 1;
-  padding: 0.9rem 0.1rem;
-  font: 500 1.06rem/1.72 var(--lh-font-reader);
-  max-height: 24dvh;
-  overflow: auto;
-  color: var(--lh-ink);
-}
 .bible-reader .bible-study-tabs,
 .app-folio .plans-tabs {
   display: flex;
@@ -321,24 +303,8 @@
 .app-folio .plans-tab:after {
   display: none;
 }
-.bible-reader .bible-study-source {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
-  color: var(--lh-ink-muted);
-}
-.bible-reader .bible-study-source select {
-  max-width: 100%;
-  min-width: 0;
-  flex: 1;
-}
 .bible-reader .bible-dock-list {
   max-height: none;
-}
-.bible-reader .bible-study-body {
-  font-size: 1rem;
-  line-height: 1.8;
 }
 .bible-reader .bible-dock-list .linkish {
   display: block;
@@ -817,26 +783,6 @@
 .bible-reader:has(.reader-plans-return) :is(.verse-inline, .verse-section-heading) {
   scroll-margin-top: 9rem;
 }
-.study-observe {
-  margin: 1rem 0;
-  padding: 1rem;
-  border: 1px solid var(--lh-border);
-  border-radius: 1rem;
-  line-height: 1.65;
-}
-.study-observe p {
-  margin: 0.45rem 0;
-  font-size: 0.95rem;
-}
-.study-observe button {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-.bible-reader .bible-study-body b {
-  color: var(--lh-accent);
-  font-weight: 600;
-}
 .bible-reader .bible-modal-close-row {
   position: sticky;
   top: 0;
@@ -926,33 +872,6 @@ body:has(.bible-reader) .tab-bar a.active {
   --lh-accent: var(--br-accent);
   --lh-accent-soft: var(--br-accent-soft);
 }
-.bible-reader .bible-study-source select {
-  background: var(--lh-bg-elevated);
-  color: var(--lh-ink);
-  min-height: 2.65rem;
-  font-size: 0.87rem;
-  border: 1px solid var(--lh-border);
-}
-.bible-reader .bible-study-source span {
-  font-size: 0.82rem;
-}
-.bible-reader .bible-study-source small {
-  font-size: 0.78rem;
-}
-.bible-reader .bible-study-source {
-  align-items: stretch;
-  flex-direction: column;
-}
-.bible-reader .bible-study-source span {
-  display: flex;
-  justify-content: space-between;
-}
-@media (max-width: 480px) {
-  .bible-reader .bible-dock-panel[data-testid="reader-study-panel"] {
-    height: 81dvh;
-  }
-}
-
 .chapter-loading {
   color: var(--lh-ink-muted);
   min-height: 75dvh;

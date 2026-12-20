@@ -99,6 +99,13 @@ try {
   await capture("study");
   await tap("study-next");
   assert.match(await id("reader-study-panel").locator("h2").innerText(), /1:4/);
+  await tap("reader-study-tab-library");
+  assert.equal(await id("study-weread").getAttribute("href"), "https://wd.bible/verse/jhn.1.4.cunps");
+  assert.equal(await id("study-endao").getAttribute("href"), "https://ebook.endao.co/");
+  for (const site of ["study-weread", "study-endao"]) {
+    assert.match(await id(site).getAttribute("rel"), /noreferrer/);
+  }
+  await capture("library");
   await tap("reader-study-tab-dict");
   await id("reader-study-dict-input").fill("G26");
   await tap("reader-dictionary-result-G26");

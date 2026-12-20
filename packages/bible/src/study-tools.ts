@@ -152,6 +152,7 @@ export const STUDY_CROSSREF_SOURCE: StudyCommentaryMeta = {
 };
 
 export interface CommentaryEntry {
+  verses?: number[];
   book: number;
   chapter: number;
   verse: number;
@@ -375,10 +376,10 @@ export async function fetchCommentaryChapter(
 
 /** Entries for a verse: exact match, else nearest prior verse note, else chapter-level (verse 0). */
 export function entriesForVerse(chapter: CommentaryChapter, verse: number): CommentaryEntry[] {
-  const exact = chapter.entries.filter((e) => e.verse === verse);
+  const exact = chapter.entries.filter((e) => e.verse === verse || e.verses?.includes(verse));
   if (exact.length) return exact;
   const prior = chapter.entries
-    .filter((e) => e.verse > 0 && e.verse <= verse)
+    .filter((e) => !e.verses?.length && e.verse > 0 && e.verse <= verse)
     .sort((a, b) => b.verse - a.verse);
   if (prior[0]) return [prior[0]];
   return chapter.entries.filter((e) => e.verse === 0);
@@ -632,6 +633,24 @@ export function lookupStrongs(
   return { id: normalized, entry };
 }
 
+// Short Chinese lookup cues for common words. A cue does not specify which
+// sense applies in a particular passage. Keep the full lexical entry visible.
+export const STRONGS_ZH: Readonly<Record<string, string>> = {
+  G25: "爱，爱人", G26: "爱，爱心", G3056: "道，话语", G4102: "信，信心",
+  G5485: "恩典，恩惠", G2316: "神", G2889: "世界，世人", G2222: "生命",
+  G5457: "光", G5456: "声音", G4151: "灵，风，气息", G746: "起初，开端",
+  G1515: "平安，和平", G225: "真理，真实", G3956: "一切，所有", G1223: "借着，经过",
+  G846: "他，她，它，自己", G1096: "成为，发生", G1411: "能力，力量", G5207: "儿子",
+  G5204: "水", G5547: "基督，受膏者", G2424: "耶稣", G2962: "主，主人",
+  G4678: "智慧", G1680: "盼望", G4982: "拯救，医治", G4991: "救恩，拯救",
+  G32: "使者，天使", G1343: "义，公义",
+  H430: "神，诸神", H3068: "耶和华", H7965: "平安，和平", H2617: "慈爱，恩慈",
+  H7307: "灵，风，气息", H1697: "话语，事情", H7225: "起初，开端", H1254: "创造",
+  H216: "光", H7462: "牧养，放牧", H157: "爱", H3820: "心，心思",
+  H776: "地，大地", H8064: "天，天空", H5315: "生命，魂", H1288: "赐福，称颂",
+  H3117: "日，白昼",
+};
+
 export function searchStrongs(
   query: string,
   dict: StrongsDictionary = strongsCache ?? STRONGS_SEED,
@@ -645,7 +664,7 @@ export function searchStrongs(
   const out: Array<{ id: string; entry: StrongsEntry }> = [];
   for (const [id, entry] of Object.entries(dict)) {
     const hay = `${id} ${entry.lemma} ${entry.translit} ${entry.gloss} ${entry.kjv}`.toLowerCase();
-    if (hay.includes(q)) {
+    if (hay.includes(q) || STRONGS_ZH[id]?.includes(q)) {
       out.push({ id, entry });
       if (out.length >= limit) break;
     }

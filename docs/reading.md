@@ -16,9 +16,31 @@ Android、iOS 和桌面安装包已包含这些资源。PWA 首次安装需要�
 
 在网页和当前 Capacitor 安装包中，轻点选一节，再点另一节可选择中间的全部经文。点唯一选中的经节或工具栏的关闭按钮可取消。手指上下滑动滚屏，明显横滑翻章。滑过经节边界、滑出再回到起点、第二根手指加入或系统取消触摸都应保留原选区。鼠标仍可拖选。可用 `CHROMIUM_PATH=/usr/bin/chromium node apps/web/scripts/test-reader-touch.mjs` 检查已构建的阅读页。
 
+## 逐节研经
+
+在阅读页选一节，点「研经」。面板逐节显示资料，选中多节时从第一节开始。「上下文」显示本节及前后各两节。左右按钮逐节切换，点关闭回到正文。桌面版并排展示经文和资料。
+
+- **释经**标明注释实际覆盖的经段。随包的马太·亨利简明中文机器译文覆盖 58 章，其他章节先显示上下文。登录并联网后可主动选择 getBible 英文注释。中文缺章时不会自动把整章送往第三方翻译服务。
+- **原文字典**提供 Strong’s、Macula 原文编号和 Easton 查词。可输入编号、原文、英文或部分中文常见义，例如「爱心」。中文提示仅用于辅助检索，具体词义须结合上下文。点开词条可预览最多四处同编号经文。原文索引未覆盖所有旧约章节。
+- **串珠**优先列出编选经文和随包的 OpenBible.info 索引。关联段落以首节为入口，预览使用简体和合本。登录后可按需查询 Treasury of Scripture Knowledge。
+- **书房**可复制出处并主动前往[微读圣经](https://wd.bible/)或[恩道电子书](https://ebook.endao.co/)。微读链接只含公开书卷代码、章、节和版本代码。若逐节链接失效，可使用下方首页入口。恩道仅打开书城，请按书名查找。两站的账号、购买和阅读权限由各自平台管理，应用不抓取、缓存或复刻其内容，不会将笔记或用户标识附在链接中。
+
+外部站点路径来自公开引用，尚未实测目标站点。微读示例见 [bibleThought 中的逐节链接](https://github.com/search?q=repo%3Athomaszhang2661%2FbibleThought+wd.bible%2Fverse%2F&type=code)，恩道域名参考[书目中的书城链接](https://github.com/search?q=repo%3Ayanyue404%2Fchristian-books+ebook.endao.co&type=code)。尚未核实两站的第三方内容 API、OAuth 或再分发许可。保留旧版内部标识 `weread`，它指微读圣经。研经书房不调用登录接口。旧版服务端适配器仅在明确配置合作方授权地址和客户端 ID 后才能构造真实授权链接，交换令牌也须指定令牌地址。仅在取得合作方确认后配置。开发用模拟登录不代表已取得授权。
+
+### 离线串珠数据
+
+[来源与署名](../apps/web/public/study/NOTICE.txt)记录了 OpenBible.info 的 CC BY 数据及修改方式。原始文件不进入安装包。按得票顺序每节保留最多五条正票关联，去重并按本地章节边界过滤，现有 29,343 个起点和 133,642 条关联。可在仓库根目录用以下命令重新生成。
+
+```sh
+gh api repos/neuu-org/bible-crossrefs-dataset/contents/data/00_raw/openbible/cross_references.txt?ref=8aa012820f5881a787e87d71005a22f52844c4fb -H 'Accept: application/vnd.github.raw+json' > cross_references.txt
+python3 scripts/prepare-study.py cross_references.txt
+```
+
 ## React Native 测试版
 
 `apps/mobile` 单独构建。顶部点章节标题切换书卷和章节，点译本或 Aa 展开设置。轻点选中单节，再点一次取消。笔记同步和其他译本下载需要联网。
+
+原生阅读页选节后点「研经」，可读随包注释和前后文、查本节原文词义、预览串珠或前往外部书房。原生测试版未接入网页端的全文词典搜索与在线扩展注释。研经数据库 `assets/study-v1.db` 与经文数据库分开，按需导入。更新研经数据时同步升级打包脚本、`.gitignore` 和 `src/StudySheet.tsx` 中的研经数据库文件名。
 
 Metro 启动时使用 Python 3 标准库，从下述资源生成 `assets/cuvs-v1.db` 并随应用打包。首次读和合本时 Expo SQLite 导入本地数据库，按章查询。旧版演示章节不再参与和合本读取，其他译本仍保存在 AsyncStorage。更换随包正文或表结构时须同步升级打包脚本和 `src/bundled-bible.ts` 中的数据库文件名，以便已安装的设备导入新版。
 

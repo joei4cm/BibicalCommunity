@@ -1,6 +1,6 @@
 # Local-only: live-shaped partner IdP (PARTNER_SSO_MOCK=false).
-# Does not require real partner client secrets — /start returns authorize URLs
-# on oauth.edobible.com / open.weixin.qq.com. Token exchange still needs secrets.
+# Provide verified client IDs and authorization endpoints in .dev.vars.
+# Public Bible and bookstore links do not establish an OAuth contract.
 #
 #   wrangler dev -c wrangler.live-idp.toml --port 8788
 #   PARTNER_LIVE_IDP=1 bash scripts/smoke-partner-live-idp.sh http://127.0.0.1:8788
@@ -46,12 +46,8 @@ ENVIRONMENT = "development-live-idp"
 ENDAO_SSO_ENABLED = "true"
 WEREAD_SSO_ENABLED = "true"
 PARTNER_SSO_MOCK = "false"
-ENDAO_OAUTH_CLIENT_ID = "live-idp-probe-endao"
-WEREAD_OAUTH_CLIENT_ID = "live-idp-probe-weread"
 PARTNER_OAUTH_REDIRECT_BASE = "http://127.0.0.1:8788"
-ENDAO_OAUTH_AUTHORIZE_BASE = "https://oauth.edobible.com/authorize"
-WEREAD_OAUTH_AUTHORIZE_BASE = "https://open.weixin.qq.com/connect/oauth2/authorize"
-# Token URLs stay on real hosts; exchange will fail without secrets (expected).
+# Token exchange also requires an explicit URL and credentials.
 TURN_SECRET = "dev-turn-secret"
 TURN_URIS = "[\"stun:stun.cloudflare.com:3478\"]"
 PLATFORM_ADMIN_BOOTSTRAP_SECRET = "dev-platform-admin-bootstrap"

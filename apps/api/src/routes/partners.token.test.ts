@@ -66,3 +66,10 @@ test("exchangePartnerCode POSTs token URL when credentials present", async () =>
     globalThis.fetch = prev;
   }
 });
+
+test("no guessed endpoint for token exchange, even with credentials", async () => {
+  const env = baseEnv({ WEREAD_OAUTH_CLIENT_ID: "test", WEREAD_OAUTH_CLIENT_SECRET: "test" });
+  const result = await exchangePartnerCode(env, "weread", "code", "https://api.example.com/");
+  assert.equal(result.attempted, false);
+  assert.equal(result.error, "missing_token_endpoint");
+});

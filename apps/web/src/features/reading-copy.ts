@@ -1,6 +1,56 @@
 import reflections from "./reflections.json";
 
 const labels = {
+  resources: ["书房", "Library", "書斎"],
+  verseContext: ["上下文", "Context", "前後の節"],
+  collapse: ["收起", "Collapse", "折りたたむ"],
+  onlineSource: ["联网查询", "Online", "オンライン"],
+  offlineSource: ["随书收录", "On device", "収録済み"],
+  seeAlso: ["同一原文词的其他经节", "Other uses of this word", "同じ原語が出る節"],
+  noWords: [
+    "本节尚未收录原文编号。可按编号或英文查词。",
+    "No word index for this verse. Search by number or English word.",
+    "この節の原語番号は未収録です。番号か英語で検索できます。",
+  ],
+  dictHint: [
+    "查词，如 爱心、G26、shepherd",
+    "Number or word, e.g. G26, shepherd",
+    "番号や英語（G26、shepherd）",
+  ],
+  noWordsFound: [
+    "没有找到这个词，请试试原文编号或英文。",
+    "No matches. Try a Strong’s number or English word.",
+    "見つかりません。原語番号か英語で検索してください。",
+  ],
+  moreRefs: ["查询更多串珠 · TSK", "Look up more · TSK", "参照を取得 · TSK"],
+  sourceRefs: ["相关经文 · 和合本", "Related verses · CUV", "関連する節 · 和合本"],
+  noComment: [
+    "本节暂无随书释经，先读前后经文。",
+    "No bundled notes here. Read the surrounding verses.",
+    "注解は未収録です。前後の節を読みましょう。",
+  ],
+  sourceLabel: ["查看释经来源", "Commentary source", "注解の出典"],
+  wd: ["微读圣经", "WeDevote Bible", "微読聖書"],
+  ed: ["恩道电子书", "Endao Books", "恩道電子書籍"],
+  bookstore: [
+    "浏览书城，查找注释书和研经读物",
+    "Browse commentaries and study books",
+    "注解書や研究書を探す",
+  ],
+  wdHint: ["在微读中对照本节", "Compare this verse on WeDevote", "微読でこの節を比較"],
+  copyRef: ["复制出处", "Copy reference", "聖句箇所をコピー"],
+  externalStudy: ["站外阅读", "External reading", "外部で読む"],
+  externalHint: [
+    "打开外部网站需要网络，部分书籍需在对方平台登录或购买。",
+    "External sites require a connection. Some books require sign-in or purchase on the provider’s site.",
+    "外部サイトには通信が必要です。一部の書籍はログインや購入が必要です。",
+  ],
+  offlineHint: [
+    "当前离线，可以先复制经文出处。",
+    "Offline. You can still copy the reference.",
+    "オフラインです。聖句箇所はコピーできます。",
+  ],
+  moreSites: ["其他参考网站", "More resources", "その他の資料"],
   previousVerse: ["上一节", "Previous verse", "前の節"],
   nextVerse: ["下一节", "Next verse", "次の節"],
   translated: ["机器翻译", "Machine translation", "機械翻訳"],
@@ -52,7 +102,11 @@ const labels = {
     "Read this prayer slowly, then respond in your own words.",
     "ゆっくり祈り、自分の言葉で応えましょう。",
   ],
-  classic: ["延伸阅读 · 经典灵修原文（英文）", "More · Classic devotional", "関連する黙想資料（英語）"],
+  classic: [
+    "延伸阅读 · 经典灵修原文（英文）",
+    "More · Classic devotional",
+    "関連する黙想資料（英語）",
+  ],
   journal: ["写下默想", "Write a reflection", "黙想を記録"],
   journalHint: [
     "写下想记住的一句话…",
@@ -98,7 +152,15 @@ export type ReadingLang = "zh" | "en" | "ja";
 export const copy = (lang: ReadingLang) => (key: keyof typeof labels) =>
   labels[key][lang === "zh" ? 0 : lang === "en" ? 1 : 2];
 
-const refs = ["Ps.23.1", "Ps.119.105", "Matt.5.9", "John.1.5", "Ps.121.2", "1John.4.19", "Ps.118.24"];
+const refs = [
+  "Ps.23.1",
+  "Ps.119.105",
+  "Matt.5.9",
+  "John.1.5",
+  "Ps.121.2",
+  "1John.4.19",
+  "Ps.118.24",
+];
 export function dailyReading(date: Date, lang: ReadingLang) {
   const index = date.getDay();
   const [label, text, note] = reflections[lang === "zh" ? "zh-CN" : lang][index]!;
@@ -244,16 +306,6 @@ export function guidedPlans(lang: ReadingLang) {
     description: item.description[i],
     days: item.days.map((d, index) => ({ day: index + 1, ref: d[0], note: d[i + 1]! })),
   }));
-}
-
-export function relatedReadings(book: string, chapter: number, verse: number) {
-  const key = book + "." + chapter;
-  if (key === "John.1" && verse <= 5) return ["Gen.1.1", "Col.1.16", "1John.1.1"];
-  if (key === "Ps.23") return ["John.10.11", "Ezek.34.15", "Rev.7.17"];
-  if (key === "John.3" && verse >= 14 && verse <= 18) return ["Rom.5.8", "1John.4.9"];
-  if (key === "Gen.1" && verse <= 5) return ["John.1.1", "Heb.11.3"];
-  if (key === "Matt.6" && verse >= 9 && verse <= 13) return ["Luke.11.2", "Ps.103.19"];
-  return [];
 }
 
 // Original prompts, kept separate from the translation and from published commentary.

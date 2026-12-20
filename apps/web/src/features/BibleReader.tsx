@@ -1,7 +1,8 @@
 import { VerseTap } from "@logoshome/shared";
 import { useOnline } from "../hooks/useOnline";
-import { Icon, IconSearch, IconMore, IconChevronLeft, IconChevronRight } from "../components/icons";
-import { copy, relatedReadings } from "./reading-copy";
+import { Icon, IconSearch, IconMore, IconChevronLeft } from "../components/icons";
+import { StudySheet } from "./StudySheet";
+import { copy } from "./reading-copy";
 import { fallbackChapter, findVerses, localText, passage, readingLabel, type ScriptureHit } from "../lib/reading";
 import {
   useCallback,
@@ -33,38 +34,16 @@ import {
   adjacentChapter,
   bookIdFromSlug,
   bookSlug,
-  buildPartnerAuthUrl,
+  buildPartnerDeepLink,
   getBook,
   isPartnerId,
   bookAbbr,
   listBooks,
   listDownloadableCorpusCatalog,
-  listStudyMaterials,
   listTranslations,
   getTranslation,
   PANSHI_WEB_PLAYER,
   sectionHeadingsFor,
-  STUDY_COMMENTARIES,
-  commentaryDisplayName,
-  defaultStudyCommentaryId,
-  bookNumberFromId,
-  loadLocalMhccZh,
-  fetchCommentaryChapter,
-  fetchCrossRefs,
-  entriesForVerse,
-  loadStrongsDictionary,
-  loadVerseStrongs,
-  loadEastonDictionary,
-  searchStrongs,
-  searchEaston,
-  strongsForVerse,
-  type CommentaryEntry,
-  type CrossRefHit,
-  type EastonDictionary,
-  type EastonHit,
-  type StudyCommentaryId,
-  type StrongsDictionary,
-  type StrongsEntry,
   formatVerseNumLabel,
   type InstalledTranslationSummary,
   type TranslationMeta,
@@ -114,7 +93,6 @@ import {
 import { scheduleAdjacentPrefetch } from "../lib/bible-chapter-cache";
 
 type DockPanel = "note" | "study" | "search" | "speak" | "settings" | null;
-type StudyTab = "commentary" | "dict" | "crossrefs";
 
 type AnnotationRow = {
   id: string;
@@ -158,10 +136,6 @@ function bookLocaleKey(lang: string): "zh" | "en" | "ja" {
   if (lang.startsWith("zh")) return "zh";
   if (lang.startsWith("ja")) return "ja";
   return "en";
-}
-
-function partnerSsoEnabled(chapter: { url: string; sso?: boolean }): boolean {
-  return Boolean(chapter.sso) || chapter.url.includes("sso=1");
 }
 
 /** Strip demo fixture markers so reading UI is not visually polluted. */
@@ -397,10 +371,7 @@ function ChapterPane({
     const partner = chapter.meta.ssoFlag;
     const href =
       partner && isPartnerId(partner)
-        ? buildPartnerAuthUrl(partner, {
-            ref: verseRef,
-            ssoEnabled: partnerSsoEnabled(chapter),
-          })
+        ? buildPartnerDeepLink(partner, verseRef)
         : chapter.url;
     return (
       <div className="panel" data-testid="reader-external">
@@ -411,7 +382,7 @@ function ChapterPane({
           target="_blank"
           rel="noreferrer"
           data-testid="reader-external-link"
-          data-sso={partnerSsoEnabled(chapter) ? "1" : "0"}
+          data-sso="0"
         >
           {chapter.meta.ssoFlag === "endao" ? t("reader.external.endao") : t("reader.external.weread")}
         </a>
@@ -551,19 +522,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [speakNote, setSpeakNote] = useState<string | null>(null);
-  const [studyTab, setStudyTab] = useState<StudyTab>("commentary");
-  const [studyCommentaryId, setStudyCommentaryId] = useState<StudyCommentaryId>("mhcc-zh");
-  const [studyLoading, setStudyLoading] = useState(false);
-  const [studyError, setStudyError] = useState<string | null>(null);
-  const [studyEntries, setStudyEntries] = useState<CommentaryEntry[]>([]);
-  const [studyCrossRefs, setStudyCrossRefs] = useState<CrossRefHit[]>([]);
-  const [strongsDict, setStrongsDict] = useState<StrongsDictionary | null>(null);
-  const [verseStrongsMap, setVerseStrongsMap] = useState<Record<string, string[]> | null>(null);
-  const [eastonDict, setEastonDict] = useState<EastonDictionary | null>(null);
-  const [dictQuery, setDictQuery] = useState("");
-  const [dictFocusId, setDictFocusId] = useState<string | null>(null);
-  const [eastonFocus, setEastonFocus] = useState<EastonHit | null>(null);
-
   const chapterPath = useCallback((tid: string, id: string, chapter: number) => {
     const place = { tid, bookSlug: bookSlug(id), chapter };
     return localOnly ? localReaderPath(place) : readerPlacePath(place);
@@ -777,7 +735,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
   useEffect(() => {
     localStorage.setItem("lh.readerDockCollapsed", dockCollapsed ? "1" : "0");
   }, [dockCollapsed]);
-  const [studyRetry,retryStudy]=useState(0);
   const [noteText, setNoteText] = useState("");
   const [chapter, setChapter] = useState<ChapterPayload | null>(null);
   const [secondChapter, setSecondChapter] = useState<ChapterPayload | null>(null);
@@ -837,17 +794,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
   const fontSize = fontSizePtToRem(fontSizePt);
   const activeFontGroup = fontGroupForLanguage(getTranslation(translationId)?.language);
   const readerFont = fontStackFor(fontByLang[activeFontGroup]);
-  const studyLang = bookNameLocale;
-  const studyLinks = useMemo(() => listStudyMaterials({ language: studyLang }), [studyLang]);
-  useEffect(() => {
-    if (localOnly) return;
-    setStudyCommentaryId((cur) => {
-      const preferred = defaultStudyCommentaryId(studyLang);
-      // Only auto-switch when still on a language-default pick.
-      if (cur === "mhcc" || cur === "mhcc-zh") return preferred;
-      return cur;
-    });
-  }, [studyLang, localOnly]);
   const r = copy(bookNameLocale);
   const studyVerses = chapter && "verses" in chapter ? chapter.verses : [];
   const requested = selection?.start ?? routeVerse ?? 1;
@@ -855,15 +801,11 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
     0,
     studyVerses.findIndex((v) => requested >= v.verse && requested <= (v.verseEnd ?? v.verse)),
   );
-  const studyVerse = studyVerses[studyIndex]?.verse ?? requested;
   function selectStudy(index: number) {
     const verse = studyVerses[index]?.verse;
     if (!verse) return;
     setSelection({ start: verse, end: verse });
     dragAnchor.current = verse;
-    setDictFocusId(null);
-    setEastonFocus(null);
-    setDictQuery("");
   }
   const progressRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -894,109 +836,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
       );
     });
   }, [chapter, dualPane, routeVerse, routeEnd]);
-  const verseDictIds = useMemo(() => {
-    if (!verseStrongsMap) return [] as string[];
-    return strongsForVerse(verseStrongsMap, bookId, chapterNum, studyVerse);
-  }, [verseStrongsMap, bookId, chapterNum, studyVerse]);
-  const verseDictEntries = useMemo(() => {
-    const dict = strongsDict;
-    if (!dict) return [] as Array<{ id: string; entry: StrongsEntry }>;
-    return verseDictIds
-      .map((id) => {
-        const entry = dict[id];
-        return entry ? { id, entry } : null;
-      })
-      .filter((x): x is { id: string; entry: StrongsEntry } => Boolean(x));
-  }, [strongsDict, verseDictIds]);
-  const dictSearchHits = useMemo(() => {
-    if (!dictQuery.trim()) return [] as Array<{ id: string; entry: StrongsEntry }>;
-    return searchStrongs(dictQuery, strongsDict ?? undefined, 20);
-  }, [dictQuery, strongsDict]);
-  const eastonSearchHits = useMemo(() => {
-    if (!dictQuery.trim() || !eastonDict) return [] as EastonHit[];
-    return searchEaston(dictQuery, eastonDict, 12);
-  }, [dictQuery, eastonDict]);
-  const dictFocusEntry = useMemo(() => {
-    if (!dictFocusId || !strongsDict) return null;
-    const entry = strongsDict[dictFocusId];
-    return entry ? { id: dictFocusId, entry } : null;
-  }, [dictFocusId, strongsDict]);
-
-  useEffect(() => {
-    if (dockPanel !== "study") return;
-    let cancelled = false;
-    void (async () => {
-      setStudyLoading(true);
-      setStudyError(null);
-      setStudyEntries([]);
-      setStudyCrossRefs([]);
-      try {
-        if (studyTab === "commentary") {
-          const chapter = localOnly || !online
-            ? studyCommentaryId === "mhcc-zh"
-              ? await loadLocalMhccZh(bookNumberFromId(bookId)!, chapterNum)
-              : null
-            : await fetchCommentaryChapter(studyCommentaryId, bookId, chapterNum);
-          if (cancelled) return;
-          setStudyEntries(chapter ? entriesForVerse(chapter, studyVerse) : []);
-        } else if (studyTab === "crossrefs") {
-          const local = relatedReadings(bookId, chapterNum, studyVerse).flatMap((ref) => {
-            const p = passage(ref);
-            return p
-              ? [
-                  {
-                    label: readingLabel(ref, bookNameLocale),
-                    bookId: p.book,
-                    chapter: p.chapter,
-                    verse: p.verseStart,
-                  },
-                ]
-              : [];
-          });
-          if (localOnly || !online) {
-            setStudyCrossRefs(local);
-            return;
-          }
-          const refs = await fetchCrossRefs(bookId, chapterNum, studyVerse).catch((error) => {
-            if (!local.length) throw error;
-            return local;
-          });
-          if (cancelled) return;
-          setStudyCrossRefs(refs.length ? refs : local);
-        } else {
-          const [dict, verseMap, easton] = await Promise.all([
-            loadStrongsDictionary(),
-            loadVerseStrongs(),
-            loadEastonDictionary(),
-          ]);
-          if (cancelled) return;
-          setStrongsDict(dict);
-          setVerseStrongsMap(verseMap);
-          setEastonDict(easton);
-        }
-      } catch {
-        if (!cancelled) setStudyError("load");
-      } finally {
-        if (!cancelled) setStudyLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    dockPanel,
-    studyTab,
-    studyCommentaryId,
-    bookId,
-    chapterNum,
-    studyVerse,
-    bookNameLocale,
-    studyRetry,
-    online,
-    localOnly,
-  ]);
-
-  const chapterNotes = decryptedNotes;
   const [allBooks, setAllBooks] = useState(true);
   const [results, setResults] = useState<ScriptureHit[]>([]);
   const [searchState, setSearchState] = useState<"idle" | "loading" | "failed">("idle");
@@ -2675,265 +2514,30 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
       )}
 
       {dockPanel === "study" && (
-        <div className="bible-modal-backdrop" role="presentation" onClick={() => setDockPanel(null)}>
-        <div
-          className="bible-dock-panel bible-dock-panel--modal"
-          data-testid="reader-study-panel"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="bible-modal-close-row">
-            <button type="button" className="bible-text-btn" onClick={() => setDockPanel(null)}>✕</button>
-          </div>
-          <h2>{r("study")} · {passageTitle}:{studyVerse}</h2>
-          {studyVerses[studyIndex] && <div className="study-quote">
-            <button type="button" aria-label={r("previousVerse")} data-testid="study-prev" disabled={studyIndex===0} onClick={()=>selectStudy(studyIndex-1)}><IconChevronLeft/></button>
-            <blockquote>{displayVerseText(studyVerses[studyIndex]!.text)}</blockquote>
-            <button type="button" aria-label={r("nextVerse")} data-testid="study-next" disabled={studyIndex>=studyVerses.length-1} onClick={()=>selectStudy(studyIndex+1)}><IconChevronRight/></button>
-          </div>}
-          <div className="bible-study-tabs" role="tablist" aria-label={t("reader.study")}>
-            {(
-              [
-                ["commentary", "reader.studyTabCommentary"],
-                ["dict", "reader.studyTabDict"],
-                ["crossrefs", "reader.studyTabCrossrefs"],
-              ] as const
-            ).map(([id, labelKey]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={studyTab === id}
-                className={`bible-study-tab${studyTab === id ? " is-on" : ""}`}
-                data-testid={`reader-study-tab-${id}`}
-                onClick={() => setStudyTab(id)}
-              >
-                {t(labelKey)}
-              </button>
-            ))}
-          </div>
-
-          {studyLoading && <p className="bible-hint">{t("reader.studyLoading")}</p>}
-          {studyError && <p className="bible-hint">{t("reader.studyLoadError")} <button type="button" className="bible-text-btn" onClick={()=>retryStudy(n=>n+1)}>{t("reader.retry")}</button></p>}
-
-          {studyTab === "commentary" && (
-            <div data-testid="reader-study-commentary">
-              <label className="bible-study-source">
-                <span>{t("reader.studyCommentarySource")}{studyCommentaryId==="mhcc-zh" && <small>{r("translated")}</small>}</span>
-                <select
-                  value={studyCommentaryId}
-                  onChange={(e) => setStudyCommentaryId(e.target.value as StudyCommentaryId)}
-                  data-testid="reader-study-commentary-select"
-                >
-                  {STUDY_COMMENTARIES.filter((c) => !localOnly || c.id === "mhcc-zh").map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {commentaryDisplayName(c, studyLang)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <ul className="bible-dock-list bible-study-entries">
-                {!studyLoading && !studyError && studyEntries.length === 0 && (
-                  <li className="muted">{t("reader.studyEmptyCommentary")}</li>
-                )}
-                {studyEntries.map((e, i) => (
-                  <li key={`${e.verse}-${i}`} data-verse={e.verse}>
-                    <strong>
-                      {e.verse > 0 ? `${passageTitle}:${e.verse}` : passageTitle}
-                    </strong>
-                    <p className="bible-study-body">{e.text.split(/(\*[^*\n]+\*)/g).map((part,index)=>
-                      part.startsWith("*") && part.endsWith("*") ? <b key={index}>{part.slice(1,-1)} </b> : part
-                    )}</p>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {studyTab === "dict" && (
-            <div data-testid="reader-study-dict">
-              <div className="field">
-                <input
-                  value={dictQuery}
-                  onChange={(e) => {
-                    setDictQuery(e.target.value);
-                    setDictFocusId(null);
-                    setEastonFocus(null);
-                  }}
-                  placeholder={t("reader.studyDictSearch")}
-                  data-testid="reader-study-dict-input"
-                />
-              </div>
-              {dictFocusEntry && (
-                <article className="bible-study-strongs-card" data-testid="reader-study-dict-focus">
-                  <strong>
-                    {dictFocusEntry.id} · {dictFocusEntry.entry.lemma}{" "}
-                    <span className="muted">({dictFocusEntry.entry.translit})</span>
-                  </strong>
-                  <p>{dictFocusEntry.entry.gloss}</p>
-                  {dictFocusEntry.entry.kjv && (
-                    <p className="bible-hint">KJV: {dictFocusEntry.entry.kjv}</p>
-                  )}
-                </article>
-              )}
-              {eastonFocus && (
-                <article className="bible-study-strongs-card" data-testid="reader-study-easton-focus">
-                  <strong>
-                    {eastonFocus.headword}{" "}
-                    <span className="muted">· {t("reader.studyEaston")}</span>
-                  </strong>
-                  {eastonFocus.definitions.map((def, i) => (
-                    <p key={i}>{def}</p>
-                  ))}
-                </article>
-              )}
-              {!dictQuery.trim() && <>
-              <h3>{t("reader.studyDictVerse")}</h3>
-              <ul className="bible-dock-list bible-study-strongs">
-                {!studyLoading && verseDictEntries.length === 0 && (
-                  <li className="muted">{t("reader.studyEmptyDict")}</li>
-                )}
-                {verseDictEntries.map(({ id, entry }) => (
-                  <li key={id}>
-                    <button
-                      type="button"
-                      className="bible-study-strongs-btn"
-                      data-testid={`reader-study-strongs-${id}`}
-                      onClick={() => {
-                        setDictFocusId(id);
-                        setEastonFocus(null);
-                      }}
-                    >
-                      <strong>
-                        {id} {entry.lemma}
-                      </strong>
-                      <span>{entry.gloss}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              </>}
-              {dictQuery.trim() && !(dictFocusEntry && dictSearchHits.length===1 && !eastonSearchHits.length) && (
-                <>
-                  <h3>{t("reader.studyDictResults")}</h3>
-                  <ul className="bible-dock-list bible-study-strongs">
-                    {dictSearchHits.length === 0 && eastonSearchHits.length === 0 && (
-                      <li className="muted">—</li>
-                    )}
-                    {dictSearchHits.map(({ id, entry }) => (
-                      <li key={`q-${id}`}>
-                        <button data-testid={`reader-dictionary-result-${id}`}
-                          type="button"
-                          className="bible-study-strongs-btn"
-                          onClick={() => {
-                            setDictFocusId(id);
-                            setEastonFocus(null);
-                          }}
-                        >
-                          <strong>
-                            {id} {entry.lemma}
-                          </strong>
-                          <span>{entry.gloss}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                  {eastonSearchHits.length > 0 && (
-                    <>
-                      <h3>{t("reader.studyEastonResults")}</h3>
-                      <ul className="bible-dock-list bible-study-strongs" data-testid="reader-study-easton-list">
-                        {eastonSearchHits.map((hit) => (
-                          <li key={`e-${hit.headword}`}>
-                            <button
-                              type="button"
-                              className="bible-study-strongs-btn"
-                              data-testid={`reader-study-easton-${hit.headword}`}
-                              onClick={() => {
-                                setEastonFocus(hit);
-                                setDictFocusId(null);
-                              }}
-                            >
-                              <strong>{hit.headword}</strong>
-                              <span>{hit.definitions[0]?.slice(0, 140) ?? ""}</span>
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-
-          {studyTab === "crossrefs" && (
-            <div data-testid="reader-study-crossrefs">
-              <ul className="bible-dock-list bible-study-crossrefs">
-                {!studyLoading && !studyError && studyCrossRefs.length === 0 && (
-                  <li className="muted">{t("reader.studyEmptyCrossrefs")}</li>
-                )}
-                {studyCrossRefs.map((r, i) => (
-                  <li key={`${r.label}-${i}`}>
-                    {r.theme && <p className="bible-hint">{r.theme}</p>}
-                    {r.bookId && r.chapter != null ? (
-                      <button
-                        type="button"
-                        className="bible-study-ref-btn"
-                        data-testid={`reader-study-xref-${i}`}
-                        onClick={() => {
-                          goToPassage(translationId, r.bookId!, r.chapter!, {
-                            verse: r.verse ?? undefined,
-                          });
-                          setDockPanel(null);
-                        }}
-                      >
-                        {r.label}
-                        <span className="muted"> · {t("reader.studyJump")}</span>
-                      </button>
-                    ) : (
-                      <span>{r.label}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          <div className="study-observe">
-            <strong>{r("observe")}</strong>
-            <p>{r("observeBody")}</p>
-            {!localOnly && (<button type="button" className="bible-text-btn" data-testid="study-write" onClick={()=>{
-              if(!selection)selectStudy(studyIndex);
-              setNoteMsg(null);
-              setDockPanel("note");
-            }}><Icon name="compose"/>{r("journal")}</button>)}
-          </div>
-          {!localOnly && <>
-          <h3>{t("reader.studyNotes")}</h3>
-          <ul className="bible-dock-list">
-            {chapterNotes.length === 0 && <li className="muted">{t("reader.studyNoNotes")}</li>}
-            {chapterNotes.map((n) => (
-              <li key={n.id}>
-                <strong>{n.label}</strong>
-                <p>{n.text}</p>
-              </li>
-            ))}
-          </ul>
-          <h3>{t("reader.studyLinks")}</h3>
-          <p className="bible-hint">{t("reader.studyLicense")}</p>
-          <ul className="bible-dock-list">
-            {studyLinks.map((m) => (
-              <li key={m.id}>
-                <a href={m.url} target="_blank" rel="noreferrer">
-                  {m.title}
-                </a>
-              </li>
-            ))}
-          </ul>
-          </>}
-        </div>
-        </div>
+        <StudySheet
+          key={bookId + "." + chapterNum}
+          book={bookId}
+          chapter={chapterNum}
+          verses={studyVerses}
+          index={studyIndex}
+          lang={bookNameLocale}
+          title={passageTitle}
+          edition={activeAbbr}
+          online={online}
+          localOnly={localOnly}
+          notes={decryptedNotes.filter((n) => n.label.startsWith(`${bookId} ${chapterNum}:`))}
+          onSelect={selectStudy}
+          onClose={() => setDockPanel(null)}
+          onWrite={() => {
+            if (!selection) selectStudy(studyIndex);
+            setNoteMsg(null);
+            setDockPanel("note");
+          }}
+          onJump={(book, chapter, verse) => {
+            goToPassage(translationId, book, chapter, { verse });
+            setDockPanel(null);
+          }}
+        />
       )}
 
       {dockPanel === "search" && (

@@ -184,3 +184,23 @@ export function listStudyMaterials(filter?: { language?: "zh" | "en" | "ja" }): 
     return true;
   });
 }
+
+// Editorial links are available offline, independent of remote TSK coverage.
+export function relatedReadings(book: string, chapter: number, verse: number) {
+  const key = book + "." + chapter;
+  if (key === "John.1" && verse <= 5) return ["Gen.1.1", "Col.1.16", "1John.1.1"];
+  if (key === "Ps.23") return ["John.10.11", "Ezek.34.15", "Rev.7.17"];
+  if (key === "John.3" && verse >= 14 && verse <= 18) return ["Rom.5.8", "1John.4.9"];
+  if (key === "Gen.1" && verse <= 5) return ["John.1.1", "Heb.11.3"];
+  if (key === "Matt.6" && verse >= 9 && verse <= 13) return ["Luke.11.2", "Ps.103.19"];
+  if (key === "John.1" && verse === 14) return ["Exod.33.18", "Heb.2.14", "1John.1.2"];
+  if (key === "John.10" && verse >= 11 && verse <= 16) return ["Ps.23.1", "Ezek.34.11", "1Pet.2.25"];
+  if (key === "Rom.5" && verse === 8) return ["John.3.16", "1John.4.10"];
+  if (key === "Ps.119" && verse === 105) return ["Prov.6.23", "2Pet.1.19"];
+  if (key === "Phil.4" && verse >= 4 && verse <= 9) return ["Matt.6.34", "1Pet.5.7"];
+  if (key === "1Cor.13") return ["John.13.34", "Col.3.14", "1John.4.7"];
+  if (key === "Ps.121") return ["Ps.46.1", "Ps.124.8", "Isa.40.28"];
+  if (key === "Matt.5" && verse <= 12) return ["Luke.6.20", "Ps.37.11", "Isa.61.2"];
+  if (key === "Rev.21" && verse <= 5) return ["Isa.65.17", "2Pet.3.13", "Isa.25.8"];
+  return [];
+}

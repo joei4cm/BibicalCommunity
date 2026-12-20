@@ -1,0 +1,733 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  STRONGS_ZH,
+  STUDY_COMMENTARIES,
+  STUDY_SITES,
+  bookNumberFromId,
+  buildPartnerDeepLink,
+  commentaryDisplayName,
+  entriesForVerse,
+  fetchCommentaryChapter,
+  fetchCrossRefs,
+  formatVerseNumLabel,
+  listStudyMaterials,
+  loadEastonDictionary,
+  loadLocalMhccZh,
+  loadStrongsDictionary,
+  loadVerseStrongs,
+  relatedReadings,
+  searchEaston,
+  searchStrongs,
+  strongsForVerse,
+  type CommentaryChapter,
+  type CrossRefHit,
+  type EastonHit,
+  type StudyCommentaryId,
+} from "@logoshome/bible";
+import { Icon, IconSearch, IconChevronLeft, IconChevronRight } from "../components/icons";
+import { fallbackChapter, offlineReferences, passage, readingLabel } from "../lib/reading";
+import { copy, type ReadingLang } from "./reading-copy";
+import "../styles/study.css";
+
+type Verse = { verse: number; verseEnd?: number; text: string };
+type StudyProps = {
+  book: string;
+  chapter: number;
+  index: number;
+  verses: Verse[];
+  lang: ReadingLang;
+  title: string;
+  edition: string;
+  online: boolean;
+  localOnly: boolean;
+  notes: { id: string; label: string; text: string }[];
+  onJump: (book: string, chapter: number, verse?: number) => void;
+  onSelect: (index: number) => void;
+  onWrite: () => void;
+  onClose: () => void;
+};
+type Location = Pick<StudyProps, "book" | "chapter" | "lang" | "onJump"> & { verse: number };
+const tabs = ["commentary", "dict", "crossrefs", "library"] as const;
+
+export function StudySheet(props: StudyProps) {
+  const { book, chapter, index, lang, verses, onSelect, onClose, localOnly, online } = props;
+  const { t } = useTranslation();
+  const r = copy(lang);
+  const [tab, setTab] = useState<(typeof tabs)[number]>("commentary");
+  const [expanded, setExpanded] = useState(false);
+  const [source, setSource] = useState<StudyCommentaryId>("mhcc-zh");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const current = verses[index];
+  const verse = current?.verse ?? 1;
+  const location = { book, chapter, verse, lang, onJump: props.onJump };
+  const reference = props.title + ":" + formatVerseNumLabel(verse, current?.verseEnd);
+  const labels = [
+    t("reader.studyTabCommentary"),
+    t("reader.studyTabDict"),
+    t("reader.studyTabCrossrefs"),
+    r("resources"),
+  ];
+
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  useEffect(() => {
+    if (body.current) body.current.scrollTop = 0;
+  }, [verse, tab, source]);
+
+  return (
+    <dialog
+      ref={dialog}
+      className="study-sheet"
+      data-testid="reader-study-panel"
+      aria-labelledby="study-heading"
+      onCancel={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="study-frame">
+        <header>
+          <div className="study-heading">
+            <div>
+              <span>
+                <Icon name="book" />
+                {r("study")} · {props.edition}
+              </span>
+              <h2 id="study-heading" aria-live="polite">
+                {reference}
+              </h2>
+            </div>
+            {!localOnly && (
+              <button
+                type="button"
+                data-testid="study-write"
+                onClick={props.onWrite}
+                title={r("journal")}
+                aria-label={r("journal")}
+              >
+                <Icon name="compose" />
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="study-close"
+              onClick={onClose}
+              aria-label={r("close")}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          {current && (
+            <div className="study-passage" key={verse}>
+              <div className="study-lines">
+                {verses
+                  .slice(
+                    expanded ? Math.max(0, index - 2) : index,
+                    expanded ? index + 3 : index + 1,
+                  )
+                  .map((v) => (
+                    <p key={v.verse} className={v.verse === verse ? "current" : undefined}>
+                      {expanded && <sup>{formatVerseNumLabel(v.verse, v.verseEnd)} </sup>}
+                      {v.text}
+                    </p>
+                  ))}
+              </div>
+              <div className="study-controls">
+                <button
+                  type="button"
+                  aria-label={r("previousVerse")}
+                  data-testid="study-prev"
+                  disabled={index === 0}
+                  onClick={() => onSelect(index - 1)}
+                >
+                  <IconChevronLeft />
+                </button>
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  data-testid="study-context"
+                  onClick={() => setExpanded(!expanded)}
+                >
+                  {expanded ? r("collapse") : r("verseContext")}
+                  <Icon name={expanded ? "up" : "down"} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={r("nextVerse")}
+                  data-testid="study-next"
+                  disabled={index >= verses.length - 1}
+                  onClick={() => onSelect(index + 1)}
+                >
+                  <IconChevronRight />
+                </button>
+              </div>
+            </div>
+          )}
+        </header>
+        <section className="study-tools">
+          <nav aria-label={r("study")}>
+            {tabs.map((item, i) => (
+              <button
+                key={item}
+                type="button"
+                aria-pressed={tab === item}
+                data-testid={"reader-study-tab-" + item}
+                onClick={() => setTab(item)}
+              >
+                {labels[i]}
+              </button>
+            ))}
+          </nav>
+          <div className="study-pages" ref={body} tabIndex={0}>
+            {tab === "commentary" && (
+              <>
+                <Commentary
+                  {...location}
+                  key={source}
+                  verses={verses}
+                  index={index}
+                  source={online && !localOnly ? source : "mhcc-zh"}
+                  remote={online && !localOnly}
+                  setSource={setSource}
+                />
+                <div className="study-question">
+                  <strong>
+                    <Icon name="leaf" />
+                    {r("observe")}
+                  </strong>
+                  <p>{r("observeBody")}</p>
+                  {!localOnly && (
+                    <button type="button" onClick={props.onWrite}>
+                      <Icon name="compose" />
+                      {r("journal")}
+                    </button>
+                  )}
+                </div>
+                {!localOnly && props.notes.length > 0 && (
+                  <details>
+                    <summary>
+                      {t("reader.studyNotes")} · {props.notes.length}
+                    </summary>
+                    {props.notes.map((n) => (
+                      <article key={n.id}>
+                        <strong>{n.label}</strong>
+                        <p>{n.text}</p>
+                      </article>
+                    ))}
+                  </details>
+                )}
+              </>
+            )}
+            {tab === "dict" && <Dictionary {...location} key={verse} />}
+            {tab === "crossrefs" && (
+              <References {...location} key={verse} remote={online && !localOnly} />
+            )}
+            {tab === "library" && (
+              <Library {...location} online={online} reference={reference} key={verse} />
+            )}
+          </div>
+        </section>
+      </div>
+    </dialog>
+  );
+}
+
+function Commentary({
+  book,
+  chapter,
+  verse,
+  lang,
+  remote,
+  source,
+  setSource,
+  verses,
+  index,
+}: Location &
+  Pick<StudyProps, "verses" | "index"> & {
+    source: StudyCommentaryId;
+    setSource: (id: StudyCommentaryId) => void;
+    remote: boolean;
+  }) {
+  const { t } = useTranslation();
+  const r = copy(lang);
+  const [data, setData] = useState<CommentaryChapter | null>();
+  const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const local = source === "mhcc-zh";
+  useEffect(() => {
+    let cancelled = false;
+    setData(undefined);
+    setError(false);
+    // Never auto-send a chapter to a translation service when the local edition has a gap.
+    const request = local
+      ? loadLocalMhccZh(bookNumberFromId(book)!, chapter)
+      : fetchCommentaryChapter(source, book, chapter);
+    request
+      .then((result) => {
+        if (!cancelled) setData(result);
+      })
+      .catch(() => {
+        if (!cancelled) setError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [book, chapter, local, source, retry]);
+  const entries = data ? entriesForVerse(data, verse) : [];
+  return (
+    <section data-testid="reader-study-commentary">
+      <div className="study-source">
+        <span>{local ? r("offlineSource") : r("onlineSource")}</span>
+        {remote ? (
+          <select
+            aria-label={r("sourceLabel")}
+            data-testid="reader-study-commentary-select"
+            value={source}
+            onChange={(e) => setSource(e.target.value as StudyCommentaryId)}
+          >
+            {STUDY_COMMENTARIES.map((c) => (
+              <option key={c.id} value={c.id}>
+                {commentaryDisplayName(c, lang)}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <strong>
+            {commentaryDisplayName(STUDY_COMMENTARIES.find((c) => c.id === source)!, lang)}
+          </strong>
+        )}
+      </div>
+      {error ? (
+        <p role="alert">
+          {t("reader.studyLoadError")}{" "}
+          <button type="button" onClick={() => setRetry((n) => n + 1)}>
+            {t("reader.retry")}
+          </button>
+        </p>
+      ) : data === undefined ? (
+        <p role="status">{t("reader.studyLoading")}</p>
+      ) : entries.length === 0 ? (
+        <article data-testid="study-no-commentary">
+          <p className="study-muted">{local ? r("noComment") : t("reader.studyEmptyCommentary")}</p>
+          {verses.slice(Math.max(0, index - 2), index + 3).map((v) => (
+            <p key={v.verse} className="bible-study-body">
+              <sup>{v.verse} </sup>
+              {v.verse === verse ? <strong>{v.text}</strong> : v.text}
+            </p>
+          ))}
+        </article>
+      ) : (
+        entries.map((entry, i) => {
+          const end = entry.verses?.at(-1);
+          const ref =
+            book +
+            "." +
+            chapter +
+            (entry.verse ? "." + entry.verse + (end && end > entry.verse ? "-" + end : "") : "");
+          const paragraphs = entry.text
+            .replace(/^\s*\*第\s*[\d–—-]+节\*\s*/, "")
+            .trim()
+            .split(/\n+/);
+          return (
+            <article key={i} className="study-entry">
+              <div className="study-meta">
+                <b>{readingLabel(ref, lang)}</b>
+                {local && <small>{r("translated")}</small>}
+              </div>
+              {paragraphs.map((p, j) => (
+                <p className="bible-study-body" key={j}>
+                  {p
+                    .split(/(\*[^*\n]+\*)/g)
+                    .map((s, k) =>
+                      s.startsWith("*") && s.endsWith("*") ? <b key={k}>{s.slice(1, -1)}</b> : s,
+                    )}
+                </p>
+              ))}
+            </article>
+          );
+        })
+      )}
+    </section>
+  );
+}
+
+async function loadWords() {
+  const [strongs, map, easton] = await Promise.all([
+    loadStrongsDictionary(),
+    loadVerseStrongs(),
+    loadEastonDictionary(),
+  ]);
+  return { strongs, map, easton };
+}
+
+function Dictionary(loc: Location) {
+  const { t } = useTranslation();
+  const r = copy(loc.lang);
+  const [query, setQuery] = useState("");
+  const [data, setData] = useState<Awaited<ReturnType<typeof loadWords>>>();
+  const [focus, setFocus] = useState<string | EastonHit | null>(null);
+  const root = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (focus && root.current) {
+      root.current.closest(".study-pages")?.scrollTo(0, 0);
+      root.current
+        .querySelector<HTMLButtonElement>(".study-definition button")
+        ?.focus({ preventScroll: true });
+    }
+  }, [focus]);
+  useEffect(() => {
+    let active = true;
+    void loadWords().then((words) => {
+      if (active) setData(words);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const term = query.trim();
+  const results = useMemo(() => {
+    if (!data) return [];
+    if (term) return searchStrongs(term, data.strongs, 20);
+    const ids = strongsForVerse(data.map, loc.book, loc.chapter, loc.verse);
+    return Array.from(new Set(ids)).flatMap((id) => {
+      const entry = data.strongs[id];
+      return entry ? [{ id, entry }] : [];
+    });
+  }, [term, data, loc.book, loc.chapter, loc.verse]);
+  const easton = useMemo(
+    () => (term && data ? searchEaston(term, data.easton, 12) : []),
+    [term, data],
+  );
+  const others = useMemo(() => {
+    if (!data || typeof focus !== "string") return [];
+    const here = [loc.book, loc.chapter, loc.verse].join(".");
+    const hits: string[] = [];
+    for (const ref in data.map) {
+      if (ref !== here && data.map[ref]?.includes(focus)) hits.push(ref);
+      if (hits.length === 4) break;
+    }
+    return hits;
+  }, [data, focus, loc.book, loc.chapter, loc.verse]);
+  const entry = typeof focus === "string" ? data?.strongs[focus] : null;
+  return (
+    <section ref={root} data-testid="reader-study-dict">
+      <label className="study-search">
+        <IconSearch />
+        <input
+          type="search"
+          value={query}
+          data-testid="reader-study-dict-input"
+          aria-label={t("reader.studyDictSearch")}
+          placeholder={r("dictHint")}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setFocus(null);
+          }}
+        />
+      </label>
+      {focus && (
+        <article className="study-definition">
+          <button type="button" aria-label={r("close")} onClick={() => setFocus(null)}>
+            <Icon name="close" />
+          </button>
+          {entry && typeof focus === "string" && (
+            <div data-testid="reader-study-dict-focus">
+              <small>Strong’s · {focus}</small>
+              <h3>
+                <bdi>{entry.lemma}</bdi> <small>{entry.translit}</small>
+              </h3>
+              {loc.lang === "zh" && STRONGS_ZH[focus] && (
+                <p>
+                  <b>常见义 · {STRONGS_ZH[focus]}</b>
+                </p>
+              )}
+              <p>{entry.gloss}</p>
+              {entry.kjv && <p className="study-muted">KJV · {entry.kjv}</p>}
+              {!!others.length && (
+                <>
+                  <h4>{r("seeAlso")}</h4>
+                  <RefList refs={others} loc={loc} prefix="study-word" />
+                </>
+              )}
+            </div>
+          )}
+          {typeof focus !== "string" && (
+            <div data-testid="reader-study-easton-focus">
+              <small>{t("reader.studyEaston")}</small>
+              <h3>{focus.headword}</h3>
+              {focus.definitions.map((d, i) => (
+                <p key={i}>{d}</p>
+              ))}
+            </div>
+          )}
+        </article>
+      )}
+      {!data ? (
+        <p role="status">{t("reader.studyLoading")}</p>
+      ) : (
+        !focus && (
+          <>
+            <h4>{term ? t("reader.studyDictResults") : t("reader.studyDictVerse")}</h4>
+            {!results.length && !easton.length && (
+              <p className="study-muted">{term ? r("noWordsFound") : r("noWords")}</p>
+            )}
+            {results.map(({ id, entry }) => (
+              <button
+                key={id}
+                type="button"
+                className="study-result"
+                data-testid={(term ? "reader-dictionary-result-" : "reader-study-strongs-") + id}
+                onClick={() => setFocus(id)}
+              >
+                <span>
+                  <bdi>{entry.lemma}</bdi>{" "}
+                  <small>
+                    {id} · {entry.translit}
+                  </small>
+                </span>
+                <span>{loc.lang === "zh" && STRONGS_ZH[id] ? STRONGS_ZH[id] : entry.gloss}</span>
+                <IconChevronRight />
+              </button>
+            ))}
+            {!!easton.length && <h4>{t("reader.studyEastonResults")}</h4>}
+            {easton.map((hit) => (
+              <button
+                key={hit.headword}
+                type="button"
+                className="study-result"
+                data-testid={"reader-study-easton-" + hit.headword}
+                onClick={() => setFocus(hit)}
+              >
+                <span>{hit.headword}</span>
+                <span>{hit.definitions[0]}</span>
+                <IconChevronRight />
+              </button>
+            ))}
+          </>
+        )
+      )}
+    </section>
+  );
+}
+
+function RefList({ refs, loc, prefix }: { refs: string[]; loc: Location; prefix: string }) {
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const key = refs.join(",");
+  useEffect(() => {
+    let active = true;
+    const items = key.split(",").map(async (ref) => {
+      const p = passage(ref);
+      if (!p?.verseStart) return;
+      const chapter = await fallbackChapter(p.book, p.chapter);
+      const row = chapter?.verses.find((v) => v.verse === p.verseStart);
+      if (active && row) setPreviews((prev) => ({ ...prev, [ref]: row.text }));
+    });
+    void Promise.allSettled(items);
+    return () => {
+      active = false;
+    };
+  }, [key]);
+  return (
+    <>
+      {refs.map((ref, i) => {
+        const p = passage(ref);
+        return p ? (
+          <button
+            key={ref}
+            type="button"
+            data-testid={prefix + "-" + i}
+            className="study-result study-ref"
+            onClick={() => loc.onJump(p.book, p.chapter, p.verseStart)}
+          >
+            <span>{readingLabel(ref, loc.lang)}</span>
+            <span data-testid={prefix + "-preview-" + i}>{previews[ref]}</span>
+            <IconChevronRight />
+          </button>
+        ) : null;
+      })}
+    </>
+  );
+}
+
+function References({ remote, ...loc }: Location & { remote: boolean }) {
+  const { t } = useTranslation();
+  const r = copy(loc.lang);
+  const [index, setIndex] = useState<string[]>();
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setFailed(false);
+    offlineReferences([loc.book, loc.chapter, loc.verse].join("."))
+      .then((refs) => {
+        if (active) setIndex(refs);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [loc.book, loc.chapter, loc.verse, retry]);
+  const refs = Array.from(
+    new Set([...relatedReadings(loc.book, loc.chapter, loc.verse), ...(index ?? [])]),
+  );
+  const [more, setMore] = useState<CrossRefHit[]>();
+  const [state, setState] = useState<"idle" | "loading" | "error">("idle");
+  async function load() {
+    setState("loading");
+    try {
+      setMore(await fetchCrossRefs(loc.book, loc.chapter, loc.verse));
+      setState("idle");
+    } catch {
+      setState("error");
+    }
+  }
+  return (
+    <section data-testid="reader-study-crossrefs">
+      {failed && (
+        <p role="alert">
+          {t("reader.studyLoadError")}{" "}
+          <button type="button" onClick={() => setRetry((n) => n + 1)}>
+            {t("reader.retry")}
+          </button>
+        </p>
+      )}
+      {refs.length ? (
+        <>
+          <h4>{r("sourceRefs")}</h4>
+          <RefList loc={loc} refs={refs} prefix="reader-study-xref" />
+        </>
+      ) : (
+        index && <p className="study-muted">{t("reader.studyEmptyCrossrefs")}</p>
+      )}
+      {index && index.length > 0 && (
+        <small data-testid="study-credit">OpenBible.info · CC BY · 2016</small>
+      )}
+      {remote && !more && (
+        <button
+          className="study-action"
+          type="button"
+          disabled={state === "loading"}
+          onClick={load}
+        >
+          {state === "loading" ? t("reader.studyLoading") : r("moreRefs")}
+          <Icon name="globe" />
+        </button>
+      )}
+      {state === "error" && <p role="alert">{t("reader.studyLoadError")}</p>}
+      {more && (
+        <>
+          <h4>Treasury of Scripture Knowledge</h4>
+          {!more.length && <p>{t("reader.studyEmptyCrossrefs")}</p>}
+          {more.map((item, i) =>
+            item.bookId && item.chapter ? (
+              <button
+                className="study-result"
+                key={i}
+                type="button"
+                onClick={() => loc.onJump(item.bookId!, item.chapter!, item.verse)}
+              >
+                <span>{item.label}</span>
+                <span>{item.theme}</span>
+                <IconChevronRight />
+              </button>
+            ) : (
+              <p key={i}>{item.label}</p>
+            ),
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function Library({
+  book,
+  chapter,
+  verse,
+  lang,
+  reference,
+  online,
+}: Location & { reference: string; online: boolean }) {
+  const { t } = useTranslation();
+  const r = copy(lang);
+  const [status, setStatus] = useState("");
+  async function copyReference() {
+    try {
+      await navigator.clipboard.writeText(reference);
+      setStatus(t("reader.copied"));
+    } catch {
+      setStatus(t("reader.copyFailed"));
+    }
+  }
+  return (
+    <section data-testid="study-library">
+      <div className="study-meta">
+        <strong>{r("externalStudy")}</strong>
+        <button type="button" onClick={copyReference} data-testid="study-copy-ref">
+          <Icon name="copy" />
+          {r("copyRef")}
+        </button>
+      </div>
+      {status && <p role="status">{status}</p>}
+      <p className="study-muted">{online ? r("externalHint") : r("offlineHint")}</p>
+      {(["weread", "endao"] as const).map((id) => {
+        const bible = id === "weread";
+        const url = buildPartnerDeepLink(id, book + "." + chapter + "." + verse);
+        return (
+          <a
+            className="study-resource"
+            key={id}
+            data-testid={"study-" + id}
+            href={online ? url : undefined}
+            aria-disabled={!online}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span>
+              <Icon name={bible ? "book" : "archive"} />
+            </span>
+            <div>
+              <strong>{bible ? r("wd") : r("ed")}</strong>
+              <p>{bible ? r("wdHint") + " · " + reference : r("bookstore")}</p>
+              <small>{new URL(url).hostname}</small>
+            </div>
+            <Icon name="arrow" />
+          </a>
+        );
+      })}
+      {online && (
+        <>
+          <a
+            className="study-home"
+            href={STUDY_SITES.weread}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {r("wd")} · wd.bible ↗
+          </a>
+          <details>
+            <summary>{r("moreSites")}</summary>
+            {listStudyMaterials({ language: lang }).map((m) => (
+              <a
+                className="study-home"
+                key={m.id}
+                href={m.url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {m.title} ↗
+              </a>
+            ))}
+          </details>
+        </>
+      )}
+    </section>
+  );
+}
