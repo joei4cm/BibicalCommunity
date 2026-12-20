@@ -1089,6 +1089,7 @@ body:has(.bible-reader) .tab-bar a.active {
   font: 1rem/1.8 system-ui, sans-serif;
   resize: vertical;
 }
+.note-sheet blockquote:focus-visible,
 .note-sheet textarea:focus {
   outline: 2px solid var(--lh-accent);
   outline-offset: 1px;

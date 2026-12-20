@@ -50,6 +50,10 @@ try {
     const box = await id(p, key).boundingBox();
     assert.ok(box.width >= 44 && box.height >= 44);
   }
+  await field.focus();
+  await p.keyboard.press("Shift+Tab");
+  assert.ok(await modal.locator("blockquote").evaluate((el) => el === document.activeElement));
+  await p.keyboard.press("Tab");
   await shot("verse");
   for (const key of ["Tab", "Tab", "Shift+Tab", "Tab"]) {
     await p.keyboard.press(key);

@@ -193,7 +193,7 @@ export function NoteSheet({
       onKeyDown={(e) => {
         if (e.key !== "Tab") return;
         const controls = e.currentTarget.querySelectorAll<HTMLElement>(
-          "button:enabled,textarea:enabled",
+          "button:enabled,textarea:enabled,[tabindex='0']",
         );
         const first = controls.item(0),
           last = controls.item(controls.length - 1);
@@ -221,7 +221,9 @@ export function NoteSheet({
             <Icon name="close" />
           </button>
         </header>
-        {(excerpt || context) && <blockquote>{excerpt || context}</blockquote>}
+        {(excerpt || context) && (
+          <blockquote tabIndex={0}>{excerpt || context}</blockquote>
+        )}
         <OtherVersions journal={journal} />
         <textarea
           ref={input}
