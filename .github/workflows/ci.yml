@@ -89,6 +89,7 @@ jobs:
           trap 'kill "$worker" "$web" || true' EXIT
           curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "http://localhost:$LOCAL_WEB_PORT/health"
           CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-channels.mjs
+          CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-draft-backup.mjs
       - name: Native call answer and multi-device dismissal with local D1
         env:
           WRANGLER_SEND_METRICS: "false"

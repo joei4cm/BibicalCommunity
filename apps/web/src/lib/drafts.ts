@@ -16,6 +16,7 @@ export type Draft = {
   reference?: string;
   title?: string;
   envelope?: Envelope;
+  restoredAlternative?: boolean;
 };
 type Snapshot = {
   entries: Record<string, Draft>;
@@ -65,7 +66,15 @@ function createStore(account: string, kind: Kind) {
       if (sending.get(id) === name) continue;
       const prior = entries[id];
       if (!prior) entries[id] = draft;
-      else if (selected.get(id) === draft.revision) {
+      // Decryptions can finish in any order after a cold start. Keep a
+      // local version ahead of an imported alternative until explicitly chosen.
+      else if (
+        selected.get(id) === draft.revision ||
+        (selected.get(id) !== prior.revision &&
+          (Boolean(prior.restoredAlternative) !== Boolean(draft.restoredAlternative)
+            ? prior.restoredAlternative
+            : (draft.updatedAt ?? 0) > (prior.updatedAt ?? 0)))
+      ) {
         (alternatives[id] ??= []).push(prior);
         entries[id] = draft;
       } else (alternatives[id] ??= []).push(draft);
@@ -142,17 +151,21 @@ function createStore(account: string, kind: Kind) {
     }
   }
 
-  async function persist(name: string, draft: Draft) {
+  async function persist(name: string, draft: Draft, required = false) {
     try {
       if (!current()) return;
       const encrypted = await encryptJson(await getKey(), draft, name);
-      if (!current() || rows.get(name)?.draft !== draft) return;
+      if (!current() || rows.get(name)?.draft !== draft) {
+        if (required) throw new Error("stale_draft");
+        return;
+      }
       localStorage.setItem(name, JSON.stringify(encrypted));
       const old = ancestors.get(name);
       if (old) localStorage.removeItem(old);
       ancestors.delete(name);
     } catch {
       publish({ failed: true });
+      if (required) throw new Error("draft_unavailable");
     }
   }
 
@@ -167,6 +180,7 @@ function createStore(account: string, kind: Kind) {
       ...(before ?? { text: "" }),
       ...patch,
       envelope: undefined,
+      restoredAlternative: undefined,
       revision: crypto.randomUUID(),
       updatedAt: Date.now(),
     };
@@ -185,6 +199,23 @@ function createStore(account: string, kind: Kind) {
       void persist(name, draft);
     }
     publish();
+  }
+
+  // Restore only missing revisions. A quota failure leaves existing drafts
+  // intact and a second import can safely resume where the first stopped.
+  async function restore(id: string, draft: Draft) {
+    if (!snapshot.ready || !current()) throw new Error("unavailable");
+    if (snapshot.entries[id]) draft = { ...draft, restoredAlternative: true };
+    const name = prefix + id + "#" + draft.revision;
+    const encrypted = await encryptJson(await getKey(), draft, name);
+    if (!current()) throw new Error("unavailable");
+    if (find(id, draft.revision) || localStorage.getItem(name) !== null) return false;
+    localStorage.setItem(name, JSON.stringify(encrypted));
+    const currentDraft = snapshot.entries[id];
+    if (currentDraft) selected.set(id, currentDraft.revision);
+    rows.set(name, { id, draft });
+    publish();
+    return true;
   }
 
   function choose(id: string, revision: string) {
@@ -214,11 +245,10 @@ function createStore(account: string, kind: Kind) {
       // lost response does not advance encryption state a second time.
       async prepare(envelope: Envelope) {
         if (!active || !current()) throw new Error("unauthorized");
-        if (!sent.envelope && rows.has(name)) {
-          const draft = { ...sent, envelope };
-          rows.set(name, { id, draft });
-          await persist(name, draft);
-        }
+        if (!rows.has(name)) throw new Error("stale_draft");
+        const draft = sent.envelope ? sent : { ...sent, envelope };
+        rows.set(name, { id, draft });
+        await persist(name, draft, true);
         if (!current()) throw new Error("unauthorized");
       },
       finish(success: boolean) {
@@ -239,6 +269,7 @@ function createStore(account: string, kind: Kind) {
       };
     },
     read: () => snapshot,
+    restore,
     edit,
     choose,
     beginSend,
@@ -268,6 +299,7 @@ export function useDrafts(kind: Kind, account = localStorage.getItem("lh.userId"
   return {
     ...snapshot,
     edit: store.edit,
+    restore: store.restore,
     choose: store.choose,
     beginSend: store.beginSend,
     clearIfUnchanged: store.clearIfUnchanged,

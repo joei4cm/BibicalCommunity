@@ -1174,3 +1174,37 @@ body:has(.bible-reader) .tab-bar a.active {
   border-radius: .9rem;
   cursor: pointer;
 }
+
+.draft-backup summary, .backup-stats, .backup-modes {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+}
+.draft-backup summary { font-weight: 650; cursor: pointer; min-height: 44px; }
+.draft-backup summary::-webkit-details-marker { display: none; }
+.draft-backup summary .ui-icon { margin: 0; color: var(--lh-accent); }
+.draft-backup summary .ui-icon:last-child { margin-inline-start: auto; }
+.draft-backup[open] summary .ui-icon:last-child { transform: rotate(180deg); }
+.backup-body { display: grid; gap: .75rem; margin-top: .75rem; grid-template-columns: minmax(0,1fr); }
+.backup-body p { margin: 0; line-height: 1.65; }
+.backup-body label { display: grid; gap: .35rem; min-width: 0; font-weight: 550; }
+.backup-body :is(textarea,input) {
+  font: inherit;
+  font-size: 1rem;
+  padding: .65rem;
+  width: 100%;
+  min-width: 0;
+  color: var(--lh-ink);
+  background: var(--lh-bg);
+  border-radius: 12px;
+  border: 1px solid var(--lh-border);
+}
+.backup-body .btn { min-height: 44px; white-space: normal; }
+.backup-stats span, .backup-modes .btn { flex: 1; text-align: center; }
+.backup-stats span {
+  border-radius: 14px;
+  background: var(--lh-accent-soft);
+  padding: .8rem;
+  font-size: .85rem;
+}
+.backup-stats strong { display: block; font: bold 1.6rem/1.4 var(--lh-font-reader); color: var(--lh-accent); }

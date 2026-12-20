@@ -30,11 +30,20 @@ else
     -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=LogosHome CI"
 fi
 
-"$tools/zipalign" -f -P 16 4 "$src" "$tmp/aligned.apk"
-"$tools/apksigner" sign --ks "$tmp/key.p12" --ks-key-alias "$ANDROID_KEY_ALIAS" \
-  --ks-pass env:ANDROID_STORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
-  --out "$dest" "$tmp/aligned.apk"
-"$tools/apksigner" verify --verbose --print-certs "$dest"
+sign_apk() {
+  "$tools/zipalign" -f -P 16 4 "$1" "$tmp/aligned.apk"
+  "$tools/apksigner" sign --ks "$tmp/key.p12" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+    --ks-pass env:ANDROID_STORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+    --out "$2" "$tmp/aligned.apk"
+  "$tools/apksigner" verify --verbose --print-certs "$2"
+}
+if [[ ${GITHUB_EVENT_NAME:-} == pull_request && ${NATIVE_BUILD_NUMBER:-1} -gt 1 ]]; then
+  test -z "${ANDROID_KEYSTORE_BASE64:-}"
+  sign_apk "$RUNNER_TEMP/baseline-unsigned.apk" "$RUNNER_TEMP/baseline.apk"
+  baseline=$("$tools/aapt" dump badging "$RUNNER_TEMP/baseline.apk")
+  grep -F "versionCode='1'" <<< "$baseline"
+fi
+sign_apk "$src" "$dest"
 if [[ ${REQUIRE_CALL_PUSH:-false} == true ]]; then
   "$tools/aapt" dump resources "$dest" > "$tmp/resources"
   if ! grep -q 'string/google_app_id' "$tmp/resources"; then
@@ -45,5 +54,8 @@ fi
 unzip -tq "$dest" assets/public/index.html assets/public/corpus/cuvs-v1.pack
 metadata=$("$tools/aapt" dump badging "$dest")
 grep -F "package: name='app.logoshome.shell'" <<< "$metadata"
+if [[ -n ${NATIVE_BUILD_NUMBER:-} ]]; then
+  grep -F "versionCode='$NATIVE_BUILD_NUMBER'" <<< "$metadata"
+fi
 grep -F "versionName='$version'" <<< "$metadata"
 if grep -q 'application-debuggable' <<< "$metadata"; then exit 1; fi
