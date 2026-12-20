@@ -27,7 +27,11 @@ annotationRoutes.post("/", async (c) => {
   const body = annotationSchema.parse(await c.req.json());
   const db = drizzle(c.env.DB, { schema });
   const now = Date.now();
-  const id = createId("ann");
+  // A retry after a lost response must not append another journal note.
+  // Scope the client-generated edit ID to the authenticated owner.
+  const id = body.kind === "note" && body.requestId
+    ? `ann_${c.get("userId")}_${body.requestId}`
+    : createId("ann");
   await db.insert(schema.annotations).values({
     id,
     userId: c.get("userId"),
@@ -42,7 +46,7 @@ annotationRoutes.post("/", async (c) => {
     iv: body.iv,
     createdAt: now,
     updatedAt: now,
-  });
+  }).onConflictDoNothing({ target: schema.annotations.id });
   return c.json({ id }, 201);
 });
 

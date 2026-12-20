@@ -127,6 +127,7 @@ export const verseRefSchema = z.object({
 });
 
 export const annotationSchema = z.object({
+  requestId: z.string().uuid().optional(),
   translationId: z.string(),
   ref: verseRefSchema,
   kind: z.enum(["highlight", "bookmark", "note"]),

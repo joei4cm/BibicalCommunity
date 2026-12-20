@@ -1,4 +1,4 @@
-import { readerHomePath } from "../lib/reader-place";
+import { readerHomePath, guestProgress, continueGuestReading } from "../lib/reader-place";
 import { Icon } from "../components/icons";
 import { useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
@@ -47,7 +47,10 @@ export function LoginPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
-  const returnTo = safeReturnPath((location.state as { from?: string } | null)?.from);
+  const from = (location.state as { from?: string } | null)?.from;
+  const returnTo = safeReturnPath(from);
+  const [progress] = useState(() => guestProgress());
+  const [resume, setResume] = useState(false);
   const [mode, setMode] = useState<Mode>("login");
   const [handle, setHandle] = useState("");
   const [visible, setVisible] = useState(false);
@@ -144,7 +147,7 @@ export function LoginPage() {
           }
         })
         .catch(() => undefined);
-      navigate(returnTo, { replace: true });
+      navigate(safeReturnPath(from), { replace: true });
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "error");
     } finally {
@@ -184,7 +187,8 @@ export function LoginPage() {
         }),
       });
       persistSession(res, nick);
-      navigate(returnTo, { replace: true });
+      if (resume && progress) continueGuestReading(progress);
+      navigate(safeReturnPath(from), { replace: true });
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "error");
     } finally {
@@ -294,6 +298,15 @@ export function LoginPage() {
                 onChange={(e) => setNickname(e.target.value)}
               />
             </div>
+          )}
+          {mode === "register" && progress && (
+            <label className="login-resume">
+              <input type="checkbox" data-testid="register-resume" checked={resume}
+                disabled={busy} onChange={(e) => setResume(e.target.checked)} />
+              <span><strong>{t("auth.resumeGuest")}</strong>
+                <small>{t("auth.resumeGuestNote")}</small>
+              </span>
+            </label>
           )}
           <div className="toolbar">
             <button type="submit" className="btn" data-testid="login-submit" disabled={busy}>

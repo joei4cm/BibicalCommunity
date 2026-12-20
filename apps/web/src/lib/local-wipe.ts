@@ -7,6 +7,7 @@ import { performLocalWipe, type WipeLocalResult } from "@logoshome/crypto";
 export async function wipeLocalClientState(): Promise<WipeLocalResult> {
   return performLocalWipe({
     clearKeys: async () => {
+      window.dispatchEvent(new Event("lh:forget-drafts"));
       const keys = Object.keys(localStorage).filter((k) => k.startsWith("lh."));
       for (const k of keys) localStorage.removeItem(k);
     },

@@ -893,3 +893,122 @@ body:has(.bible-reader) .tab-bar a.active {
   height: 55dvh;
   mask-image: repeating-linear-gradient(black 0 1rem, transparent 1rem 2.6rem);
 }
+
+/* Passage navigation keeps the title and actions in view for long chapters. */
+.passage-dialog {
+  border: 0;
+  background: var(--lh-bg-elevated);
+  color: var(--lh-ink);
+  width: min(32rem, calc(100% - 1.2rem));
+  max-width: 100%;
+  max-height: none;
+  border-radius: 1.5rem;
+  padding: 0;
+  box-shadow: 0 16px 70px #142f3726;
+}
+.passage-dialog::backdrop {
+  background: #0b1e2873;
+  backdrop-filter: blur(3px);
+}
+@media (max-width: 600px) {
+  .passage-dialog {
+    margin: auto auto max(.65rem, env(safe-area-inset-bottom));
+  }
+}
+.app-main:has(.passage-dialog[open]) { overflow-y: hidden; }
+.passage-sheet {
+  display: flex;
+  flex-direction: column;
+  max-height: min(86dvh, 48rem);
+  padding: .8rem 1rem 0;
+}
+.passage-sheet button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: .55rem;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 .45rem;
+  border: 0;
+  background: transparent;
+  border-radius: .8rem;
+  color: var(--lh-ink);
+  font: 600 .92rem/1.3 system-ui, sans-serif;
+  cursor: pointer;
+}
+.passage-sheet button:focus-visible {outline: 2px solid var(--lh-accent); outline-offset: -3px}
+.passage-sheet header,.passage-steps,.passage-testaments {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  flex: none;
+}
+.passage-sheet h2 {
+  margin: 0 auto 0 .18rem;
+  font: 700 1.25rem/1.3 var(--lh-font-reader);
+}
+.passage-sheet h3 {
+  font: 600 .86rem/1.5 system-ui,sans-serif;
+  margin: .7rem 0 .45rem;
+  color:var(--lh-ink-muted);
+}
+.passage-sheet .passage-mode,.passage-testaments button[aria-pressed=true] {
+  color:var(--lh-accent);
+  background:var(--lh-accent-soft);
+  padding-inline:.85rem;
+}
+.passage-steps {
+  background: color-mix(in srgb,currentColor 6%,transparent);
+  border-radius: 1rem;
+  padding:.22rem;
+  margin:.55rem 0 .3rem;
+}
+.passage-steps button,.passage-testaments button { flex:1; }
+.passage-steps button[aria-current] {
+  background: var(--lh-bg-elevated);
+  color: var(--lh-accent);
+  box-shadow:0 1px 4px #20393230;
+}
+.passage-sheet .passage-whole {
+  background:var(--lh-accent);
+  color:var(--lh-on-accent);
+  margin-top:.3rem;
+}
+.passage-scroll {
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  padding:.4rem 0 1rem;
+}
+.passage-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(44px,1fr));
+  gap:.35rem;
+}
+.passage-grid.full {grid-template-columns:repeat(auto-fit,minmax(min(100%,7.4rem),1fr))}
+.passage-grid button {
+  background:var(--lh-bg);
+  border:1px solid var(--lh-border);
+  font-variant-numeric:tabular-nums;
+  padding:.3rem .15rem;
+  overflow-wrap:anywhere;
+}
+.passage-grid button[aria-current],.passage-grid button:active {
+  background:var(--lh-accent-soft);
+  border-color:var(--lh-accent);
+  color:var(--lh-accent);
+}
+.daily-response [data-testid=journal-keep] {
+  color:var(--lh-accent);
+  background:transparent;
+  margin-top:.35rem;
+}
+.daily-response > small {color:var(--lh-ink-muted)}
+.daily-response [role=alert] {
+  border-inline-start: 3px solid var(--lh-accent);
+  background: var(--lh-accent-soft);
+  padding: .7rem .85rem;
+  border-radius: .4rem;
+  font-size: .9rem;
+  color: var(--lh-ink);
+}

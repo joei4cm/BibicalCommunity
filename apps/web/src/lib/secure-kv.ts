@@ -85,3 +85,31 @@ export async function migrateSecureFromLocalStorage(keys: string[]): Promise<voi
     localStorage.removeItem(key);
   }
 }
+
+/** Keep draft keys non-exportable. The read/put pair shares one transaction
+ * so concurrent tabs cannot overwrite each other's newly created key. */
+export async function draftEncryptionKey(account: string): Promise<CryptoKey> {
+  const id = "draft-key:" + account;
+  const db = await openDb();
+  try {
+    const existing = await new Promise<CryptoKey | undefined>((resolve, reject) => {
+      const req = db.transaction(STORE).objectStore(STORE).get(id);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    if (existing) return existing;
+    const key = await crypto.subtle.generateKey(
+      { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
+    );
+    return await new Promise<CryptoKey>((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      const store = tx.objectStore(STORE);
+      const req = store.get(id);
+      req.onsuccess = () => { if (!req.result) store.put(key, id); };
+      tx.oncomplete = () => resolve(req.result ?? key);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
