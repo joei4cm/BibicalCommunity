@@ -1,12 +1,34 @@
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { chromium, devices } from "playwright";
-const url = new URL(process.argv[2]);
-assert.equal(url.protocol, "https:");
-assert.match(url.hostname, /^logoshome-web(?:-[a-z0-9]+)?\.pages\.dev$/);
+import { preview } from "vite";
+
+const local = process.argv[2] === "--local";
+const server = local
+  ? await preview({
+      configFile: false,
+      build: { outDir: fileURLToPath(new URL("../dist", import.meta.url)) },
+      preview: { host: "127.0.0.1" },
+    })
+  : null;
+const url = new URL(server ? server.resolvedUrls.local[0] : process.argv[2]);
+if (!local) {
+  assert.equal(url.protocol, "https:");
+  assert.match(url.hostname, /^logoshome-web(?:-[a-z0-9]+)?\.pages\.dev$/);
+}
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 try {
-  const page = await browser.newPage(devices["iPhone 13"]);
-  page.setDefaultTimeout(30000);
+  const context = await browser.newContext(devices["iPhone 13"]);
+  context.setDefaultTimeout(30000);
+  const page = await context.newPage();
+  let documents = 0;
+  page.on("response", (r) => {
+    if (r.request().isNavigationRequest()) documents++;
+  });
+  if (local) {
+    // The local build must work without remote fonts or APIs.
+    await context.route("https://**", (route) => route.abort());
+  }
   await page.goto(url.href);
   await page.getByTestId("landing-page").waitFor();
   const manifest = await page.locator('link[rel="manifest"]').evaluate((link) => link.href);
@@ -18,15 +40,38 @@ try {
     const image = await page.request.get(src);
     assert.ok(image.ok() && image.headers()["content-type"].startsWith("image/"));
   }
-  await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active);
-  await page.goto(new URL(app.start_url, url).href);
-  await page.locator('.verse-inline[data-verse="51"]').waitFor({ state: "attached" });
-  await page.context().setOffline(true);
-  await page.goto(new URL(app.start_url, url).href);
-  await page.locator('.verse-inline[data-verse="51"]').waitFor({ state: "attached" });
-  await page.goto(new URL("/app/chat", url).href);
-  await page.getByTestId("login-page").waitFor();
-  console.log("Standalone reader, offline restart, protected route, manifest and icons verified.");
+  // A registered worker can still be downloading the corpus. Playwright must
+  // poll the actual controller state, not a Promise or an installing worker.
+  await page.waitForFunction(
+    () => navigator.serviceWorker.controller?.state === "activated",
+    null,
+    {
+      timeout: 90000,
+    },
+  );
+  if (local) {
+    assert.equal(documents, 1, "initial activation must not reload the user's page");
+    await page.getByTestId("offline-ready").waitFor();
+    await page.getByTestId("install-open").click();
+    await page.locator(".install-dialog").waitFor();
+    await page.keyboard.press("Escape");
+  }
+  await page.close();
+  await context.setOffline(true);
+  const offline = await context.newPage();
+  const start = new URL(app.start_url, url).href;
+  const response = await offline.goto(start);
+  assert.ok(
+    response?.fromServiceWorker(),
+    "offline start must come from the installed service worker",
+  );
+  await offline.locator('.verse-inline[data-verse="51"]').waitFor({ state: "attached" });
+  await offline.reload();
+  await offline.locator('.verse-inline[data-verse="51"]').waitFor({ state: "attached" });
+  await offline.goto(new URL("/app/chat", url).href);
+  await offline.getByTestId("login-page").waitFor();
+  console.log("Manifest, icons, offline cold start, reader reload and protected chat verified.");
 } finally {
   await browser.close();
+  server?.httpServer.close();
 }

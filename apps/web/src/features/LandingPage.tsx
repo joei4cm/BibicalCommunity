@@ -182,6 +182,7 @@ export function LandingPage() {
                 {t("landing.practice")}
               </button>
             </div>
+            <InstallLinks />
           </div>
         </section>
         <section id="daily" className="daily">
@@ -241,7 +242,6 @@ export function LandingPage() {
             ))}
           </div>
         </section>
-        <div className="welcome-width"><InstallLinks /></div>
       </main>
       {reflect && <Reflection reading={reading} close={() => setReflect(false)} />}
     </div>

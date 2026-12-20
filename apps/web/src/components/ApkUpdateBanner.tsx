@@ -6,7 +6,7 @@ import {
   isApkUpdateDismissed,
   isCapacitorAndroid,
   markApkUpdateChecked,
-  openApkDownload,
+  releasePage,
   shouldAutoCheckApkUpdate,
   type ApkUpdateInfo,
 } from "../lib/github-release-update";
@@ -42,10 +42,16 @@ export function ApkUpdateBanner({ force = false, variant = "banner", onIdle }: P
         return;
       }
       setBusy(true);
+      setInfo(null);
       setNote(null);
       try {
         const next = await checkApkUpdateFromGithub();
         markApkUpdateChecked();
+        if (next === "no-apk") {
+          setNote(forced ? "no-apk" : null);
+          onIdle?.();
+          return;
+        }
         if (!next) {
           setInfo(null);
           setNote(forced ? "apk_update_latest" : null);
@@ -94,6 +100,14 @@ export function ApkUpdateBanner({ force = false, variant = "banner", onIdle }: P
         >
           {busy ? t("common.loading") : t("me.apkCheckUpdate")}
         </button>
+        {note === "no-apk" && (
+          <p role="status" className="muted" data-testid="me-apk-missing">
+            {t("me.apkUnavailable")}{" "}
+            <a href={releasePage + "/latest"} target="_blank" rel="noreferrer">
+              {t("me.apkReleaseNotes")}
+            </a>
+          </p>
+        )}
         {note === "apk_update_latest" && (
           <p className="muted" data-testid="me-apk-latest">
             {t("me.apkUpToDate")}
@@ -104,9 +118,7 @@ export function ApkUpdateBanner({ force = false, variant = "banner", onIdle }: P
             {t("me.apkUpdateFailed")}
           </p>
         )}
-        {note === "apk_update_android_only" && (
-          <p className="muted">{t("me.apkAndroidOnly")}</p>
-        )}
+        {note === "apk_update_android_only" && <p className="muted">{t("me.apkAndroidOnly")}</p>}
         {info && (
           <div className="me-apk-update-card" data-testid="me-apk-available">
             <p>
@@ -116,9 +128,9 @@ export function ApkUpdateBanner({ force = false, variant = "banner", onIdle }: P
               })}
             </p>
             <div className="toolbar">
-              <button type="button" className="btn" onClick={() => openApkDownload(info)}>
+              <a className="btn" href={info.apkUrl} rel="noreferrer">
                 {t("me.apkDownload")}
-              </button>
+              </a>
               <a className="btn ghost" href={info.releaseUrl} target="_blank" rel="noreferrer">
                 {t("me.apkReleaseNotes")}
               </a>
@@ -140,9 +152,9 @@ export function ApkUpdateBanner({ force = false, variant = "banner", onIdle }: P
         })}
       </p>
       <div className="apk-update-banner-actions">
-        <button type="button" className="btn" onClick={() => openApkDownload(info)}>
+        <a className="btn" href={info.apkUrl} rel="noreferrer">
           {t("me.apkDownload")}
-        </button>
+        </a>
         <button
           type="button"
           className="btn ghost"

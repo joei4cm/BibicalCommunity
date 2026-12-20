@@ -17,6 +17,14 @@ PR 不会发布 Release，不读取 FCM 配置，也不提交 EAS 任务。正�
 
 如只发布桌面安装包，在 Package 手动运行中仅勾选 `publish_desktop`，填写与 package.json 一致的新标签，如 `v0.1.26`。该任务只下载桌面产物，核对六个文件并生成校验清单。手机用户使用已部署的网页应用。完整发布仍需配置下文的 Android 签名和 Firebase。不要使用普通构建的临时签名 APK 覆盖正式版。
 
+### 安装入口和离线验证
+
+首页与“我 → 系统”提供下载入口。打开面板时才请求 GitHub 最新版，只展示标签、文件名和下载地址一致的安装包。仅发布桌面包时，Android 手动检查更新会提示保留现有应用。若有 Apple 已开放的外测邀请，可配置仓库变量 `VITE_TESTFLIGHT_URL` 为 `https://testflight.apple.com/join/` 加八位邀请码。重新部署 Pages 后，iOS 和电脑浏览器会显示入口。未配置或链接格式不符时仅显示网页安装说明。
+
+首次打开网页，待“经文已备好，可离线阅读”出现后再断网。CI 使用真实首页安装，关闭原页面，在新页面离线启动，刷新后验证经文和私有页面登录保护。可在 CI 手动运行时勾选 `check_live_install`，只读验证已部署站点，无需重新部署。
+
+Package 在非 PR 构建摘要列出各平台缺失的配置项，仅检查是否设置。正式发布会在构建前校验配置与版本，完整发布留空标签时采用 `v` 加根目录版本，避免下载入口无法识别带提交号的标签。发布新版本前请同步根目录和各客户端版本号。
+
 ## 本地构建
 
 使用 Node 24、仓库指定的 pnpm 和 npm。仓库根目录执行以下命令。设置 VITE_API_BASE 可覆盖内置 Worker 地址，GitHub Actions 使用同名仓库变量。打包时去掉 PWA 更新脚本和阻塞启动的外部字体请求。
@@ -49,5 +57,7 @@ Android 正式分发时，在 GitHub Actions Secrets 中配置 ANDROID_KEYSTORE_
 | IOS_CERTIFICATE_BASE64、IOS_CERTIFICATE_PASSWORD | 含私钥的 Apple Distribution 证书 .p12 的 Base64 和导出密码 |
 | IOS_PROFILE_BASE64 | 对应应用的 App Store .mobileprovision 的 Base64，推送环境须为 production |
 | ASC_KEY_ID、ASC_ISSUER_ID、ASC_PRIVATE_KEY | 有上传权限的 App Store Connect 团队 API 密钥 ID、签发者 ID 和完整 .p8 文本。与 APNs 服务端密钥分开 |
+
+可先在 Package 手动运行中选择 main，仅勾选 `verify_ios_signing`。这一步需要证书、密码和描述文件，实际导出并检查签名、包名、生产 APNs 权限和后台模式。不会读取上传密钥、提交 TestFlight 或保留签名 IPA。此检查不代表推送已送达真机。
 
 先配置 [Worker 的 APNs 与 TURN](mobile-calls.md)。在 Actions → Package → Run workflow 选择 main，勾选 upload_testflight。无需勾选 create_release。该操作将构建并签名 Capacitor 客户端，检查最终应用的包名、签名权限与后台模式，再将 IPA 提交到 App Store Connect。签名材料和 IPA 不进入 GitHub Release。等待 Apple 处理完成，在 TestFlight 分配测试组并通过邀请安装。普通推送、PR 和打标签不会自动上传到 Apple。

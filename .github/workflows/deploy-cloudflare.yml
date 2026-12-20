@@ -159,6 +159,7 @@ jobs:
       - name: Build web (VITE_API_BASE → Worker)
         env:
           VITE_API_BASE: ${{ steps.deploy_api.outputs.api_base }}
+          VITE_TESTFLIGHT_URL: ${{ vars.VITE_TESTFLIGHT_URL }}
         run: pnpm --filter @logoshome/web build
 
       - name: Deploy web to Cloudflare Pages

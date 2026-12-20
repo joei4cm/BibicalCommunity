@@ -250,57 +250,168 @@
 }
 
 .install-links {
-  border-top: 1px solid var(--lh-border);
-  padding-block: 1rem 2rem;
-  color: var(--lh-ink);
+  margin-top: 0.8rem;
+  display: flex;
+  align-items: center;
+  gap: 0 1rem;
+  flex-wrap: wrap;
+  color: var(--lh-accent);
+  text-align: start;
 }
-.install-links summary,
-.install-links div a {
+.install-links :is(.install-open, .install-file, .install-status, .install-release),
+.install-dialog header {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.install-links :is(.install-open, .install-retry, header button) {
+  cursor: pointer;
+  color: var(--lh-accent);
+  background: none;
+  min-height: 44px;
+  border: none;
+  padding: 0;
+  font:
+    600 0.91rem/1.45 system-ui,
+    sans-serif;
+}
+.install-status {
+  color: var(--lh-ink-muted);
+  font-size: 0.81rem;
+}
+.install-links .ui-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+  flex-shrink: 0;
+}
+.install-status .ui-icon {
+  width: 0.95rem;
+  color: var(--lh-accent);
+}
+.install-dialog {
+  width: min(94vw, 29rem);
+  max-width: 100%;
+  max-height: 88dvh;
+  border: 1px solid var(--lh-border);
+  padding: 0;
+  background: var(--lh-bg-elevated);
+  color: var(--lh-ink);
+  border-radius: 1.4rem;
+  overscroll-behavior: contain;
+  margin: auto;
+  text-align: start;
+}
+.install-dialog::backdrop {
+  background: rgb(7 32 29 / 48%);
+  backdrop-filter: blur(4px);
+}
+.install-dialog section {
+  padding: 0 1.2rem 0.8rem;
+}
+.install-dialog header {
+  position: sticky;
+  top: 0;
+  padding: 0.7rem 0;
+  background: var(--lh-bg-elevated);
+  justify-content: space-between;
+}
+.install-dialog header button {
+  width: 44px;
+  display: grid;
+  place-items: center;
+  margin-right: -0.5rem;
+}
+.install-dialog header h2 {
+  font: 700 1.3rem/1.5 var(--lh-font-reader);
+  margin: 0;
+}
+.install-dialog h3 {
+  margin: 1.3rem 0 0.45rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 48px;
-  cursor: pointer;
-  gap: 0.65rem;
+  font:
+    650 1rem/1.5 system-ui,
+    sans-serif;
 }
-.install-links summary {
-  font: bold 1.15rem var(--lh-font-reader);
-  list-style: none;
-}
-.install-links summary::-webkit-details-marker {
-  display: none;
-}
-.install-links[open] summary svg {
-  transform: rotate(180deg);
-}
-.install-links .ui-icon {
-  margin: 0;
-  color: var(--lh-accent);
-}
-.install-links p,
-.install-links small {
-  color: var(--lh-ink-muted);
-  font-size: 0.85rem;
-}
-.install-links div {
+.install-guide {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
-  gap: 0.65rem;
-}
-.install-links div a {
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--lh-border);
-  border-radius: 1rem;
-  background: var(--lh-bg-elevated);
-}
-.install-links div a:hover {
+  grid-template-columns: auto 1fr;
+  gap: 0.65rem 0.8rem;
+  align-items: center;
+  padding: 1rem;
   background: var(--lh-accent-soft);
+  border-radius: 1rem;
 }
-.install-links small {
+.install-guide img {
+  border-radius: 0.8rem;
+}
+.install-guide > :is(p, button) {
+  grid-column: 1 / -1;
+}
+.install-links .install-dialog p,
+.install-dialog small {
+  max-width: none;
+  text-wrap: pretty;
+  color: var(--lh-ink-muted);
+  font:
+    400 0.84rem/1.6 system-ui,
+    sans-serif;
+  margin: 0.6rem 0 0;
+}
+.install-links .install-guide p,
+.install-dialog small {
+  margin: 0;
+}
+.install-dialog small {
+  font-size: 0.8rem;
+  text-align: end;
+}
+.install-file {
+  padding: 0.8rem 0;
+  min-height: 52px;
+  border-bottom: 1px solid var(--lh-border);
+  color: var(--lh-ink);
+  font-size: 0.95rem;
+}
+.install-file small {
   margin-left: auto;
 }
-.install-links > a {
+.install-file .ui-icon,
+.install-release {
   color: var(--lh-accent);
+}
+.install-release {
+  min-height: 44px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin-top: 0.3rem;
+}
+.install-links :is(a, button):hover {
   text-decoration: underline;
   text-underline-offset: 4px;
+}
+@media (max-width: 720px) {
+  .welcome-hero .install-links {
+    justify-content: center;
+    margin-top: 0.25rem;
+  }
+  .welcome-hero:has(.install-links)::before {
+    mask-image: linear-gradient(transparent 14%, black 42%);
+  }
+  .install-dialog {
+    width: 100%;
+    max-height: 90dvh;
+    margin: auto 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-radius: 1.5rem 1.5rem 0 0;
+  }
+}
+.install-links .install-guide .btn {
+  color: var(--lh-on-accent);
+  background: var(--lh-accent);
+  border-radius: 0.8rem;
+  min-height: 44px;
+  padding: 0.6rem 1rem;
 }
