@@ -1,0 +1,134 @@
+.offline-library {
+  --library-app: #81799d;
+  --library-study: #6195ae;
+  --library-bible: #298579;
+  --library-devotion: #c08b45;
+  color: var(--lh-ink);
+  padding: 1rem 0 0.4rem;
+  text-align: start;
+  font:
+    400 0.9rem/1.5 system-ui,
+    sans-serif;
+}
+.offline-heading,
+.offline-library li {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.offline-heading strong {
+  font-size: 1rem;
+}
+.offline-library ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 0.45rem 1.1rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.offline-heading span,
+.offline-library li :last-child {
+  margin-inline-start: auto;
+  font-size: 0.8rem;
+  color: var(--lh-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.offline-library li strong:last-child {
+  color: var(--lh-ink);
+}
+.offline-meter {
+  height: 0.5rem;
+  display: flex;
+  overflow: hidden;
+  background: var(--lh-border);
+  border-radius: 1rem;
+  margin: 0.65rem 0 0.8rem;
+}
+.offline-meter i {
+  background: currentColor;
+}
+.offline-meter i + i {
+  border-inline-start: 1px solid var(--lh-bg-elevated);
+}
+.offline-library .ui-icon {
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+}
+.offline-meter i:nth-child(1),
+.offline-library li:nth-child(1) .ui-icon {
+  color: var(--library-bible);
+}
+.offline-meter i:nth-child(2),
+.offline-library li:nth-child(2) .ui-icon {
+  color: var(--library-study);
+}
+.offline-meter i:nth-child(3),
+.offline-library li:nth-child(3) .ui-icon {
+  color: var(--library-devotion);
+}
+.offline-meter i:nth-child(4),
+.offline-library li:nth-child(4) .ui-icon {
+  color: var(--library-app);
+}
+.offline-help {
+  margin: 0.9rem 0 0.5rem;
+  color: var(--lh-ink-muted);
+  font-size: 0.84rem;
+}
+.offline-library .offline-action,
+.reader-recovery > .offline-action {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: none;
+  border-radius: 0.85rem;
+  background: var(--lh-accent);
+  color: var(--lh-on-accent);
+  font:
+    600 0.92rem/1.45 system-ui,
+    sans-serif;
+  min-height: 46px;
+  padding: 0.5rem 0.8rem;
+  cursor: pointer;
+}
+.reader-recovery:has(.offline-library button) > .offline-action {
+  color: var(--lh-accent);
+  background: transparent;
+  border: 1px solid var(--lh-border);
+  margin-top: 0.25rem;
+}
+.reader-recovery button:disabled,
+.offline-library button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.reader-recovery {
+  width: min(28rem, 90vw);
+  margin: max(env(safe-area-inset-top), 10vh) auto 1.5rem;
+  text-align: center;
+  color: var(--lh-ink);
+}
+.reader-recovery > .ui-icon {
+  color: var(--lh-accent);
+  width: 2.2rem;
+  height: 2.2rem;
+  margin: 0 auto;
+}
+.reader-recovery h1 {
+  font: 700 1.35rem/1.45 var(--lh-font-reader);
+  margin: 0.7rem 0;
+}
+.reader-recovery > button {
+  margin: 1rem 0 0.5rem;
+}
+.reader-recovery > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--lh-accent);
+}
