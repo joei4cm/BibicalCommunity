@@ -60,6 +60,8 @@ try {
   await tap("reader-dock-study");
   await page.locator(".bible-study-body").first().waitFor();
   assert.match(await id("reader-study-commentary").innerText(), /1:1–5/);
+  assert.match(await id("study-intro").innerText(), /本章导读/);
+  assert.match(await id("reader-study-commentary").innerText(), /中文机器翻译/);
   const outline = id("study-outline").locator("summary");
   assert.match(await outline.innerText(), /1:1-18/);
   await outline.tap();

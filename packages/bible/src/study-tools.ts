@@ -47,11 +47,11 @@ export const MHCC_ZH_LOCAL_BASE = "/study/mhcc-zh";
 const STUDY_COMMENTARIES_ALL: StudyCommentaryMeta[] = [
   {
     id: "mhcc-zh",
-    name: "马太·亨利简明（中文）",
+    name: "马太·亨利简明（随书版）",
     nameI18n: {
-      zh: "马太·亨利简明（中文）",
-      en: "Matthew Henry Concise (Chinese)",
-      ja: "マシュー・ヘンリー簡約（中国語）",
+      zh: "马太·亨利简明（随书版）",
+      en: "Matthew Henry Concise (bundled)",
+      ja: "マシュー・ヘンリー簡約（収録版）",
     },
     license: "Public Domain EN · Chinese CC0 pack / on-demand MT",
     language: "zh",
@@ -150,6 +150,13 @@ export const STUDY_CROSSREF_SOURCE: StudyCommentaryMeta = {
   language: "en",
   crossRefStyle: true,
 };
+
+// The legacy "mhcc-zh" pack contains untranslated and partially translated
+// entries even when chapter.language is "zh". Ignore isolated Latin names.
+export function bundledCommentaryLanguage(text: string): "en" | "mixed" | "zh" {
+  if (!/[一-龥]/.test(text)) return "en";
+  return /(?:[A-Za-z]+[.,;:!?]?\s+){5}[A-Za-z]+/.test(text) ? "mixed" : "zh";
+}
 
 export interface CommentaryEntry {
   verses?: number[];

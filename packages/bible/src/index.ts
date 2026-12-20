@@ -33,3 +33,4 @@ export { ASV_JOHN_1 } from "./sample-asv-john1.js";
 export { BUNGO_JOHN_1 } from "./sample-bungo-john1.js";
 export { WEB_PSALM_23 } from "./sample-web-ps23.js";
 export * from "./study-guides.js";
+export * from "./chapter-guides.js";
