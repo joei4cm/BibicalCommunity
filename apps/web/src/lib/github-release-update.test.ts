@@ -4,6 +4,7 @@ import {
   isRemoteNewer,
   parseSemverParts,
   pickAndroidApkAsset,
+  releasePage,
 } from "./github-release-update.ts";
 
 test("parseSemverParts strips v and build metadata", () => {
@@ -18,15 +19,22 @@ test("isRemoteNewer compares triples", () => {
   assert.equal(isRemoteNewer("1.0.0", "0.9.9"), true);
 });
 
-test("pickAndroidApkAsset prefers LogosHome android apk", () => {
-  const hit = pickAndroidApkAsset([
-    { name: "LogosHome-0.1.11-web-dist.zip", browser_download_url: "a", size: 1 },
-    {
-      name: "LogosHome-0.1.11-android-debug.apk",
-      browser_download_url: "https://example/apk",
-      size: 2,
-    },
-    { name: "other.apk", browser_download_url: "b", size: 3 },
-  ]);
-  assert.equal(hit?.name, "LogosHome-0.1.11-android-debug.apk");
+test("only the matching non-empty release APK is offered for installation", () => {
+  const tag = "v0.1.26";
+  const asset = (name: string) => ({
+    name,
+    browser_download_url: `${releasePage}/download/${tag}/${name}`,
+    size: 100,
+  });
+  const apk = asset("LogosHome-0.1.26-android.apk");
+  const invalid = [
+    asset("LogosHome-0.1.26-android-debug.apk"),
+    asset("LogosHome-0.1.25-android.apk"),
+    asset("other.apk"),
+    { ...apk, size: 0 },
+    { ...apk, browser_download_url: "https://example.com/file.apk" },
+    { ...apk, browser_download_url: apk.browser_download_url.replace(tag, "v0.1.25") },
+  ];
+  assert.equal(pickAndroidApkAsset(invalid, tag), null);
+  assert.equal(pickAndroidApkAsset([...invalid, apk], tag), apk);
 });

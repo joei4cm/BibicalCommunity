@@ -14,6 +14,10 @@ on:
         description: "Publish a GitHub Release with APK / desktop / iOS sim / web-dist"
         type: boolean
         default: false
+      publish_desktop:
+        description: "Publish desktop installers only, with mobile web installation instructions (requires release_tag)"
+        type: boolean
+        default: false
       release_tag:
         description: "Tag name for the release (e.g. v0.1.3). Optional when publishing."
         type: string
@@ -59,8 +63,16 @@ jobs:
           node-version: 24
           cache: pnpm
       - id: version
+        env:
+          DESKTOP_ONLY: ${{ inputs.publish_desktop }}
+          FULL_RELEASE: ${{ inputs.create_release }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           BASE=$(node -p "require('./package.json').version")
+          if [[ "$DESKTOP_ONLY" == true && ( "$FULL_RELEASE" == true || "$RELEASE_TAG" != "v$BASE" || "$GITHUB_REF" == refs/tags/* ) ]]; then
+            echo "::error::Desktop release needs a branch, the matching version tag and create_release disabled."
+            exit 1
+          fi
           HASH=$(git rev-parse --short=6 HEAD)
           echo "app_version=${BASE}+${HASH}" >> "$GITHUB_OUTPUT"
           echo "VITE_APP_VERSION=${BASE}+${HASH}" >> "$GITHUB_ENV"
@@ -115,9 +127,16 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run ${{ matrix.script }} -- --publish never
-      - name: Launch packaged Electron and reload a deep link
+      - name: Launch the DEB and AppImage payloads offline
         if: runner.os == 'Linux'
-        run: xvfb-run -a npm run smoke -- release/linux-unpacked/LogosHome
+        run: |
+          set -euo pipefail
+          test "$(dpkg-deb -f release/*.deb Version)" = "$(node -p 'require("./package.json").version')"
+          dpkg-deb -x release/*.deb "$RUNNER_TEMP/deb"
+          xvfb-run -a npm run smoke -- "$RUNNER_TEMP/deb/opt/LogosHome/LogosHome"
+          image=$(realpath release/*.AppImage)
+          (cd "$RUNNER_TEMP" && "$image" --appimage-extract >/dev/null)
+          xvfb-run -a npm run smoke -- "$RUNNER_TEMP/squashfs-root/LogosHome"
       - name: Install NSIS setup and launch the installed application
         if: runner.os == 'Windows'
         timeout-minutes: 4
@@ -418,6 +437,43 @@ jobs:
         # Prefer Capacitor Archive for first personal-developer TestFlight — see docs/ios-personal-developer.md
         run: eas build --platform ios --profile testflight --non-interactive --no-wait
         continue-on-error: true
+
+  desktop-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_desktop && !inputs.create_release
+    needs: [web-dist, desktop, android-install, mobile-ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: installers
+      - name: Publish only verified desktop formats
+        working-directory: installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('../package.json').version")
+          tag="v$version"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag"; then
+            echo "::error::Release tag already exists"
+            exit 1
+          else
+            test "$?" = 2
+          fi
+          files=()
+          for suffix in win-x64-setup.exe win-x64-portable.exe mac-arm64.dmg mac-arm64.zip linux-amd64.deb linux-x86_64.AppImage; do
+            file="LogosHome-$version-$suffix"
+            test -s "$file"
+            files+=("$file")
+          done
+          sha256sum "${files[@]}" > SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --title "LogosHome $tag" \
+            --notes-file ../docs/desktop-release.md "${files[@]}" SHA256SUMS
 
   release:
     # Tag pushes always publish. Manual Package runs publish when create_release=true.
