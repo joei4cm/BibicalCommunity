@@ -211,7 +211,7 @@ export async function loadChapter(
     if (!url) throw new Error("Missing external URL template");
     const ssoOn = Boolean(meta.ssoFlag && sso[meta.ssoFlag]);
     if (ssoOn) {
-      return { external: true, url: `${url}&sso=1`, meta, sso: true as const };
+      return { external: true, url: `${url}${url.includes("?") ? "&" : "?"}sso=1`, meta, sso: true as const };
     }
     return { external: true, url, meta, sso: false as const };
   }

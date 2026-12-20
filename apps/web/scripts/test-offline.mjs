@@ -59,11 +59,24 @@ try {
   await verse(3).tap();
   await tap("reader-dock-study");
   await page.locator(".bible-study-body").first().waitFor();
+  assert.match(await id("reader-study-commentary").innerText(), /1:1–5/);
+  await tap("study-context");
+  assert.equal(await page.locator(".study-lines p").count(),5);
+  await tap("study-context");
+  await tap("reader-study-tab-library");
+  for (const site of ["study-weread", "study-endao"]) {
+    assert.equal(await id(site).getAttribute("href"), null);
+  }
   await tap("reader-study-tab-dict");
-  await id("reader-study-dict-input").fill("G26");
+  await id("reader-study-dict-input").fill("爱心");
   await tap("reader-dictionary-result-G26");
   await id("reader-study-dict-focus").waitFor();
+  await id("study-word-0").waitFor();
   await tap("reader-study-tab-crossrefs");
+  await id("study-credit").waitFor();
+  await page.waitForFunction(() =>
+    document.querySelector('[data-testid="reader-study-xref-preview-0"]')?.textContent?.includes("起初"),
+  );
   await tap("reader-study-xref-0");
   await page.waitForURL(/\/app\/read\/gen\/1\?verse=1/);
   await tap("reader-quick-search");

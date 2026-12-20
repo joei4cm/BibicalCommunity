@@ -1,0 +1,7 @@
+Cross References © OpenBible.info, 2016-02-01. Creative Commons Attribution (CC BY).
+https://www.openbible.info/labs/cross-references/
+https://creativecommons.org/licenses/by/4.0/
+TSV mirror: https://github.com/neuu-org/bible-crossrefs-dataset/blob/8aa012820f5881a787e87d71005a22f52844c4fb/data/00_raw/openbible/cross_references.txt
+LogosHome adaptations: matched to local verse numbering, linked range starts, removed
+duplicates and self-links, selected up to five positive-vote references per verse,
+and compressed the index. References are suggestions, not doctrinal endorsements.

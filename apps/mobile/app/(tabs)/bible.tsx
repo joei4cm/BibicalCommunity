@@ -12,13 +12,12 @@ import {
 import { useLocalSearchParams } from "expo-router";
 import {
   adjacentChapter,
-  buildPartnerAuthUrl,
+  buildPartnerDeepLink,
   formatVerseNumLabel,
   getBook,
   isPartnerId,
   listBooks,
   listDownloadableCorpusCatalog,
-  listStudyMaterials,
   listTranslations,
   type DownloadableCorpusPack,
   type InstalledTranslationSummary,
@@ -27,6 +26,7 @@ import {
 import { t, VerseTap } from "@logoshome/shared";
 import { api, getApiBase, getToken, hydrateToken } from "../../src/api";
 import { bibleLocalDb, installDownloadedPack, readLocalChapter } from "../../src/bible-local-db";
+import { StudySheet } from "../../src/StudySheet";
 import { useLocale } from "../../src/locale";
 import { decryptJson, encryptJson } from "../../src/note-crypto";
 import {
@@ -97,14 +97,18 @@ export default function BibleScreen() {
   const scroll = useRef<ScrollView>(null);
   const tap = useRef(new VerseTap()).current;
   const notesY = useRef(0);
-  function goTo(book: string, chapter: number, verse: number | null = null) {
-    tap.cancel();
-    setBookId(book);
-    setChapterNum(chapter);
-    setSelectedVerse(verse);
-    setPanel(null);
-    scroll.current?.scrollTo({ y: 0, animated: false });
-  }
+  const goTo = useCallback(
+    (book: string, chapter: number, verse: number | null = null) => {
+      tap.cancel();
+      setStudying(false);
+      setBookId(book);
+      setChapterNum(chapter);
+      setSelectedVerse(verse);
+      setPanel(null);
+      scroll.current?.scrollTo({ y: 0, animated: false });
+    },
+    [tap],
+  );
   const [external, setExternal] = useState<ExternalChapter | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -174,7 +178,7 @@ export default function BibleScreen() {
   const apiBase = getApiBase();
   const studyLang = bookLocaleKey(locale);
   const bookNameLocale = studyLang;
-  const studyMaterials = useMemo(() => listStudyMaterials({ language: studyLang }), [studyLang]);
+  const [studying, setStudying] = useState(false);
   const currentBook = getBook(bookId) ?? books.find((b) => b.id === "John") ?? books[0];
   const picked = getBook(pickerBook) ?? currentBook;
   const chapterOptions = Array.from({ length: picked?.chapters ?? 1 }, (_, i) => i + 1);
@@ -258,10 +262,7 @@ export default function BibleScreen() {
     const partner = external.meta.ssoFlag;
     const href =
       partner && isPartnerId(partner)
-        ? buildPartnerAuthUrl(partner, {
-            ref,
-            ssoEnabled: Boolean(external.sso) || external.url.includes("sso=1"),
-          })
+        ? buildPartnerDeepLink(partner, ref)
         : external.url;
     void Linking.openURL(href);
   }
@@ -993,18 +994,32 @@ export default function BibleScreen() {
           </View>
         )}
 
-        <Text style={[styles.section, { marginTop: 28 }]}>{t(locale, "reader.study")}</Text>
-        {studyMaterials.map((m) => (
+        {verses.length > 0 && (
           <Pressable
-            key={m.id}
-            style={styles.studyItem}
-            onPress={() => void Linking.openURL(m.url)}
+            style={styles.btn}
+            onPress={() => {
+              setSelectedVerse(selectedVerse ?? verses[0]!.verse);
+              setStudying(true);
+            }}
           >
-            <Text style={styles.studyTitle}>{m.title}</Text>
-            <Text style={styles.muted}>{m.license}</Text>
+            <Text style={styles.btnText}>
+              {t(locale, "reader.study")} · {passageTitle}
+            </Text>
           </Pressable>
-        ))}
+        )}
       </ScrollView>
+      {studying && selectedVerse != null && (
+        <StudySheet
+          book={bookId}
+          chapter={chapterNum}
+          title={passageTitle}
+          verses={verses}
+          verse={selectedVerse}
+          onVerse={setSelectedVerse}
+          onClose={() => setStudying(false)}
+          onJump={goTo}
+        />
+      )}
       {selectedVerse != null && !external && (
         <View style={styles.toolbar}>
           <Pressable
@@ -1014,6 +1029,13 @@ export default function BibleScreen() {
             <Text style={styles.toolText}>
               {passageTitle}:{selectedVerse} · {t(locale, "reader.notesPanel")}
             </Text>
+          </Pressable>
+          <Pressable
+            style={styles.tool}
+            testID="reader-dock-study"
+            onPress={() => setStudying(true)}
+          >
+            <Text style={styles.toolText}>{t(locale, "reader.study")}</Text>
           </Pressable>
           <Pressable style={styles.tool} onPress={() => setSelectedVerse(null)}>
             <Text style={styles.btnGhostText}>{t(locale, "reader.clearSelection")}</Text>
@@ -1126,8 +1148,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#cfc7b6",
   },
-  studyItem: { marginTop: 10 },
-  studyTitle: { color: "#0f6b5c", fontWeight: "600", fontSize: 16 },
   catalogPanel: {
     marginBottom: 16,
     padding: 12,

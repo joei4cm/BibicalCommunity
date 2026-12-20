@@ -1,3 +1,4 @@
+import { buildPartnerDeepLink, STUDY_SITES } from "./partners.js";
 import { isDisallowedContentSource } from "./content-policy.js";
 
 export type TranslationLicense = "public-domain" | "licensed" | "external";
@@ -164,22 +165,22 @@ export const TRANSLATION_REGISTRY: TranslationMeta[] = [
   {
     id: "endao",
     abbreviation: "恩道",
-    name: { "zh-CN": "恩道译本（外链）", en: "Endao (external)", ja: "恩道（外部）" },
+    name: { "zh-CN": "恩道电子书（外链）", en: "Endao Books (external)", ja: "恩道（外部）" },
     language: "zh",
     license: "external",
     provider: "external",
-    externalUrlTemplate: "https://www.edobible.com/?ref={ref}",
+    externalUrlTemplate: STUDY_SITES.endao,
     ssoFlag: "endao",
     available: false,
   },
   {
     id: "weread",
     abbreviation: "微读",
-    name: { "zh-CN": "微读书城（外链）", en: "WeRead Bible (external)", ja: "微読（外部）" },
+    name: { "zh-CN": "微读圣经（外链）", en: "WeDevote Bible (external)", ja: "微読（外部）" },
     language: "zh",
     license: "external",
     provider: "external",
-    externalUrlTemplate: "https://bible.weixin.qq.com/?ref={ref}",
+    externalUrlTemplate: STUDY_SITES.weread,
     ssoFlag: "weread",
     available: false,
   },
@@ -281,6 +282,7 @@ export function getTranslation(id: string): TranslationMeta | undefined {
 }
 
 export function buildExternalUrl(meta: TranslationMeta, ref: string): string | null {
+  if (meta.ssoFlag) return buildPartnerDeepLink(meta.ssoFlag, ref);
   if (!meta.externalUrlTemplate) return null;
   return meta.externalUrlTemplate.replace("{ref}", encodeURIComponent(ref));
 }

@@ -1,14 +1,10 @@
 import { Hono } from "hono";
-import {
-  buildPartnerAuthUrl,
-  isPartnerId,
-  type PartnerId,
-} from "@logoshome/bible";
+import { buildPartnerAuthUrl, isPartnerId, type PartnerId } from "@logoshome/bible";
 import type { Env } from "../env";
 import { randomToken } from "../services/crypto";
 
 /**
- * Partner SSO / deep-link adapters for 恩道 (Endao) and 微读 (WeRead).
+ * Partner SSO / deep-link adapters for 恩道 (Endao) and 微读圣经 (WeDevote).
  * Feature flags: ENDAO_SSO_ENABLED / WEREAD_SSO_ENABLED.
  *
  * When a flag is false (default): UI and this route return deep-link handoff
@@ -21,8 +17,12 @@ import { randomToken } from "../services/crypto";
 export const partnerRoutes = new Hono<{ Bindings: Env }>();
 
 function ssoEnabled(env: Env, partner: PartnerId): boolean {
-  if (partner === "endao") return env.ENDAO_SSO_ENABLED === "true";
-  return env.WEREAD_SSO_ENABLED === "true";
+  const enabled = partner === "endao" ? env.ENDAO_SSO_ENABLED : env.WEREAD_SSO_ENABLED;
+  return (
+    enabled === "true" &&
+    (useMockIdp(env) ||
+      Boolean(oauthClientId(env, partner) && authorizeBase(env, partner)?.startsWith("https://")))
+  );
 }
 
 function useMockIdp(env: Env): boolean {
@@ -30,17 +30,14 @@ function useMockIdp(env: Env): boolean {
 }
 
 function oauthClientId(env: Env, partner: PartnerId): string | undefined {
-  const raw =
-    partner === "endao" ? env.ENDAO_OAUTH_CLIENT_ID : env.WEREAD_OAUTH_CLIENT_ID;
+  const raw = partner === "endao" ? env.ENDAO_OAUTH_CLIENT_ID : env.WEREAD_OAUTH_CLIENT_ID;
   const trimmed = raw?.trim();
   return trimmed || undefined;
 }
 
 function authorizeBase(env: Env, partner: PartnerId): string | undefined {
   const raw =
-    partner === "endao"
-      ? env.ENDAO_OAUTH_AUTHORIZE_BASE
-      : env.WEREAD_OAUTH_AUTHORIZE_BASE;
+    partner === "endao" ? env.ENDAO_OAUTH_AUTHORIZE_BASE : env.WEREAD_OAUTH_AUTHORIZE_BASE;
   const trimmed = raw?.trim();
   return trimmed || undefined;
 }
@@ -53,20 +50,9 @@ function redirectUri(env: Env, partner: PartnerId, requestUrl: string): string {
 }
 
 function oauthClientSecret(env: Env, partner: PartnerId): string | undefined {
-  const raw =
-    partner === "endao" ? env.ENDAO_OAUTH_CLIENT_SECRET : env.WEREAD_OAUTH_CLIENT_SECRET;
+  const raw = partner === "endao" ? env.ENDAO_OAUTH_CLIENT_SECRET : env.WEREAD_OAUTH_CLIENT_SECRET;
   const trimmed = raw?.trim();
   return trimmed || undefined;
-}
-
-function oauthTokenUrl(env: Env, partner: PartnerId): string {
-  const override =
-    partner === "endao" ? env.ENDAO_OAUTH_TOKEN_URL : env.WEREAD_OAUTH_TOKEN_URL;
-  const trimmed = override?.trim();
-  if (trimmed) return trimmed;
-  return partner === "endao"
-    ? "https://oauth.edobible.com/token"
-    : "https://api.weixin.qq.com/sns/oauth2/access_token";
 }
 
 /**
@@ -84,6 +70,19 @@ export async function exchangePartnerCode(
   if (!clientId || !clientSecret) {
     return { attempted: false, ok: false, error: "missing_oauth_credentials" };
   }
+  const endpoint = (
+    partner === "endao" ? env.ENDAO_OAUTH_TOKEN_URL : env.WEREAD_OAUTH_TOKEN_URL
+  )?.trim();
+  // Public reading links imply no OAuth relationship. Never guess where to send a secret.
+  if (
+    !endpoint ||
+    !(
+      endpoint.startsWith("https://") ||
+      (useMockIdp(env) && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(endpoint))
+    )
+  ) {
+    return { attempted: false, ok: false, error: "missing_token_endpoint" };
+  }
   const body = new URLSearchParams({
     grant_type: "authorization_code",
     code,
@@ -92,7 +91,8 @@ export async function exchangePartnerCode(
     redirect_uri: redirectUri(env, partner, requestUrl),
   });
   try {
-    const res = await fetch(oauthTokenUrl(env, partner), {
+    const res = await fetch(endpoint, {
+      redirect: "error",
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
       body,
@@ -110,8 +110,8 @@ export async function exchangePartnerCode(
 
 partnerRoutes.get("/status", (c) => {
   return c.json({
-    endao: { ssoEnabled: c.env.ENDAO_SSO_ENABLED === "true", id: "endao" },
-    weread: { ssoEnabled: c.env.WEREAD_SSO_ENABLED === "true", id: "weread" },
+    endao: { ssoEnabled: ssoEnabled(c.env, "endao"), id: "endao" },
+    weread: { ssoEnabled: ssoEnabled(c.env, "weread"), id: "weread" },
     mockIdp: useMockIdp(c.env),
   });
 });
@@ -163,8 +163,7 @@ partnerRoutes.get("/mock-authorize", (c) => {
   const partner = c.req.query("partner") ?? "endao";
   const state = c.req.query("state") ?? "";
   const ref = c.req.query("ref") ?? "";
-  const redirectUriParam =
-    c.req.query("redirect_uri") ?? `/v1/partners/${partner}/callback`;
+  const redirectUriParam = c.req.query("redirect_uri") ?? `/v1/partners/${partner}/callback`;
   const code = `mock_${randomToken(6)}`;
   const target = new URL(redirectUriParam, c.req.url);
   target.searchParams.set("code", code);
@@ -196,8 +195,10 @@ partnerRoutes.post("/mock-token", async (c) => {
     code = String(body.code ?? "");
   }
   const known =
-    (clientId === c.env.ENDAO_OAUTH_CLIENT_ID && clientSecret === c.env.ENDAO_OAUTH_CLIENT_SECRET) ||
-    (clientId === c.env.WEREAD_OAUTH_CLIENT_ID && clientSecret === c.env.WEREAD_OAUTH_CLIENT_SECRET);
+    (clientId === c.env.ENDAO_OAUTH_CLIENT_ID &&
+      clientSecret === c.env.ENDAO_OAUTH_CLIENT_SECRET) ||
+    (clientId === c.env.WEREAD_OAUTH_CLIENT_ID &&
+      clientSecret === c.env.WEREAD_OAUTH_CLIENT_SECRET);
   if (!known || !code) {
     return c.json({ error: "invalid_client" }, 401);
   }
@@ -222,7 +223,7 @@ partnerRoutes.get("/:id/callback", async (c) => {
     attempted: false,
     ok: false,
   };
-  if (!mock && code) {
+  if (ssoEnabled(c.env, id) && !mock && code) {
     tokenExchange = await exchangePartnerCode(c.env, id, code, c.req.url);
   }
 

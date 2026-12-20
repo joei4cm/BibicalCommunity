@@ -62,22 +62,32 @@ export function readingPath(
   return "/app/bible/" + tid + "/" + bookSlug(p.book) + "/" + p.chapter + (q.size ? "?" + q : "");
 }
 
+async function readPack<T>(path: string): Promise<T> {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error("missing_corpus");
+  if (response.body && typeof DecompressionStream !== "undefined") {
+    return new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).json();
+  }
+  // Older WebViews can read the packaged file but lack gzip streams.
+  const { gunzipSync, strFromU8 } = await import("fflate");
+  return JSON.parse(strFromU8(gunzipSync(new Uint8Array(await response.arrayBuffer()))));
+}
+
+let index: Promise<Record<string, string[]>> | undefined;
+export async function offlineReferences(ref: string) {
+  index ??= readPack<Record<string, string[]>>("/study/openbible-v1.pack").catch((error) => {
+    index = undefined;
+    throw error;
+  });
+  return (await index)[ref] ?? [];
+}
+
 type Corpus = string[][][];
 let loaded: Promise<Corpus> | undefined;
 export async function localText() {
   if (!loaded)
     loaded = (async () => {
-      const response = await fetch("/corpus/cuvs-v1.pack");
-      if (!response.ok) throw new Error("missing_corpus");
-      let books: Corpus;
-      if (response.body && typeof DecompressionStream !== "undefined") {
-        const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
-        books = await new Response(stream).json();
-      } else {
-        // Older WebViews can read the packaged file but lack gzip streams.
-        const { gunzipSync, strFromU8 } = await import("fflate");
-        books = JSON.parse(strFromU8(gunzipSync(new Uint8Array(await response.arrayBuffer()))));
-      }
+      const books = await readPack<Corpus>("/corpus/cuvs-v1.pack");
       if (
         books.length !== BOOK_LIST.length ||
         books.some((b, i) => b.length !== BOOK_LIST[i]?.chapters)

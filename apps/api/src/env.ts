@@ -43,14 +43,14 @@ export type Env = {
    * (`${base}/v1/partners/{id}/callback`). Required for real IdP handoff.
    */
   PARTNER_OAUTH_REDIRECT_BASE?: string;
-  /** Optional override for 恩道 authorize URL (default oauth.edobible.com). */
+  /** Explicitly configured 恩道 authorize URL. */
   ENDAO_OAUTH_AUTHORIZE_BASE?: string;
-  /** Optional override for 微读 authorize URL. */
+  /** Explicitly configured 微读 authorize URL. */
   WEREAD_OAUTH_AUTHORIZE_BASE?: string;
   /** Partner OAuth client secrets (wrangler secret put) for token exchange. */
   ENDAO_OAUTH_CLIENT_SECRET?: string;
   WEREAD_OAUTH_CLIENT_SECRET?: string;
-  /** Optional token endpoint overrides (default partner token URLs). */
+  /** Explicit token endpoints required before sending client secrets. */
   ENDAO_OAUTH_TOKEN_URL?: string;
   WEREAD_OAUTH_TOKEN_URL?: string;
   /** Local/dev secret to promote a caller to platform_admin via /v1/admin/platform/bootstrap. */

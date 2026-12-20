@@ -131,6 +131,8 @@ export default defineConfig({
           "corpus/*.pack",
           "corpus/NOTICE.txt",
           "study/**/*.json",
+          "study/*.pack",
+          "study/NOTICE.txt",
           "devotion/open-devotionals.json",
         ],
         runtimeCaching: [
