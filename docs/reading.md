@@ -12,6 +12,23 @@ Android、iOS 和桌面安装包已包含这些资源。PWA 首次安装需要�
 
 “每日灵修”按设备当地星期轮换七组内容。完成日期仅在本设备按账号记录。计划进度保存在服务端，精选计划加入后成为私人计划。默想通过已有的经文笔记接口加密保存，沿用本机笔记密钥。清除浏览器存储前应确认密钥可以恢复。
 
+## 手机阅读操作
+
+在网页和当前 Capacitor 安装包中，轻点选一节，再点另一节可选择中间的全部经文。点唯一选中的经节或工具栏的关闭按钮可取消。手指上下滑动滚屏，明显横滑翻章。滑过经节边界、滑出再回到起点、第二根手指加入或系统取消触摸都应保留原选区。鼠标仍可拖选。可用 `CHROMIUM_PATH=/usr/bin/chromium node apps/web/scripts/test-reader-touch.mjs` 检查已构建的阅读页。
+
+## React Native 测试版
+
+`apps/mobile` 单独构建。顶部点章节标题切换书卷和章节，点译本或 Aa 展开设置。轻点选中单节，再点一次取消。笔记同步和其他译本下载需要联网。
+
+Metro 启动时使用 Python 3 标准库，从下述资源生成 `assets/cuvs-v1.db` 并随应用打包。首次读和合本时 Expo SQLite 导入本地数据库，按章查询。旧版演示章节不再参与和合本读取，其他译本仍保存在 AsyncStorage。更换随包正文或表结构时须同步升级打包脚本和 `src/bundled-bible.ts` 中的数据库文件名，以便已安装的设备导入新版。
+
+在 `apps/mobile` 执行以下命令逐章检查两端导出资源。真机验收还需在首次启动前打开飞行模式，验证《约翰福音》第一章、《诗篇》第一百一十九篇及末卷可读，快速滚动和打断惯性时不误选。
+
+```sh
+pnpm exec expo export --platform android --platform ios
+python3 scripts/bundle-cuvs.py dist
+```
+
 ## 生成简体备用正文
 
 [原文与授权声明](../apps/web/public/corpus/NOTICE.txt) 列出公版和合本和数据库来源。此版本为自动转换，尚未逐节校勘。生成时使用的 ChiUn.json 的 SHA-256 为 `7bdc5bd1ed6830dd0e898ccbbe28d0aab844900797e8ea028a239a50c3be8fdf`。

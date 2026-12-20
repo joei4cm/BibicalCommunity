@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Text,
   View,
@@ -13,6 +13,7 @@ import { useLocalSearchParams } from "expo-router";
 import {
   adjacentChapter,
   buildPartnerAuthUrl,
+  formatVerseNumLabel,
   getBook,
   isPartnerId,
   listBooks,
@@ -23,14 +24,9 @@ import {
   type InstalledTranslationSummary,
   type TranslationMeta,
 } from "@logoshome/bible";
-import { t } from "@logoshome/shared";
+import { t, VerseTap } from "@logoshome/shared";
 import { api, getApiBase, getToken, hydrateToken } from "../../src/api";
-import {
-  bibleLocalDb,
-  ensureBootCorpusSeeded,
-  installDownloadedPack,
-  readLocalChapter,
-} from "../../src/bible-local-db";
+import { bibleLocalDb, installDownloadedPack, readLocalChapter } from "../../src/bible-local-db";
 import { useLocale } from "../../src/locale";
 import { decryptJson, encryptJson } from "../../src/note-crypto";
 import {
@@ -46,7 +42,7 @@ type ChapterPayload = {
   translationId: string;
   book: string;
   chapter: number;
-  verses: { verse: number; text: string }[];
+  verses: { verse: number; verseEnd?: number; text: string }[];
   source: string;
 };
 
@@ -94,8 +90,22 @@ export default function BibleScreen() {
   const [translationId, setTranslationId] = useState("cuvs");
   const [bookId, setBookId] = useState("John");
   const [chapterNum, setChapterNum] = useState(1);
-  const [verses, setVerses] = useState<{ verse: number; text: string }[]>([]);
-  const [chapterLabel, setChapterLabel] = useState("John 1");
+  const [verses, setVerses] = useState<{ verse: number; verseEnd?: number; text: string }[]>([]);
+  const [panel, setPanel] = useState<"books" | "chapters" | "type" | "translations" | null>(null);
+  const [pickerBook, setPickerBook] = useState(bookId);
+  const [revision, setRevision] = useState(0);
+  const scroll = useRef<ScrollView>(null);
+  const tap = useRef(new VerseTap()).current;
+  const lastScroll = useRef(-Infinity);
+  const notesY = useRef(0);
+  function goTo(book: string, chapter: number, verse: number | null = null) {
+    tap.cancel();
+    setBookId(book);
+    setChapterNum(chapter);
+    setSelectedVerse(verse);
+    setPanel(null);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }
   const [external, setExternal] = useState<ExternalChapter | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -109,12 +119,11 @@ export default function BibleScreen() {
   const [serif, setSerif] = useState(true);
   const [preset, setPreset] = useState<"compact" | "comfortable" | "spacious">("comfortable");
   const [readerSkin, setReaderSkin] = useState<ReaderSkinId>("default");
-  const [highlightByVerse, setHighlightByVerse] = useState<Record<number, string>>({});
-  const [corpusHint, setCorpusHint] = useState<string | null>(null);
+
   const [showCatalog, setShowCatalog] = useState(false);
-  const [installedByTid, setInstalledByTid] = useState<
-    Record<string, InstalledTranslationSummary>
-  >({});
+  const [installedByTid, setInstalledByTid] = useState<Record<string, InstalledTranslationSummary>>(
+    {},
+  );
   const [downloadingTid, setDownloadingTid] = useState<string | null>(null);
   const corpusCatalog = useMemo(() => listDownloadableCorpusCatalog(), []);
   const skinPalette = readerSkinPalette(readerSkin);
@@ -135,19 +144,11 @@ export default function BibleScreen() {
     const rawChapter = typeof routeParams.chapter === "string" ? routeParams.chapter : null;
     const rawVerse = typeof routeParams.verse === "string" ? routeParams.verse : null;
     if (!rawBook && !rawChapter) return;
-    if (rawBook) {
-      const book = getBook(rawBook);
-      if (book) setBookId(book.id);
-      else setBookId(rawBook);
-    }
-    if (rawChapter) {
-      const n = Number(rawChapter);
-      if (Number.isFinite(n) && n >= 1) setChapterNum(Math.floor(n));
-    }
-    if (rawVerse) {
-      const n = Number(rawVerse);
-      if (Number.isFinite(n) && n >= 1) setSelectedVerse(Math.floor(n));
-    }
+    const book = getBook(rawBook ?? bookId);
+    const chapter = Number(rawChapter ?? 1);
+    if (!book || !Number.isInteger(chapter) || chapter < 1 || chapter > book.chapters) return;
+    const verse = Number(rawVerse);
+    goTo(book.id, chapter, Number.isInteger(verse) && verse > 0 ? verse : null);
   }, [routeParams.book, routeParams.chapter, routeParams.verse]);
 
   useEffect(() => {
@@ -174,22 +175,21 @@ export default function BibleScreen() {
   const apiBase = getApiBase();
   const studyLang = bookLocaleKey(locale);
   const bookNameLocale = studyLang;
-  const studyMaterials = useMemo(
-    () => listStudyMaterials({ language: studyLang }),
-    [studyLang],
-  );
+  const studyMaterials = useMemo(() => listStudyMaterials({ language: studyLang }), [studyLang]);
   const currentBook = getBook(bookId) ?? books.find((b) => b.id === "John") ?? books[0];
-  const chapterOptions = useMemo(
-    () => Array.from({ length: currentBook?.chapters ?? 1 }, (_, i) => i + 1),
-    [currentBook?.chapters],
-  );
+  const picked = getBook(pickerBook) ?? currentBook;
+  const chapterOptions = Array.from({ length: picked?.chapters ?? 1 }, (_, i) => i + 1);
   const ref = `${bookId}.${chapterNum}`;
 
+  const annotationRequest = useRef(0);
+  const activeTranslationId = useRef(translationId);
+  activeTranslationId.current = translationId;
   const refreshAnnotations = useCallback(async () => {
+    if (translationId !== activeTranslationId.current) return;
+    const request = ++annotationRequest.current;
     await hydrateToken();
     if (!getApiBase() || !getToken()) {
-      setAnnotations([]);
-      setHighlightByVerse({});
+      if (annotationRequest.current === request) setAnnotations([]);
       return;
     }
     try {
@@ -197,110 +197,53 @@ export default function BibleScreen() {
         `/v1/annotations?translation=${encodeURIComponent(translationId)}`,
       );
       const rows = res.annotations ?? [];
-      const colorMap: Record<string, string> = {
-        amber: "#f5d76e",
-        mint: "#a8e6cf",
-        rose: "#f8b4c4",
-        sky: "#a8d8ea",
-      };
-      const highlights: Record<number, string> = {};
       const enriched: AnnotationRow[] = [];
       for (const row of rows) {
         let notePreview: string | undefined;
         if (row.kind === "note" && row.ciphertext && row.iv) {
           try {
-            const payload = await decryptJson<{ text?: string }>(
-              row.ciphertext,
-              row.iv,
-              "note",
-            );
+            const payload = await decryptJson<{ text?: string }>(row.ciphertext, row.iv, "note");
             notePreview = payload.text?.trim() || undefined;
           } catch {
             notePreview = undefined;
           }
         }
         enriched.push({ ...row, notePreview });
-        if (
-          row.kind === "highlight" &&
-          row.book === bookId &&
-          row.chapter === chapterNum &&
-          row.verseStart != null
-        ) {
-          const raw = row.color ?? "amber";
-          highlights[row.verseStart] = colorMap[raw] ?? (raw.startsWith("#") ? raw : "#f5d76e");
-        }
       }
-      setAnnotations(enriched);
-      setHighlightByVerse(highlights);
+      if (annotationRequest.current === request) setAnnotations(enriched);
     } catch {
-      setAnnotations([]);
+      if (annotationRequest.current === request) setAnnotations([]);
     }
-  }, [translationId, bookId, chapterNum]);
+  }, [translationId]);
 
   useEffect(() => {
+    setAnnotations([]);
     void refreshAnnotations();
   }, [refreshAnnotations]);
 
   useEffect(() => {
-    if (!apiBase) return;
-    void ensureBootCorpusSeeded(async (tid) => {
-      try {
-        // Boot = whole-Bible pack for 和合本 / NASB (not chapter subsets).
-        const pack = await api<{
-          chapters: { book: string; chapter: number; verses: { verse: number; text: string }[] }[];
-          source?: string;
-        }>(`/v1/bible/corpus-download/${encodeURIComponent(tid)}?scope=full`);
-        return { chapters: pack.chapters, source: pack.source };
-      } catch {
-        return null;
-      }
-    });
-  }, [apiBase]);
-
-  useEffect(() => {
-    if (!apiBase) {
-      setVerses([]);
-      setChapterLabel("John 1");
-      setExternal(null);
-      setError("API offline — install a corpus pack or connect");
-      return;
-    }
-
+    setVerses([]);
+    setExternal(null);
+    setError(null);
     let cancelled = false;
     setLoading(true);
     void (async () => {
       try {
         const local = await readLocalChapter(translationId, bookId, chapterNum);
-        if (local && !cancelled) {
-          setExternal(null);
+        if (cancelled) return;
+        if (local) {
           setVerses(local.verses);
-          setChapterLabel(`${local.book} ${local.chapter} (local-db)`);
-          setError(null);
-          setLoading(false);
           return;
         }
+        if (!apiBase) throw new Error("api_base_required");
         const data = await api<ChapterResponse>(
           `/v1/bible/chapter?translation=${encodeURIComponent(translationId)}&ref=${encodeURIComponent(ref)}`,
         );
         if (cancelled) return;
-        if (isExternalChapter(data)) {
-          setExternal(data);
-          setVerses([]);
-          setChapterLabel(data.meta.name[locale] ?? data.meta.abbreviation);
-          setError(null);
-        } else if ("verses" in data) {
-          setExternal(null);
-          setVerses(data.verses);
-          setChapterLabel(`${data.book} ${data.chapter}`);
-          setError(null);
-        }
-      } catch (e) {
-        if (!cancelled) {
-          setExternal(null);
-          setVerses([]);
-          setChapterLabel(`${bookId} ${chapterNum}`);
-          setError(e instanceof Error ? e.message : "error");
-        }
+        if (isExternalChapter(data)) setExternal(data);
+        else setVerses(data.verses);
+      } catch {
+        if (!cancelled) setError(t(locale, "reader.studyLoadError"));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -309,54 +252,7 @@ export default function BibleScreen() {
     return () => {
       cancelled = true;
     };
-  }, [apiBase, translationId, ref, locale, bookId, chapterNum]);
-
-  useEffect(() => {
-    if (!apiBase) {
-      setCorpusHint(null);
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const installed = await bibleLocalDb.listInstalled();
-        const localRow = installed.find((r) => r.translationId === translationId);
-        if (cancelled) return;
-        if (localRow) {
-          const hasChapter = localRow.chapterRefs.includes(ref);
-          setCorpusHint(
-            hasChapter
-              ? `${t(locale, "reader.corpusLocalDb")} · ${localRow.chapterCount}`
-              : `${t(locale, "reader.corpusPartial")} · ${localRow.chapterCount}`,
-          );
-          return;
-        }
-        const res = await api<{
-          catalog?: Array<{
-            translationId: string;
-            installMode: "boot" | "download" | "external";
-            chapterRefs: string[];
-          }>;
-        }>("/v1/bible/corpus-catalog");
-        if (cancelled) return;
-        const entry = res.catalog?.find((p) => p.translationId === translationId);
-        if (entry?.installMode === "download") {
-          setCorpusHint(t(locale, "reader.corpusDownloadable"));
-        } else if (entry?.installMode === "external") {
-          setCorpusHint(t(locale, "reader.corpusExternal"));
-        } else if (entry?.installMode === "boot") {
-          setCorpusHint(t(locale, "reader.corpusBootPending"));
-        } else {
-          setCorpusHint(null);
-        }
-      } catch {
-        if (!cancelled) setCorpusHint(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [apiBase, translationId, ref, locale]);
+  }, [apiBase, translationId, ref, locale, bookId, chapterNum, revision]);
 
   function openExternalPartner() {
     if (!external) return;
@@ -498,10 +394,13 @@ export default function BibleScreen() {
       let pages = 0;
       let finished = false;
       while (!finished) {
-        const qs =
-          "scope=full&limit=100" + (after ? `&after=${encodeURIComponent(after)}` : "");
+        const qs = "scope=full&limit=100" + (after ? `&after=${encodeURIComponent(after)}` : "");
         type PackPage = {
-          chapters: { book: string; chapter: number; verses: { verse: number; text: string }[] }[];
+          chapters: {
+            book: string;
+            chapter: number;
+            verses: { verse: number; verseEnd?: number; text: string }[];
+          }[];
           source?: string;
           done?: boolean;
           nextAfter?: string | null;
@@ -510,7 +409,7 @@ export default function BibleScreen() {
         const pack: PackPage = await api(
           `/v1/bible/corpus-download/${encodeURIComponent(targetTid)}?${qs}`,
         );
-        if (!pack.chapters?.length && pages === 0) {
+        if (pack.source === "demo" || (!pack.chapters?.length && pages === 0)) {
           setAnnMsg("corpus_download_empty");
           return;
         }
@@ -529,15 +428,8 @@ export default function BibleScreen() {
         }
       }
       await refreshInstalledCorpus();
-      if (targetTid === translationId) {
-        setCorpusHint(`${t(locale, "reader.corpusLocalDb")} · ${installedTotal}`);
-        const local = await readLocalChapter(translationId, bookId, chapterNum);
-        if (local) {
-          setExternal(null);
-          setVerses(local.verses);
-          setChapterLabel(`${local.book} ${local.chapter} (local-db)`);
-        }
-      }
+      // Let the current chapter effect own updates, even if the reader navigated mid-download.
+      setRevision((value) => value + 1);
     } catch (e) {
       setAnnMsg(e instanceof Error ? e.message : "error");
     } finally {
@@ -565,469 +457,602 @@ export default function BibleScreen() {
   const nextCursor = useMemo(() => adjacentChapter(bookId, chapterNum, 1), [bookId, chapterNum]);
   const activeTranslation = translations.find((tr) => tr.id === translationId);
 
+  const highlightByVerse: Record<number, string> = {};
+  const colors: Record<string, string> = {
+    amber: "#f5d76e",
+    mint: "#a8e6cf",
+    rose: "#f8b4c4",
+    sky: "#a8d8ea",
+  };
+  for (const row of chapterAnnotations) {
+    if (row.kind !== "highlight" || !row.verseStart) continue;
+    const raw = row.color ?? "amber";
+    highlightByVerse[row.verseStart] = colors[raw] ?? (raw.startsWith("#") ? raw : "#f5d76e");
+  }
+  function changeTranslation(id: string) {
+    setTranslationId(id);
+    setShowCatalog(false);
+    setPanel(null);
+    setSelectedVerse(null);
+  }
   return (
-    <ScrollView style={styles.root} contentContainerStyle={styles.content}>
-      {/* WeDevote-shaped primary surface */}
-      <Text style={styles.translationLabel} testID="reader-translation-label">
-        {activeTranslation?.name[locale] ?? translationId}
-      </Text>
-      <Text style={styles.passageTitle} testID="reader-passage-title">
-        {passageTitle}
-      </Text>
-      <View style={styles.chapterNav}>
+    <View style={styles.root}>
+      <View style={styles.toolbar}>
         <Pressable
-          style={[styles.btn, styles.btnGhost, !prevCursor && styles.btnDisabled]}
+          accessibilityRole="button"
+          accessibilityLabel={t(locale, "reader.prevChapter")}
+          style={[styles.tool, !prevCursor && styles.btnDisabled]}
           disabled={!prevCursor}
           testID="reader-prev-chapter"
+          onPress={() => prevCursor && goTo(prevCursor.bookId, prevCursor.chapter)}
+        >
+          <Text style={styles.arrow}>‹</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t(locale, "reader.translations")}
+          style={styles.tool}
+          onPress={() => setPanel(panel === "translations" ? null : "translations")}
+        >
+          <Text style={styles.toolText} testID="reader-translation-label">
+            {activeTranslation?.abbreviation ?? translationId}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          style={[styles.tool, { flex: 1 }]}
           onPress={() => {
-            if (!prevCursor) return;
-            setBookId(prevCursor.bookId);
-            setChapterNum(prevCursor.chapter);
+            setPickerBook(bookId);
+            setPanel(panel === "chapters" || panel === "books" ? null : "chapters");
           }}
-        >
-          <Text style={styles.btnGhostText}>{t(locale, "reader.prevChapter")}</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.btn, styles.btnGhost, !nextCursor && styles.btnDisabled]}
-          disabled={!nextCursor}
-          testID="reader-next-chapter"
-          onPress={() => {
-            if (!nextCursor) return;
-            setBookId(nextCursor.bookId);
-            setChapterNum(nextCursor.chapter);
-          }}
-        >
-          <Text style={styles.btnGhostText}>{t(locale, "reader.nextChapter")}</Text>
-        </Pressable>
-      </View>
-
-      <Text style={styles.label}>{t(locale, "reader.translations")}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pickerRow}>
-        {translations.map((tr) => {
-          const active = tr.id === translationId;
-          return (
-            <Pressable
-              key={tr.id}
-              style={[styles.chip, active && styles.chipActive]}
-              onPress={() => setTranslationId(tr.id)}
-            >
-              <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                {tr.name[locale] ?? tr.abbreviation}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-      {corpusHint ? (
-        <Text style={styles.muted} testID="reader-corpus-hint">
-          {corpusHint}
-        </Text>
-      ) : null}
-      <View style={styles.annActions}>
-        <Pressable
-          style={[styles.btn, styles.btnGhost, showCatalog && styles.chipActive]}
-          testID="reader-corpus-catalog-toggle"
-          onPress={() => setShowCatalog((v) => !v)}
-        >
-          <Text style={[styles.btnGhostText, showCatalog && styles.chipTextActive]}>
-            {t(locale, "reader.corpusCatalog")}
-          </Text>
-        </Pressable>
-      </View>
-      {showCatalog ? (
-        <View style={styles.catalogPanel} testID="reader-corpus-catalog">
-          <Text style={styles.section}>{t(locale, "reader.corpusCatalog")}</Text>
-          <Text style={styles.muted}>{t(locale, "reader.corpusCatalogHint")}</Text>
-          {corpusCatalog.map((pack) => {
-            const installed = installedByTid[pack.translationId];
-            const busy = downloadingTid === pack.translationId;
-            const active = pack.translationId === translationId;
-            return (
-              <View
-                key={pack.translationId}
-                style={styles.catalogRow}
-                testID={`corpus-catalog-row-${pack.translationId}`}
-              >
-                <View style={styles.catalogMeta}>
-                  <Text style={styles.catalogTitle}>
-                    {pack.name[locale] ?? pack.translationId}
-                    {active ? " · ★" : ""}
-                  </Text>
-                  <Text style={styles.muted}>
-                    {catalogModeLabel(pack.installMode)}
-                    {pack.installMode !== "external" ? ` · ${t(locale, "reader.wholeBiblePack")}` : ""}
-                    {installed
-                      ? ` · ${t(locale, "reader.corpusCatalogInstalled")} ${installed.chapterCount}`
-                      : ""}
-                  </Text>
-                </View>
-                <View style={styles.catalogActions}>
-                  {pack.installMode !== "external" ? (
-                    <Pressable
-                      style={[styles.btn, styles.btnGhost, (busy || annBusy) && styles.btnDisabled]}
-                      disabled={busy || annBusy}
-                      testID={`corpus-catalog-download-${pack.translationId}`}
-                      onPress={() => void downloadCorpusPack(pack.translationId)}
-                    >
-                      <Text style={styles.btnGhostText}>
-                        {busy
-                          ? t(locale, "reader.corpusCatalogDownloading")
-                          : t(locale, "reader.corpusDownloadFull")}
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                  <Pressable
-                    style={[styles.btn, styles.btnGhost]}
-                    testID={`corpus-catalog-open-${pack.translationId}`}
-                    onPress={() => {
-                      setTranslationId(pack.translationId);
-                      setShowCatalog(false);
-                    }}
-                  >
-                    <Text style={styles.btnGhostText}>
-                      {t(locale, "reader.corpusCatalogOpen")}
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-            );
-          })}
-        </View>
-      ) : null}
-
-      <Text style={styles.label}>{t(locale, "reader.book")}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pickerRow}>
-        {books
-          .filter((b) => b.testament === "nt")
-          .map((b) => {
-            const active = b.id === bookId;
-            return (
-              <Pressable
-                key={b.id}
-                style={[styles.chip, active && styles.chipActive]}
-                onPress={() => {
-                  setBookId(b.id);
-                  setChapterNum(1);
-                  setSelectedVerse(null);
-                }}
-              >
-                <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                  {b.name[bookNameLocale]}
-                </Text>
-              </Pressable>
-            );
-          })}
-      </ScrollView>
-
-      <Text style={styles.label}>{t(locale, "reader.chapter")}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pickerRow}>
-        {chapterOptions.slice(0, 28).map((n) => {
-          const active = n === chapterNum;
-          return (
-            <Pressable
-              key={n}
-              style={[styles.chip, active && styles.chipActive]}
-              onPress={() => {
-                setChapterNum(n);
-                setSelectedVerse(null);
-              }}
-            >
-              <Text style={[styles.chipText, active && styles.chipTextActive]}>{n}</Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-
-      <Text style={styles.chapter}>{chapterLabel}</Text>
-      <Text style={styles.label}>{t(locale, "reader.typography")}</Text>
-      <View style={styles.annActions}>
-        {(
-          [
-            ["compact", "reader.presetCompact"],
-            ["comfortable", "reader.presetComfortable"],
-            ["spacious", "reader.presetSpacious"],
-          ] as const
-        ).map(([id, key]) => (
-          <Pressable
-            key={id}
-            style={[styles.btn, styles.btnGhost, preset === id && styles.chipActive]}
-            onPress={() => applyPreset(id)}
-          >
-            <Text style={[styles.btnGhostText, preset === id && styles.chipTextActive]}>
-              {t(locale, key)}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-      <View style={styles.annActions}>
-        <Pressable
-          style={[styles.btn, styles.btnGhost]}
-          onPress={() => setFontSize((s) => Math.max(14, s - 2))}
-        >
-          <Text style={styles.btnGhostText}>A−</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.btn, styles.btnGhost]}
-          onPress={() => setFontSize((s) => Math.min(28, s + 2))}
-        >
-          <Text style={styles.btnGhostText}>A+</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.btn, styles.btnGhost, serif && styles.chipActive]}
-          onPress={() => setSerif(true)}
-        >
-          <Text style={[styles.btnGhostText, serif && styles.chipTextActive]}>
-            {t(locale, "reader.serif")}
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.btn, styles.btnGhost, !serif && styles.chipActive]}
-          onPress={() => setSerif(false)}
-        >
-          <Text style={[styles.btnGhostText, !serif && styles.chipTextActive]}>
-            {t(locale, "reader.sans")}
-          </Text>
-        </Pressable>
-      </View>
-      <Text style={styles.label}>{t(locale, "reader.skin")}</Text>
-      <View style={styles.annActions}>
-        {READER_SKIN_IDS.map((id) => (
-          <Pressable
-            key={id}
-            style={[styles.btn, styles.btnGhost, readerSkin === id && styles.chipActive]}
-            onPress={() => {
-              setReaderSkin(id);
-              void saveReaderSkin(id);
-            }}
-          >
-            <Text style={[styles.btnGhostText, readerSkin === id && styles.chipTextActive]}>
-              {t(locale, `reader.skin.${id}`)}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-      <Text style={styles.label}>
-        {t(locale, "reader.lineHeight")}: {lineHeight.toFixed(2)}
-      </Text>
-      <View style={styles.annActions}>
-        <Pressable
-          style={[styles.btn, styles.btnGhost]}
-          onPress={() => setLineHeight((h) => Math.max(1.2, Math.round((h - 0.1) * 100) / 100))}
-        >
-          <Text style={styles.btnGhostText}>LH−</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.btn, styles.btnGhost]}
-          onPress={() => setLineHeight((h) => Math.min(2.4, Math.round((h + 0.1) * 100) / 100))}
-        >
-          <Text style={styles.btnGhostText}>LH+</Text>
-        </Pressable>
-      </View>
-      {loading && <ActivityIndicator color="#0f6b5c" />}
-      {error && <Text style={styles.error}>{error}</Text>}
-
-      {external ? (
-        <View style={styles.externalBlock}>
-          <Text style={styles.muted}>{external.meta.name[locale] ?? external.meta.abbreviation}</Text>
-          <Pressable style={[styles.btn, { marginTop: 12 }]} onPress={openExternalPartner}>
-            <Text style={styles.btnText}>{externalLabel}</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <View
-          style={[styles.proseBlock, { backgroundColor: skinPalette.readerBg }]}
-          testID="reader-prose"
         >
           <Text
-            style={[
-              styles.proseBody,
-              {
-                fontSize,
-                lineHeight: fontSize * lineHeight,
-                fontFamily: serif ? "Georgia" : "Helvetica Neue",
-                color: skinPalette.verseColor,
-              },
-            ]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={styles.passageTitle}
+            testID="reader-passage-title"
           >
-            <Text style={[styles.chapterLead, { color: skinPalette.verseNum }]}>{chapterNum} </Text>
-            {verses.map((v) => {
-              const selected = selectedVerse === v.verse;
-              const hl = highlightByVerse[v.verse];
-              return (
-                <Text
-                  key={v.verse}
-                  onPress={() => setSelectedVerse(v.verse)}
-                  style={[
-                    selected ? styles.proseSelected : null,
-                    hl ? { backgroundColor: hl } : null,
-                  ]}
-                >
-                  <Text style={[styles.num, { color: skinPalette.verseNum }]}>{v.verse}</Text>
-                  {v.text}{" "}
-                </Text>
-              );
-            })}
+            {passageTitle} ⌄
           </Text>
-        </View>
-      )}
-
-      <View style={styles.chapterNav}>
-        <Pressable
-          style={[styles.btn, styles.btnGhost, !prevCursor && styles.btnDisabled]}
-          disabled={!prevCursor}
-          onPress={() => {
-            if (!prevCursor) return;
-            setBookId(prevCursor.bookId);
-            setChapterNum(prevCursor.chapter);
-          }}
-        >
-          <Text style={styles.btnGhostText}>{t(locale, "reader.prevChapter")}</Text>
         </Pressable>
         <Pressable
-          style={[styles.btn, styles.btnGhost, !nextCursor && styles.btnDisabled]}
-          disabled={!nextCursor}
-          onPress={() => {
-            if (!nextCursor) return;
-            setBookId(nextCursor.bookId);
-            setChapterNum(nextCursor.chapter);
-          }}
+          accessibilityRole="button"
+          accessibilityLabel={t(locale, "reader.typography")}
+          style={styles.tool}
+          onPress={() => setPanel(panel === "type" ? null : "type")}
         >
-          <Text style={styles.btnGhostText}>{t(locale, "reader.nextChapter")}</Text>
+          <Text style={styles.toolText}>Aa</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t(locale, "reader.nextChapter")}
+          style={[styles.tool, !nextCursor && styles.btnDisabled]}
+          disabled={!nextCursor}
+          testID="reader-next-chapter"
+          onPress={() => nextCursor && goTo(nextCursor.bookId, nextCursor.chapter)}
+        >
+          <Text style={styles.arrow}>›</Text>
         </Pressable>
       </View>
-
-      {!external && (
-        <View style={styles.annBlock}>
-          <Text style={styles.section}>{t(locale, "reader.notesPanel")}</Text>
-          <Text style={styles.muted}>
-            {selectedVerse != null
-              ? `${bookId} ${chapterNum}:${selectedVerse}`
-              : t(locale, "reader.note")}
-          </Text>
-          <View style={styles.annActions}>
-            <Pressable
-              style={[styles.btn, styles.btnGhost, annBusy && styles.btnDisabled]}
-              disabled={annBusy}
-              onPress={() => void addBookmark()}
-            >
-              <Text style={styles.btnGhostText}>{t(locale, "reader.bookmark")}</Text>
-            </Pressable>
-            <Pressable
-              style={[
-                styles.btn,
-                styles.btnGhost,
-                (annBusy || downloadingTid === translationId) && styles.btnDisabled,
-              ]}
-              disabled={annBusy || downloadingTid === translationId}
-              testID="reader-corpus-download"
-              onPress={() => void downloadCorpusPack()}
-            >
-              <Text style={styles.btnGhostText}>
-                {downloadingTid === translationId
-                  ? t(locale, "reader.corpusCatalogDownloading")
-                  : t(locale, "reader.corpusDownloadFull")}
-              </Text>
-            </Pressable>
-          </View>
-          <Text style={styles.label}>{t(locale, "reader.highlight")}</Text>
-          <View style={styles.annActions}>
-            {(
-              [
-                { id: "amber", value: "#f5d76e" },
-                { id: "mint", value: "#a8e6cf" },
-                { id: "rose", value: "#f8b4c4" },
-                { id: "sky", value: "#a8d8ea" },
-              ] as const
-            ).map((c) => (
-              <Pressable
-                key={c.id}
-                style={[
-                  styles.swatch,
-                  { backgroundColor: c.value },
-                  annBusy && styles.btnDisabled,
-                ]}
-                disabled={annBusy}
-                onPress={() => void addHighlight(c.id)}
-                accessibilityLabel={`${t(locale, "reader.highlight")} ${c.id}`}
-              />
-            ))}
-          </View>
-          {selectedVerse != null && (
+      {panel && (
+        <ScrollView key={panel} style={styles.panel} contentContainerStyle={styles.content}>
+          {panel === "translations" && (
             <>
-              <TextInput
-                style={styles.noteInput}
-                multiline
-                value={noteText}
-                onChangeText={setNoteText}
-                placeholder={t(locale, "reader.note")}
-                placeholderTextColor="#8a9a98"
-              />
-              <Pressable
-                style={[styles.btn, { marginTop: 8 }, annBusy && styles.btnDisabled]}
-                disabled={annBusy || !noteText.trim()}
-                onPress={() => void saveNote()}
+              <Text style={styles.label}>{t(locale, "reader.translations")}</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.pickerRow}
               >
-                <Text style={styles.btnText}>{t(locale, "reader.saveNote")}</Text>
-              </Pressable>
+                {translations.map((tr) => {
+                  const active = tr.id === translationId;
+                  return (
+                    <Pressable
+                      key={tr.id}
+                      style={[styles.chip, active && styles.chipActive]}
+                      onPress={() => changeTranslation(tr.id)}
+                    >
+                      <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                        {tr.name[locale] ?? tr.abbreviation}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+              {translationId === "cuvs" && (
+                <Text style={styles.muted} testID="reader-corpus-hint">
+                  {t(locale, "reader.localMode")} · 1,189{" "}
+                  {t(locale, "reader.corpusCatalogChapters")}
+                </Text>
+              )}
+              {annMsg && (
+                <Text style={styles.annStatus}>{humanizeStatus(locale, annMsg) ?? annMsg}</Text>
+              )}
+              <View style={styles.annActions}>
+                <Pressable
+                  style={[styles.btn, styles.btnGhost, showCatalog && styles.chipActive]}
+                  testID="reader-corpus-catalog-toggle"
+                  onPress={() => setShowCatalog((v) => !v)}
+                >
+                  <Text style={[styles.btnGhostText, showCatalog && styles.chipTextActive]}>
+                    {t(locale, "reader.corpusCatalog")}
+                  </Text>
+                </Pressable>
+              </View>
+              {showCatalog ? (
+                <View style={styles.catalogPanel} testID="reader-corpus-catalog">
+                  <Text style={styles.section}>{t(locale, "reader.corpusCatalog")}</Text>
+                  {corpusCatalog.map((pack) => {
+                    const installed = installedByTid[pack.translationId];
+                    const busy = downloadingTid === pack.translationId;
+                    const active = pack.translationId === translationId;
+                    return (
+                      <View
+                        key={pack.translationId}
+                        style={styles.catalogRow}
+                        testID={`corpus-catalog-row-${pack.translationId}`}
+                      >
+                        <View style={styles.catalogMeta}>
+                          <Text style={styles.catalogTitle}>
+                            {pack.name[locale] ?? pack.translationId}
+                            {active ? " · ★" : ""}
+                          </Text>
+                          <Text style={styles.muted}>
+                            {catalogModeLabel(pack.installMode)}
+                            {pack.installMode !== "external"
+                              ? ` · ${t(locale, "reader.wholeBiblePack")}`
+                              : ""}
+                            {installed
+                              ? ` · ${t(locale, "reader.corpusCatalogInstalled")} ${installed.chapterCount}`
+                              : ""}
+                          </Text>
+                        </View>
+                        <View style={styles.catalogActions}>
+                          {pack.translationId !== "cuvs" && pack.installMode !== "external" ? (
+                            <Pressable
+                              style={[
+                                styles.btn,
+                                styles.btnGhost,
+                                (busy || annBusy) && styles.btnDisabled,
+                              ]}
+                              disabled={busy || annBusy}
+                              testID={`corpus-catalog-download-${pack.translationId}`}
+                              onPress={() => void downloadCorpusPack(pack.translationId)}
+                            >
+                              <Text style={styles.btnGhostText}>
+                                {busy
+                                  ? t(locale, "reader.corpusCatalogDownloading")
+                                  : t(locale, "reader.corpusDownloadFull")}
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                          <Pressable
+                            style={[styles.btn, styles.btnGhost]}
+                            testID={`corpus-catalog-open-${pack.translationId}`}
+                            onPress={() => {
+                              changeTranslation(pack.translationId);
+                            }}
+                          >
+                            <Text style={styles.btnGhostText}>
+                              {t(locale, "reader.corpusCatalogOpen")}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : null}
             </>
           )}
-          {annMsg && (
-            <Text style={styles.annStatus}>{humanizeStatus(locale, annMsg) ?? annMsg}</Text>
+          {panel === "books" &&
+            (["ot", "nt"] as const).map((testament) => (
+              <View key={testament}>
+                <Text style={styles.label}>
+                  {t(locale, testament === "ot" ? "reader.testamentOt" : "reader.testamentNt")}
+                </Text>
+                <View style={styles.grid}>
+                  {books
+                    .filter((b) => b.testament === testament)
+                    .map((b) => (
+                      <Pressable
+                        key={b.id}
+                        style={[styles.chip, b.id === pickerBook && styles.chipActive]}
+                        onPress={() => {
+                          setPickerBook(b.id);
+                          setPanel("chapters");
+                        }}
+                      >
+                        <Text
+                          style={[styles.chipText, b.id === pickerBook && styles.chipTextActive]}
+                        >
+                          {b.name[bookNameLocale]}
+                        </Text>
+                      </Pressable>
+                    ))}
+                </View>
+              </View>
+            ))}
+          {panel === "chapters" && (
+            <>
+              <Pressable
+                style={[styles.btn, styles.btnGhost, { marginBottom: 12 }]}
+                onPress={() => setPanel("books")}
+              >
+                <Text style={styles.btnGhostText}>
+                  {t(locale, "reader.book")} · {picked?.name[bookNameLocale]} ⌄
+                </Text>
+              </Pressable>
+              <View style={styles.grid}>
+                {chapterOptions.map((n) => {
+                  const active = pickerBook === bookId && n === chapterNum;
+                  return (
+                    <Pressable
+                      key={n}
+                      style={[styles.chip, active && styles.chipActive]}
+                      onPress={() => goTo(pickerBook, n)}
+                    >
+                      <Text style={[styles.chipText, active && styles.chipTextActive]}>{n}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </>
           )}
-          {chapterAnnotations.length > 0 && (
-            <View style={{ marginTop: 12 }}>
-              {chapterAnnotations.map((a) => (
-                <View key={a.id} style={styles.annItemRow}>
-                  <Text style={styles.annItem}>
-                    {a.kind} · {a.book} {a.chapter}:{a.verseStart ?? "?"}
-                    {a.notePreview ? ` — ${a.notePreview}` : ""}
-                  </Text>
+          {panel === "type" && (
+            <>
+              <Text style={styles.label}>{t(locale, "reader.typography")}</Text>
+              <View style={styles.annActions}>
+                {(
+                  [
+                    ["compact", "reader.presetCompact"],
+                    ["comfortable", "reader.presetComfortable"],
+                    ["spacious", "reader.presetSpacious"],
+                  ] as const
+                ).map(([id, key]) => (
                   <Pressable
-                    style={[styles.btn, styles.btnGhost, styles.btnDelete, annBusy && styles.btnDisabled]}
-                    disabled={annBusy}
-                    onPress={() => void deleteAnnotation(a.id)}
+                    key={id}
+                    style={[styles.btn, styles.btnGhost, preset === id && styles.chipActive]}
+                    onPress={() => applyPreset(id)}
                   >
-                    <Text style={styles.btnGhostText}>
-                      {locale.startsWith("zh") ? "删除" : locale.startsWith("ja") ? "削除" : "Delete"}
+                    <Text style={[styles.btnGhostText, preset === id && styles.chipTextActive]}>
+                      {t(locale, key)}
                     </Text>
                   </Pressable>
-                </View>
+                ))}
+              </View>
+              <View style={styles.annActions}>
+                <Pressable
+                  style={[styles.btn, styles.btnGhost]}
+                  onPress={() => setFontSize((s) => Math.max(14, s - 2))}
+                >
+                  <Text style={styles.btnGhostText}>A−</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.btn, styles.btnGhost]}
+                  onPress={() => setFontSize((s) => Math.min(28, s + 2))}
+                >
+                  <Text style={styles.btnGhostText}>A+</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.btn, styles.btnGhost, serif && styles.chipActive]}
+                  onPress={() => setSerif(true)}
+                >
+                  <Text style={[styles.btnGhostText, serif && styles.chipTextActive]}>
+                    {t(locale, "reader.serif")}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.btn, styles.btnGhost, !serif && styles.chipActive]}
+                  onPress={() => setSerif(false)}
+                >
+                  <Text style={[styles.btnGhostText, !serif && styles.chipTextActive]}>
+                    {t(locale, "reader.sans")}
+                  </Text>
+                </Pressable>
+              </View>
+              <Text style={styles.label}>{t(locale, "reader.skin")}</Text>
+              <View style={styles.annActions}>
+                {READER_SKIN_IDS.map((id) => (
+                  <Pressable
+                    key={id}
+                    style={[styles.btn, styles.btnGhost, readerSkin === id && styles.chipActive]}
+                    onPress={() => {
+                      setReaderSkin(id);
+                      void saveReaderSkin(id);
+                    }}
+                  >
+                    <Text style={[styles.btnGhostText, readerSkin === id && styles.chipTextActive]}>
+                      {t(locale, `reader.skin.${id}`)}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={styles.label}>
+                {t(locale, "reader.lineHeight")}: {lineHeight.toFixed(2)}
+              </Text>
+              <View style={styles.annActions}>
+                <Pressable
+                  style={[styles.btn, styles.btnGhost]}
+                  onPress={() =>
+                    setLineHeight((h) => Math.max(1.2, Math.round((h - 0.1) * 100) / 100))
+                  }
+                >
+                  <Text style={styles.btnGhostText}>LH−</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.btn, styles.btnGhost]}
+                  onPress={() =>
+                    setLineHeight((h) => Math.min(2.4, Math.round((h + 0.1) * 100) / 100))
+                  }
+                >
+                  <Text style={styles.btnGhostText}>LH+</Text>
+                </Pressable>
+              </View>
+            </>
+          )}
+        </ScrollView>
+      )}
+      <ScrollView
+        ref={scroll}
+        style={{ flex: 1, backgroundColor: skinPalette.readerBg }}
+        contentContainerStyle={styles.content}
+        onScrollBeginDrag={() => tap.cancel()}
+        onMomentumScrollBegin={() => tap.cancel()}
+        scrollEventThrottle={32}
+        onScroll={() => {
+          lastScroll.current = Date.now();
+          tap.cancel();
+        }}
+      >
+        {loading && <ActivityIndicator color="#0f6b5c" />}
+        {error && (
+          <Pressable onPress={() => setRevision((n) => n + 1)}>
+            <Text style={styles.error}>{error} ↻</Text>
+          </Pressable>
+        )}
+
+        {external ? (
+          <View style={styles.externalBlock}>
+            <Text style={styles.muted}>
+              {external.meta.name[locale] ?? external.meta.abbreviation}
+            </Text>
+            <Pressable style={[styles.btn, { marginTop: 12 }]} onPress={openExternalPartner}>
+              <Text style={styles.btnText}>{externalLabel}</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View
+            style={[styles.proseBlock, { backgroundColor: skinPalette.readerBg }]}
+            testID="reader-prose"
+            onTouchStart={({ nativeEvent: e }) => {
+              if (e.touches.length === 1 && Date.now() - lastScroll.current >= 90)
+                tap.start(e.pageX, e.pageY);
+              else tap.cancel();
+            }}
+            onTouchMove={({ nativeEvent: e }) =>
+              e.touches.length === 1 ? tap.move(e.pageX, e.pageY) : tap.cancel()
+            }
+            onTouchCancel={() => tap.cancel()}
+          >
+            <Text
+              style={[
+                styles.proseBody,
+                {
+                  fontSize,
+                  lineHeight: fontSize * lineHeight,
+                  fontFamily: serif ? "Georgia" : "Helvetica Neue",
+                  color: skinPalette.verseColor,
+                },
+              ]}
+            >
+              {verses.map((v) => {
+                const selected = selectedVerse === v.verse;
+                const hl = highlightByVerse[v.verse];
+                return (
+                  <Text
+                    key={v.verse}
+                    suppressHighlighting
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={({ nativeEvent: e }) => {
+                      if (e.pageX == null || tap.finish(e.pageX, e.pageY))
+                        setSelectedVerse(selected ? null : v.verse);
+                    }}
+                    style={[
+                      hl ? { backgroundColor: hl, color: "#1c2b2a" } : null,
+                      selected ? styles.proseSelected : null,
+                    ]}
+                  >
+                    <Text style={[styles.num, { color: skinPalette.verseNum }]}>
+                      {formatVerseNumLabel(v.verse, v.verseEnd)}{" "}
+                    </Text>
+                    {v.text}{" "}
+                  </Text>
+                );
+              })}
+            </Text>
+          </View>
+        )}
+
+        <View style={styles.chapterNav}>
+          <Pressable
+            style={[styles.btn, styles.btnGhost, !prevCursor && styles.btnDisabled]}
+            disabled={!prevCursor}
+            onPress={() => {
+              if (!prevCursor) return;
+              goTo(prevCursor.bookId, prevCursor.chapter);
+            }}
+          >
+            <Text style={styles.btnGhostText}>{t(locale, "reader.prevChapter")}</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.btn, styles.btnGhost, !nextCursor && styles.btnDisabled]}
+            disabled={!nextCursor}
+            onPress={() => {
+              if (!nextCursor) return;
+              goTo(nextCursor.bookId, nextCursor.chapter);
+            }}
+          >
+            <Text style={styles.btnGhostText}>{t(locale, "reader.nextChapter")}</Text>
+          </Pressable>
+        </View>
+
+        {!external && (
+          <View
+            style={styles.annBlock}
+            onLayout={(e) => {
+              notesY.current = e.nativeEvent.layout.y;
+            }}
+          >
+            <Text style={styles.section}>{t(locale, "reader.notesPanel")}</Text>
+            <Text style={styles.muted}>
+              {selectedVerse != null
+                ? `${bookId} ${chapterNum}:${selectedVerse}`
+                : t(locale, "reader.note")}
+            </Text>
+            <View style={styles.annActions}>
+              <Pressable
+                style={[styles.btn, styles.btnGhost, annBusy && styles.btnDisabled]}
+                disabled={annBusy}
+                onPress={() => void addBookmark()}
+              >
+                <Text style={styles.btnGhostText}>{t(locale, "reader.bookmark")}</Text>
+              </Pressable>
+            </View>
+            <Text style={styles.label}>{t(locale, "reader.highlight")}</Text>
+            <View style={styles.annActions}>
+              {(
+                [
+                  { id: "amber", value: "#f5d76e" },
+                  { id: "mint", value: "#a8e6cf" },
+                  { id: "rose", value: "#f8b4c4" },
+                  { id: "sky", value: "#a8d8ea" },
+                ] as const
+              ).map((c) => (
+                <Pressable
+                  key={c.id}
+                  style={[
+                    styles.swatch,
+                    { backgroundColor: c.value },
+                    annBusy && styles.btnDisabled,
+                  ]}
+                  disabled={annBusy}
+                  onPress={() => void addHighlight(c.id)}
+                  accessibilityLabel={`${t(locale, "reader.highlight")} ${c.id}`}
+                />
               ))}
             </View>
-          )}
+            {selectedVerse != null && (
+              <>
+                <TextInput
+                  style={styles.noteInput}
+                  multiline
+                  value={noteText}
+                  onChangeText={setNoteText}
+                  placeholder={t(locale, "reader.note")}
+                  placeholderTextColor="#8a9a98"
+                />
+                <Pressable
+                  style={[styles.btn, { marginTop: 8 }, annBusy && styles.btnDisabled]}
+                  disabled={annBusy || !noteText.trim()}
+                  onPress={() => void saveNote()}
+                >
+                  <Text style={styles.btnText}>{t(locale, "reader.saveNote")}</Text>
+                </Pressable>
+              </>
+            )}
+            {annMsg && (
+              <Text style={styles.annStatus}>{humanizeStatus(locale, annMsg) ?? annMsg}</Text>
+            )}
+            {chapterAnnotations.length > 0 && (
+              <View style={{ marginTop: 12 }}>
+                {chapterAnnotations.map((a) => (
+                  <View key={a.id} style={styles.annItemRow}>
+                    <Text style={styles.annItem}>
+                      {a.kind} · {a.book} {a.chapter}:{a.verseStart ?? "?"}
+                      {a.notePreview ? ` — ${a.notePreview}` : ""}
+                    </Text>
+                    <Pressable
+                      style={[
+                        styles.btn,
+                        styles.btnGhost,
+                        styles.btnDelete,
+                        annBusy && styles.btnDisabled,
+                      ]}
+                      disabled={annBusy}
+                      onPress={() => void deleteAnnotation(a.id)}
+                    >
+                      <Text style={styles.btnGhostText}>
+                        {locale.startsWith("zh")
+                          ? "删除"
+                          : locale.startsWith("ja")
+                            ? "削除"
+                            : "Delete"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
+
+        <Text style={[styles.section, { marginTop: 28 }]}>{t(locale, "reader.study")}</Text>
+        {studyMaterials.map((m) => (
+          <Pressable
+            key={m.id}
+            style={styles.studyItem}
+            onPress={() => void Linking.openURL(m.url)}
+          >
+            <Text style={styles.studyTitle}>{m.title}</Text>
+            <Text style={styles.muted}>{m.license}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+      {selectedVerse != null && !external && (
+        <View style={styles.toolbar}>
+          <Pressable
+            style={[styles.tool, { flex: 1 }]}
+            onPress={() => scroll.current?.scrollTo({ y: notesY.current })}
+          >
+            <Text style={styles.toolText}>
+              {passageTitle}:{selectedVerse} · {t(locale, "reader.notesPanel")}
+            </Text>
+          </Pressable>
+          <Pressable style={styles.tool} onPress={() => setSelectedVerse(null)}>
+            <Text style={styles.btnGhostText}>{t(locale, "reader.clearSelection")}</Text>
+          </Pressable>
         </View>
       )}
-
-      <Text style={[styles.section, { marginTop: 28 }]}>{t(locale, "reader.study")}</Text>
-      {studyMaterials.map((m) => (
-        <Pressable key={m.id} style={styles.studyItem} onPress={() => void Linking.openURL(m.url)}>
-          <Text style={styles.studyTitle}>{m.title}</Text>
-          <Text style={styles.muted}>{m.license}</Text>
-        </Pressable>
-      ))}
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: "#f7f3ea" },
   content: { padding: 20, paddingBottom: 40 },
-  title: { fontSize: 28, fontWeight: "700", color: "#1c2b2a" },
-  translationLabel: {
-    marginTop: 4,
-    color: "#5a6a68",
-    fontSize: 14,
-    textAlign: "center",
-    letterSpacing: 0.4,
+  toolbar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    backgroundColor: "#faf8f3",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: "#d5d2c8",
   },
-  passageTitle: {
-    marginTop: 6,
-    marginBottom: 12,
-    fontSize: 26,
-    fontWeight: "700",
-    color: "#1c2b2a",
-    textAlign: "center",
+  tool: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 5,
   },
+  toolText: { fontSize: 15, fontWeight: "600", color: "#0f6b5c" },
+  arrow: { fontSize: 30, color: "#0f6b5c" },
+  passageTitle: { fontSize: 18, fontWeight: "700", color: "#1c2b2a" },
+  panel: { maxHeight: "55%", flexGrow: 0, backgroundColor: "#faf8f3" },
+  grid: { flexDirection: "row", flexWrap: "wrap", rowGap: 8, marginBottom: 12 },
   chapterNav: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -1039,7 +1064,10 @@ const styles = StyleSheet.create({
   pickerRow: { marginBottom: 12, maxHeight: 44 },
   chip: {
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
     borderRadius: 8,
     backgroundColor: "#e8e2d4",
     marginRight: 8,
@@ -1047,20 +1075,14 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: "#0f6b5c" },
   chipText: { color: "#1c2b2a", fontWeight: "600", fontSize: 13 },
   chipTextActive: { color: "#fff" },
-  chapter: { marginVertical: 12, color: "#0f6b5c", fontWeight: "600" },
   error: { color: "#a33", marginBottom: 8 },
   proseBlock: {
     borderRadius: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 16,
+    paddingVertical: 4,
     marginBottom: 12,
   },
   proseBody: { textAlign: "justify" },
-  proseSelected: { backgroundColor: "#dceee9" },
-  chapterLead: { fontSize: 22, fontWeight: "700" },
-  verseRow: { marginBottom: 4, borderRadius: 4, paddingHorizontal: 4 },
-  verseSelected: { backgroundColor: "#dceee9" },
-  verse: { fontSize: 18, lineHeight: 30, marginBottom: 8, color: "#1c2b2a" },
+  proseSelected: { backgroundColor: "#cfeae4", color: "#133b32" },
   num: { color: "#0f6b5c", fontSize: 12, fontWeight: "600" },
   externalBlock: { marginBottom: 12 },
   btn: {

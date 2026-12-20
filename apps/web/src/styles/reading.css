@@ -134,6 +134,15 @@
   border-radius: 1.4rem;
   padding: 0 0.85rem;
 }
+.bible-folio {
+  touch-action: pan-y pinch-zoom;
+}
+.bible-folio :is(.verse-inline, .compare-verse) {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
 .verse-inline[data-reading]:not(.verse-highlighted) {
   background: color-mix(in srgb, var(--lh-accent) 12%, transparent);
   box-decoration-break: clone;
@@ -170,6 +179,20 @@
   line-height: 1.3;
   color: var(--lh-ink);
   padding-left: 0.35rem;
+}
+.bible-selection-bar.is-local {
+  grid-template-columns: minmax(0, 1fr) auto auto 2.75rem;
+}
+.bible-selection-bar.is-local strong {
+  grid-column: 1;
+  overflow-wrap: anywhere;
+}
+.bible-selection-bar [data-testid="reader-clear-selection"] {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  color: var(--lh-ink);
+  opacity: 1;
+  font-size: 1rem;
 }
 .bible-selection-bar .bible-highlight-row {
   grid-row: 1;

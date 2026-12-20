@@ -4,11 +4,7 @@ export function normalizeVerseRange(a: number, b: number): VerseRange {
   return a <= b ? { start: a, end: b } : { start: b, end: a };
 }
 
-/**
- * Horizontal chapter turn vs verse range drag.
- * Inline verses sit left→right, so short sideways moves may still select;
- * a clear horizontal swipe (matching chapter-turn intent) must not.
- */
+/** A chapter turn needs enough horizontal travel and a clear horizontal direction. */
 export function isChapterSwipeGesture(
   dx: number,
   dy: number,

@@ -42,6 +42,8 @@ jobs:
       - run: pnpm --filter @logoshome/web build
       - name: Cold offline reading after PWA install
         run: CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-offline.mjs
+      - name: Reader touch scrolling, paging and verse selection
+        run: CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-reader-touch.mjs
       - name: Production service worker call notification
         run: CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/check-call-push.mjs
       - name: Mobile reading and plan progression with local D1
@@ -74,4 +76,6 @@ jobs:
         working-directory: apps/mobile
         env:
           EXPO_OFFLINE: "1"
-        run: pnpm exec expo export --platform android --platform ios --max-workers 2
+        run: |
+          pnpm exec expo export --platform android --platform ios --max-workers 2
+          python3 scripts/bundle-cuvs.py dist
