@@ -102,7 +102,9 @@ try {
   await tap("reader-study-tab-library");
   assert.equal(await id("study-weread").getAttribute("href"), "https://wd.bible/verse/jhn.1.4.cunps");
   assert.equal(await id("study-endao").getAttribute("href"), "https://ebook.endao.co/");
-  for (const site of ["study-weread", "study-endao"]) {
+  await tap("study-topic-heart");
+  assert.equal(await id("study-volume").getAttribute("href"), "https://ebook.endao.co/zh-CN/book/500");
+  for (const site of ["study-weread", "study-endao", "study-volume"]) {
     assert.match(await id(site).getAttribute("rel"), /noreferrer/);
   }
   await capture("library");

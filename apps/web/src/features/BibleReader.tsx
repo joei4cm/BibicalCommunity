@@ -35,6 +35,7 @@ import {
   bookIdFromSlug,
   bookSlug,
   buildPartnerDeepLink,
+  weDevoteReference,
   getBook,
   isPartnerId,
   bookAbbr,
@@ -840,9 +841,10 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
   const [results, setResults] = useState<ScriptureHit[]>([]);
   const [searchState, setSearchState] = useState<"idle" | "loading" | "failed">("idle");
   const searchAll = allBooks && translationId === "cuvs";
-  const jump = passage(searchQuery);
+  const jumpRef = weDevoteReference(searchQuery) ?? searchQuery;
+  const jump = passage(jumpRef);
   useEffect(() => {
-    if (dockPanel !== "search" || !searchAll || !searchQuery.trim()) {
+    if (dockPanel !== "search" || !searchAll || !searchQuery.trim() || /^https?:/i.test(searchQuery.trim())) {
       setSearchState("idle");
       setResults([]);
       return;
@@ -2569,7 +2571,7 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
             {jump && <li><button type="button" className="linkish" data-testid="reader-jump" onClick={()=>{
               goToPassage(translationId,jump.book,jump.chapter,{verse:jump.verseStart ?? 1,end:jump.verseEnd});
               setDockPanel(null);
-            }}>{readingLabel(searchQuery,bookNameLocale)} →</button></li>}
+            }}>{readingLabel(jumpRef,bookNameLocale)} →</button></li>}
             {searchState==="loading" && <li>{t("common.loading")}</li>}
             {searchState==="failed" && <li>{t("reader.chapterLoadFailed")}</li>}
             {!jump && searchQuery.trim() && searchState==="idle" && searchHits.length === 0 && (

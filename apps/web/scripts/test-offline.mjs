@@ -60,6 +60,15 @@ try {
   await tap("reader-dock-study");
   await page.locator(".bible-study-body").first().waitFor();
   assert.match(await id("reader-study-commentary").innerText(), /1:1–5/);
+  const outline = id("study-outline").locator("summary");
+  assert.match(await outline.innerText(), /1:1-18/);
+  await outline.tap();
+  await tap("study-section-19");
+  assert.match(await id("reader-study-panel").locator("h2").innerText(), /1:19/);
+  await outline.tap();
+  await tap("study-section-1");
+  await tap("study-next");
+  await tap("study-next");
   await tap("study-context");
   assert.equal(await page.locator(".study-lines p").count(),5);
   await tap("study-context");
@@ -67,11 +76,24 @@ try {
   for (const site of ["study-weread", "study-endao"]) {
     assert.equal(await id(site).getAttribute("href"), null);
   }
+  await tap("study-topic-contentment");
+  assert.equal(await id("study-volume").getAttribute("href"), null);
+  assert.match(await id("study-volume").innerText(), /稀世珍宝/);
+  await id("study-compare").locator("summary").tap();
+  await page.waitForFunction(() => document.querySelector('[data-testid="study-guide-preview-0"]')?.textContent?.includes("知足"));
+  await id("study-import").fill("https://wd.bible/verse/jhn.3.99.cunps");
+  assert.equal(await id("study-import-go").count(),0);
+  await id("study-import").fill("https://wd.bible/verse/jhn.3.16.cunps?source=ignore");
+  assert.match(await id("study-import-go").innerText(), /3:16/);
   await tap("reader-study-tab-dict");
   await id("reader-study-dict-input").fill("爱心");
   await tap("reader-dictionary-result-G26");
   await id("reader-study-dict-focus").waitFor();
   await id("study-word-0").waitFor();
+  await tap("reader-study-tab-library");
+  assert.equal(await id("study-topic-contentment").getAttribute("aria-pressed"), "true");
+  await tap("reader-study-tab-dict");
+  assert.match(await id("reader-study-dict-focus").innerText(), /G26/);
   await tap("reader-study-tab-crossrefs");
   await id("study-credit").waitFor();
   await page.waitForFunction(() =>
@@ -80,6 +102,8 @@ try {
   await tap("reader-study-xref-0");
   await page.waitForURL(/\/app\/read\/gen\/1\?verse=1/);
   await tap("reader-quick-search");
+  await id("reader-search-input").fill("https://wd.bible/bible/verse/1jn.4.19.cunps");
+  assert.match(await id("reader-jump").innerText(), /4:19/);
   await id("reader-search-input").fill("太初有道");
   await id("reader-search-panel").locator("li button").first().tap();
   await page.waitForURL(/\/app\/read\/john\/1\?verse=1/);

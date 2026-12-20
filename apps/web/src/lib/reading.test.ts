@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { BOOK_LIST, relatedReadings, sanitizeCorpusVerses } from "@logoshome/bible";
+import { BOOK_LIST, STUDY_GUIDES, relatedReadings, sanitizeCorpusVerses } from "@logoshome/bible";
 import counts from "./cuvs-counts.json";
 import { findVerses, passage, readingLabel, readingPath } from "./reading.ts";
 import { guidedPlans, dailyReading, responseFor } from "../features/reading-copy.ts";
@@ -103,5 +103,11 @@ it("offline OpenBible links stay in corpus bounds and never point back to themse
     assert.ok(refs.length > 0 && refs.length <= 5);
     assert.equal(refs.length, new Set(refs).size);
     assert.ok(refs.every((ref) => ref !== source && valid.has(ref)));
+  }
+});
+
+it("keeps every themed study passage within the bundled edition", () => {
+  for (const guide of STUDY_GUIDES) {
+    for (const ref of guide.refs) assert.ok(passage(ref)?.verseStart, ref);
   }
 });

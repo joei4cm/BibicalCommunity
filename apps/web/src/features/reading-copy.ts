@@ -71,9 +71,9 @@ const labels = {
   all: ["全本搜索", "Entire Bible", "聖書全体"],
   here: ["本章", "Chapter", "この章"],
   search: [
-    "经文、关键词或章节，如 约 3:16",
-    "Words or a reference, e.g. John 3:16",
-    "語句や聖句（例 John 3:16）",
+    "关键词、约 3:16 或微读链接",
+    "Words, John 3:16 or a WeDevote link",
+    "語句、聖句、微読のリンク",
   ],
   limit: [
     "显示前 60 条，请缩小搜索范围",
