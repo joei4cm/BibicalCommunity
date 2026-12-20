@@ -56,6 +56,15 @@ try {
   await page.goto(origin);
   await tap("landing-cta");
   await verse(51).waitFor({ state: "attached" });
+  const texture = page.locator(".bible-reader > .reader-paper-layer");
+  assert.equal(await texture.count(), 0);
+  await tap("reader-dock-expand");
+  await tap("reader-layout-btn");
+  await tap("reader-pattern-olive");
+  await tap("reader-weight-light");
+  await tap("reader-layout-done");
+  await texture.waitFor({ state: "attached" });
+  assert.equal(await texture.evaluate((el) => getComputedStyle(el).pointerEvents), "none");
   await verse(3).tap();
   await tap("reader-dock-study");
   await page.locator(".bible-study-body").first().waitFor();
@@ -113,6 +122,18 @@ try {
   await page.waitForURL(/\/app\/read\/john\/2$/);
   await page.reload();
   await verse(25).waitFor({ state: "attached" });
+  await texture.waitFor({ state: "attached" });
+  const saved = await texture.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { url: style.backgroundImage.slice(5, -2), opacity: Number(style.opacity) };
+  });
+  assert.ok(saved.opacity > 0 && saved.opacity < 0.08);
+  assert.match(saved.url, /olive.*\.png/);
+  await page.evaluate(async (url) => {
+    const tile = new Image();
+    tile.src = url;
+    await tile.decode();
+  }, saved.url);
   await page.locator('a[href="/app/read/daily"]').tap();
   await tap("daily-finish");
   await page.reload();

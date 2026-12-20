@@ -21,6 +21,10 @@ try {
     serviceWorkers: "block",
   });
   page.setDefaultTimeout(8000);
+  // A full-screen texture must never receive a touch meant for the text.
+  await page.addInitScript(() => {
+    localStorage.setItem("lh.readerPattern", JSON.stringify({ id: "water", weight: "medium" }));
+  });
   const client = await page.context().newCDPSession(page);
   const failures = [];
   page.on("pageerror", (e) => failures.push(e.message));
@@ -33,6 +37,7 @@ try {
   async function open() {
     await page.goto(origin + "app/read/john/1");
     await verse(3).waitFor();
+    await page.locator(".bible-reader > .reader-paper-layer").waitFor();
     await page.evaluate(async () =>
       Promise.all(
         document
