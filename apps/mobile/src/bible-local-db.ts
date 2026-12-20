@@ -1,20 +1,15 @@
-/**
- * Mobile local Bible corpus DB (AsyncStorage).
- * Same download→install model as web IndexedDB `lh-bible` — not TS densify.
- */
-
+// Optional downloads stay in AsyncStorage. The bundled edition always wins over old demo rows.
+import { bundledChapter } from "./bundled-bible";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
-  BOOT_DEFAULT_TRANSLATION_IDS,
   LocalCorpusDb,
-  buildDemoDownloadPack,
   type LocalChapterRecord,
   type LocalCorpusStore,
   type R2ChapterJson,
 } from "@logoshome/bible";
 
 const INDEX_KEY = "lh.bible.index.v1";
-/** Bump when boot set changes (cuvs whole-Bible / denser demo chapters). */
+// Legacy flag, only retained for data wipe.
 const BOOT_FLAG = "lh.bible.bootSeeded.v4";
 const CHAPTER_PREFIX = "lh.bible.ch:";
 
@@ -72,6 +67,7 @@ class AsyncStorageCorpusStore implements LocalCorpusStore {
       installedAt: string;
     }> = [];
     for (const key of index) {
+      if (key.startsWith(`${CHAPTER_PREFIX}cuvs/`)) continue;
       const raw = await AsyncStorage.getItem(key);
       if (!raw) continue;
       try {
@@ -101,44 +97,6 @@ class AsyncStorageCorpusStore implements LocalCorpusStore {
 const store = new AsyncStorageCorpusStore();
 export const bibleLocalDb = new LocalCorpusDb(store);
 
-export type BootSeedFetch = (translationId: string) => Promise<{
-  chapters: R2ChapterJson[];
-  source?: string;
-} | null>;
-
-export async function ensureBootCorpusSeeded(
-  fetchPack?: BootSeedFetch,
-): Promise<{ seeded: boolean; tids: string[]; sources: Record<string, string> }> {
-  const sources: Record<string, string> = {};
-  const flag = await AsyncStorage.getItem(BOOT_FLAG);
-  if (flag === "1") {
-    return { seeded: false, tids: [...BOOT_DEFAULT_TRANSLATION_IDS], sources };
-  }
-  for (const tid of BOOT_DEFAULT_TRANSLATION_IDS) {
-    let chapters: R2ChapterJson[] | null = null;
-    let source = "demo";
-    if (fetchPack) {
-      try {
-        const pack = await fetchPack(tid);
-        if (pack?.chapters?.length) {
-          chapters = pack.chapters;
-          source = pack.source ?? "download";
-        }
-      } catch {
-        /* demo fallback */
-      }
-    }
-    if (!chapters) {
-      chapters = buildDemoDownloadPack(tid).chapters;
-      source = "demo";
-    }
-    await bibleLocalDb.installPack(tid, chapters);
-    sources[tid] = source;
-  }
-  await AsyncStorage.setItem(BOOT_FLAG, "1");
-  return { seeded: true, tids: [...BOOT_DEFAULT_TRANSLATION_IDS], sources };
-}
-
 export async function installDownloadedPack(
   translationId: string,
   chapters: R2ChapterJson[],
@@ -151,6 +109,7 @@ export async function readLocalChapter(
   book: string,
   chapter: number,
 ): Promise<LocalChapterRecord | null> {
+  if (translationId === "cuvs") return bundledChapter(book, chapter);
   return bibleLocalDb.getChapter(translationId, book, chapter);
 }
 

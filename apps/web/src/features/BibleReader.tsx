@@ -1,3 +1,4 @@
+import { VerseTap } from "@logoshome/shared";
 import { useOnline } from "../hooks/useOnline";
 import { Icon, IconSearch, IconMore, IconChevronLeft, IconChevronRight } from "../components/icons";
 import { copy, relatedReadings } from "./reading-copy";
@@ -205,117 +206,83 @@ function verseFromPoint(clientX: number, clientY: number): number | null {
   return null;
 }
 
-/**
- * Tap selects. Moving onto another verse selects that range immediately.
- * Vertical page scroll and horizontal chapter swipe do not select.
- */
+/** Fingers can scroll anywhere in the text. Only a mouse can drag-select. */
 function useVerseGesture(opts: {
   onTapVerse: (verse: number) => void;
   onDragSelection: (anchor: number, verse: number) => void;
-  onCancelSelection?: () => void;
 }) {
-  const start = useRef<{
-    x: number;
-    y: number;
-    scrollY: number;
-    verse: number;
+  const active = useRef<{
     pointerId: number;
+    verse: number;
+    mouse: boolean;
+    last: number;
+    dragged: boolean;
+    tap: VerseTap;
   } | null>(null);
-  const mode = useRef<"pending" | "selecting" | "scrolling" | "paging">("pending");
   const optsRef = useRef(opts);
   optsRef.current = opts;
+  const lastScroll = useRef(-Infinity);
 
-  function detach() {
-    window.removeEventListener("pointermove", onWinMove);
-    window.removeEventListener("pointerup", onWinUp);
-    window.removeEventListener("pointercancel", onWinUp);
-  }
-
-  function pageScrolled(originScrollY: number): boolean {
-    return Math.abs((document.querySelector(".app-main")?.scrollTop ?? window.scrollY) - originScrollY) > 6;
-  }
-
-  function enterPaging() {
-    if (mode.current === "selecting") {
-      optsRef.current.onCancelSelection?.();
+  useEffect(() => {
+    const scroller = document.querySelector(".app-main") ?? window;
+    function cancel() {
+      active.current = null;
     }
-    mode.current = "paging";
-  }
-
-  function onWinMove(e: PointerEvent) {
-    const origin = start.current;
-    if (!origin || origin.pointerId !== e.pointerId || e.buttons === 0) return;
-    if (mode.current === "paging" || mode.current === "scrolling") return;
-
-    if (pageScrolled(origin.scrollY)) {
-      mode.current = "scrolling";
-      return;
+    function scroll() {
+      lastScroll.current = performance.now();
+      cancel();
     }
-
-    const dx = e.clientX - origin.x;
-    const dy = e.clientY - origin.y;
-    // Prefer chapter turn over accidental highlight while swiping sideways.
-    if (isChapterSwipeGesture(dx, dy)) {
-      enterPaging();
-      return;
+    function additionalPointer(e: PointerEvent) {
+      if (active.current && e.pointerId !== active.current.pointerId) cancel();
     }
-
-    const under = verseFromPoint(e.clientX, e.clientY);
-    if (under != null && under !== origin.verse) {
-      mode.current = "selecting";
-      optsRef.current.onDragSelection(origin.verse, under);
-      e.preventDefault();
-      return;
+    function move(e: PointerEvent) {
+      const press = active.current;
+      if (!press || press.pointerId !== e.pointerId) return;
+      press.tap.move(e.clientX, e.clientY);
+      if (!press.mouse || !(e.buttons & 1)) return;
+      const under = verseFromPoint(e.clientX, e.clientY);
+      if (under == null || under === press.last) return;
+      press.last = under;
+      press.dragged = true;
+      optsRef.current.onDragSelection(press.verse, under);
     }
-    if (mode.current === "selecting") {
-      if (under != null) optsRef.current.onDragSelection(origin.verse, under);
-      e.preventDefault();
+    function release(e: PointerEvent) {
+      const press = active.current;
+      if (!press || press.pointerId !== e.pointerId) return;
+      cancel();
+      if (!press.dragged && press.tap.finish(e.clientX, e.clientY)) {
+        optsRef.current.onTapVerse(press.verse);
+      }
     }
-  }
-
-  function onWinUp(e: PointerEvent) {
-    const origin = start.current;
-    if (!origin || origin.pointerId !== e.pointerId) return;
-    const dx = e.clientX - origin.x;
-    const dy = e.clientY - origin.y;
-    // Late swipe recognition: finger lifted after a horizontal flick.
-    if (mode.current !== "selecting" && isChapterSwipeGesture(dx, dy, 48, 1.2)) {
-      enterPaging();
-    }
-    const selecting = mode.current === "selecting";
-    const blocked =
-      mode.current === "scrolling" ||
-      mode.current === "paging" ||
-      pageScrolled(origin.scrollY);
-    start.current = null;
-    mode.current = "pending";
-    detach();
-    if (!selecting && !blocked && dx * dx + dy * dy <= 576) {
-      optsRef.current.onTapVerse(origin.verse);
-    }
-  }
-
-  useEffect(() => () => detach(), []);
+    scroller.addEventListener("scroll", scroll, { passive: true });
+    window.addEventListener("pointerdown", additionalPointer, true);
+    window.addEventListener("pointermove", move, { passive: true });
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("blur", cancel);
+    return () => {
+      cancel();
+      scroller.removeEventListener("scroll", scroll);
+      window.removeEventListener("pointerdown", additionalPointer, true);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("blur", cancel);
+    };
+  }, []);
 
   function onPointerDown(verse: number, e: ReactPointerEvent) {
-    if (e.button !== 0) return;
-    detach();
-    start.current = {
-      x: e.clientX,
-      y: e.clientY,
-      scrollY: (document.querySelector(".app-main")?.scrollTop ?? window.scrollY),
-      verse,
-      pointerId: e.pointerId,
-    };
-    mode.current = "pending";
-    window.addEventListener("pointermove", onWinMove, { passive: false });
-    window.addEventListener("pointerup", onWinUp);
-    window.addEventListener("pointercancel", onWinUp);
+    if (e.button !== 0 || !e.isPrimary) return;
+    const mouse = e.pointerType === "mouse";
+    // Touching a moving page to stop momentum isn't a verse tap.
+    if (!mouse && performance.now() - lastScroll.current < 90) return;
+    const tap = new VerseTap();
+    tap.start(e.clientX, e.clientY);
+    active.current = { pointerId: e.pointerId, verse, mouse, last: verse, dragged: false, tap };
   }
 
   return { onPointerDown };
 }
-
 
 function CompareChapterPane({
   primary,
@@ -328,7 +295,6 @@ function CompareChapterPane({
   selection,
   onTapVerse,
   onDragSelection,
-  onCancelSelection,
   highlightByVerse,
 }: {
   primary: ChapterPayload | null;
@@ -341,10 +307,9 @@ function CompareChapterPane({
   selection: VerseRange | null;
   onTapVerse: (verse: number) => void;
   onDragSelection: (anchor: number, verse: number) => void;
-  onCancelSelection?: () => void;
   highlightByVerse?: Record<number, string>;
 }) {
-  const press = useVerseGesture({ onTapVerse, onDragSelection, onCancelSelection });
+  const press = useVerseGesture({ onTapVerse, onDragSelection });
   if (!primary || "external" in primary) {
     return <p className="muted">…</p>;
   }
@@ -371,6 +336,8 @@ function CompareChapterPane({
             data-verse-end={v.verseEnd && v.verseEnd > v.verse ? String(v.verseEnd) : undefined}
             role="button"
             tabIndex={0}
+            aria-pressed={selected}
+            onClick={(e) => { if (e.detail === 0) onTapVerse(v.verse); }}
             onPointerDown={(e) => press.onPointerDown(v.verse, e)}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
@@ -411,7 +378,6 @@ function ChapterPane({
   selection,
   onTapVerse,
   onDragSelection,
-  onCancelSelection,
   highlightByVerse,
 }: {
   onStudy: () => void;
@@ -425,10 +391,9 @@ function ChapterPane({
   selection: VerseRange | null;
   onTapVerse: (verse: number) => void;
   onDragSelection: (anchor: number, verse: number) => void;
-  onCancelSelection?: () => void;
   highlightByVerse?: Record<number, string>;
 }) {
-  const press = useVerseGesture({ onTapVerse, onDragSelection, onCancelSelection });
+  const press = useVerseGesture({ onTapVerse, onDragSelection });
   const headingLocale = locale.startsWith("zh") ? "zh" : locale.startsWith("ja") ? "ja" : "en";
 
   if (!chapter) return <p className="muted">…</p>;
@@ -499,6 +464,8 @@ function ChapterPane({
               <span
                 className={`verse-inline${selected ? " verse-selected" : ""}${hl ? " verse-highlighted" : ""}`}
                 style={hl ? ({ ["--verse-hl" as string]: hl } as CSSProperties) : undefined}
+                aria-pressed={selected}
+                onClick={(e) => { if (e.detail === 0) onTapVerse(v.verse); }}
                 onPointerDown={(e) => press.onPointerDown(v.verse, e)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
@@ -583,7 +550,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
     return raw === "1";
   });
   const dragAnchor = useRef<number | null>(null);
-  const verseSelectingRef = useRef(false);
   const [chapterBookmarkId, setChapterBookmarkId] = useState<string | null>(null);
   const [panshiError, setPanshiError] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -855,7 +821,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
   const [pickerBookId, setPickerBookId] = useState(routeBookId);
   const [pickerChapter, setPickerChapter] = useState(routeChapter);
   const folioRef = useRef<HTMLDivElement | null>(null);
-  const swipeStart = useRef<{ x: number; y: number; t: number } | null>(null);
   const [layoutOpen, setLayoutOpen] = useState(false);
   const [copyFlash, setCopyFlash] = useState<string | null>(null);
   const [focusVerse, setFocusVerse] = useState<number | null>(null);
@@ -1504,15 +1469,8 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
   }
 
   function dragSelection(anchor: number, verse: number) {
-    verseSelectingRef.current = true;
     dragAnchor.current = anchor;
     setSelection(normalizeVerseRange(anchor, verse));
-  }
-
-  function cancelSelection() {
-    verseSelectingRef.current = false;
-    dragAnchor.current = null;
-    setSelection(null);
   }
 
   async function clearSelectionHighlights() {
@@ -1965,64 +1923,50 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
     saveBookPickerMode(mode);
   }
 
-  /** Mobile UA: horizontal swipe turns chapter (vertical scroll preserved). */
+  // Keep horizontal paging separate from selection. Once vertical scrolling
+  // or a second touch wins, a late sideways movement must not turn the page.
   useEffect(() => {
     const el = folioRef.current;
     if (!el) return;
+    const scroller = el.closest(".app-main");
+    let start: { id: number; x: number; y: number; time: number; top: number } | null = null;
+    const cancel = () => { start = null; };
     const onStart = (e: TouchEvent) => {
-      const touch = e.changedTouches[0];
-      if (!touch) return;
-      swipeStart.current = { x: touch.clientX, y: touch.clientY, t: Date.now() };
+      const touch = e.touches[0];
+      if (!touch || e.touches.length !== 1) return cancel();
+      start = {
+        id: touch.identifier, x: touch.clientX, y: touch.clientY,
+        time: e.timeStamp, top: scroller?.scrollTop ?? window.scrollY,
+      };
+    };
+    const onMove = (e: TouchEvent) => {
+      const touch = e.touches[0];
+      if (!start || !touch || e.touches.length !== 1) return cancel();
+      const dy = Math.abs(touch.clientY - start.y);
+      if (dy >= 16 && dy >= Math.abs(touch.clientX - start.x)) cancel();
     };
     const onEnd = (e: TouchEvent) => {
-      const start = swipeStart.current;
-      swipeStart.current = null;
+      const origin = start;
+      cancel();
       const touch = e.changedTouches[0];
-      if (!start || !touch) return;
-      const dx = touch.clientX - start.x;
-      const dy = touch.clientY - start.y;
-      // Clear accidental highlight chrome from the same finger stroke.
-      if (isChapterSwipeGesture(dx, dy, 48, 1.2)) {
-        verseSelectingRef.current = false;
-        dragAnchor.current = null;
-        setSelection(null);
-      } else if (verseSelectingRef.current) {
-        // Genuine verse-range drag: do not also turn the chapter.
-        verseSelectingRef.current = false;
-        return;
-      }
-      if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
-      if (Date.now() - start.t > 800) return;
-      if (dx < 0 && nextCursor) {
-        goToPassage(translationId, nextCursor.bookId, nextCursor.chapter, { verse: 1 });
-      } else if (dx > 0 && prevCursor) {
-        goToPassage(translationId, prevCursor.bookId, prevCursor.chapter, { verse: 1 });
-      }
+      if (!origin || !touch || e.touches.length || touch.identifier !== origin.id) return;
+      if (e.timeStamp - origin.time > 800 || Math.abs((scroller?.scrollTop ?? window.scrollY) - origin.top) > 3) return;
+      const dx = touch.clientX - origin.x;
+      if (!isChapterSwipeGesture(dx, touch.clientY - origin.y, 64, 1.35)) return;
+      const cursor = dx < 0 ? nextCursor : prevCursor;
+      if (cursor) goToPassage(translationId, cursor.bookId, cursor.chapter, { verse: 1 });
     };
     el.addEventListener("touchstart", onStart, { passive: true });
+    el.addEventListener("touchmove", onMove, { passive: true });
     el.addEventListener("touchend", onEnd, { passive: true });
+    el.addEventListener("touchcancel", cancel);
     return () => {
       el.removeEventListener("touchstart", onStart);
+      el.removeEventListener("touchmove", onMove);
       el.removeEventListener("touchend", onEnd);
+      el.removeEventListener("touchcancel", cancel);
     };
   }, [goToPassage, nextCursor, prevCursor, translationId]);
-
-  useEffect(() => {
-    let timer = 0;
-    const release = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        verseSelectingRef.current = false;
-      }, 80);
-    };
-    window.addEventListener("pointerup", release);
-    window.addEventListener("pointercancel", release);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("pointerup", release);
-      window.removeEventListener("pointercancel", release);
-    };
-  }, []);
 
   return (
     <section className="bible-reader" data-testid="bible-reader">
@@ -2539,7 +2483,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
             selection={selection}
             onTapVerse={tapVerse}
             onDragSelection={dragSelection}
-            onCancelSelection={cancelSelection}
             highlightByVerse={highlightByVerse}
           />
         ) : (
@@ -2555,7 +2498,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
             selection={selection}
             onTapVerse={tapVerse}
             onDragSelection={dragSelection}
-            onCancelSelection={cancelSelection}
             highlightByVerse={highlightByVerse}
           />
         )}
@@ -2573,7 +2515,7 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
         aria-label={selection ? t("reader.selectionHighlight") : t("reader.moreTools")}
       >
         {selection ? (
-          <div className="bible-selection-bar" data-testid="reader-selection-bar">
+          <div className={localOnly ? "bible-selection-bar is-local" : "bible-selection-bar"} data-testid="reader-selection-bar">
             <strong data-testid="reader-selection-label">
               {selectionLabel}
             </strong>
