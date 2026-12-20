@@ -253,6 +253,9 @@ export const forumPostResponses = sqliteTable("forum_post_responses", {
 });
 
 export const conversations = sqliteTable("conversations", {
+  boardRevision: text("board_revision").notNull().default("0"),
+  noticeCt: text("notice_ct"),
+  pinnedId: text("pinned_id"),
   groupRevision: text("group_revision").notNull().default("0"),
   id: text("id").primaryKey(),
   kind: text("kind").notNull(),
@@ -480,3 +483,20 @@ export const corpusChapters = sqliteTable(
     index("corpus_chapters_tid_idx").on(t.translationId),
   ],
 );
+
+export const groupInvites = sqliteTable("group_invites", {
+  conversationId: text("conversation_id").primaryKey().references(() => conversations.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  tokenCt: text("token_ct").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+});
+export const groupRequests = sqliteTable("group_requests", {
+  id: text("id").primaryKey(),
+  conversationId: text("conversation_id").notNull().references(() => groupInvites.conversationId, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  status: text("status").notNull().default("pending"),
+  createdAt: integer("created_at").notNull(),
+}, t => [
+  uniqueIndex("group_request_user").on(t.conversationId,t.userId),
+  index("group_queue").on(t.conversationId,t.status,t.createdAt),
+]);

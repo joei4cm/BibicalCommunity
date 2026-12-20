@@ -146,3 +146,104 @@ assert.equal((await request(a, path + "/messages")).status, 403);
 console.log(
   "Single winner for simultaneous transfers, immediate loss of owner privileges and exit passed",
 );
+
+// B and C are not friends. Only an approved request should connect them here.
+const other = await ok(b, "chat/conversations", {
+  kind: "group",
+  memberIds: [a.userId],
+  title: "Morning",
+});
+const room = "chat/conversations/" + other.id;
+const board = room + "/board";
+const read = async (user = b) => ok(user, board);
+const preview = (token, apply = false) => ok(c, "chat/group-invite", { token, apply });
+const write = async (change, user = b) =>
+  ok(user, board, { revision: (await read(user)).revision, ...change });
+const invite = async () => {
+  await write({ action: "invite", hours: 24 });
+  return (await read()).invite.token;
+};
+assert.equal((await request(c, board)).status, 403);
+assert.equal((await request(a, board, { action: "invite", hours: 1, revision: "0" })).status, 403);
+const notice = "Meet on Saturday at 9";
+await write({ action: "notice", text: notice });
+const previous = await ok(b, room + "/messages", post(b, [a]));
+await write({ action: "pin", messageId: previous.id });
+assert.equal((await read(a)).pin.id, previous.id);
+const old = await invite();
+assert.equal((await read(a)).invite, undefined);
+const publicView = await preview(old);
+assert.deepEqual(Object.keys(publicView).sort(), ["expiresAt", "status", "title"]);
+assert.equal(publicView.status, "available");
+await Promise.all([preview(old, true), preview(old, true)]);
+const first = await read();
+assert.equal(
+  (await ok(b, "chat/conversations")).conversations.find((x) => x.id === other.id).group
+    .pendingCount,
+  1,
+);
+assert.equal(
+  (await ok(a, "chat/conversations")).conversations.find((x) => x.id === other.id).group
+    .pendingCount,
+  undefined,
+);
+assert.equal(first.requests.length, 1);
+assert.equal((await read(a)).requests, undefined);
+assert.equal((await request(c, room + "/messages")).status, 403);
+const stale = { action: "approve", requestId: first.requests[0].id, revision: first.revision };
+await write({ action: "revoke" });
+assert.equal((await request(b, board, stale)).status, 409);
+assert.equal((await request(c, "chat/group-invite", { token: old, apply: true })).status, 404);
+const second = await invite();
+await preview(second, true);
+await write({ action: "decline", requestId: (await read()).requests[0].id });
+assert.equal((await preview(second, true)).status, "declined");
+const fresh = await invite();
+assert.equal((await request(c, "chat/group-invite", { token: second })).status, 404);
+const adminGroup = (await ok(b, "chat/conversations")).conversations.find((x) => x.id === other.id);
+await ok(b, room + "/members", {
+  revision: adminGroup.group.revision,
+  action: "promote",
+  userId: a.userId,
+});
+await preview(fresh, true);
+const queue = await read(a);
+assert.equal(queue.requests.length, 1);
+const decision = { action: "approve", requestId: queue.requests[0].id, revision: queue.revision };
+const verdicts = await Promise.all([request(a, board, decision), request(b, board, decision)]);
+assert.deepEqual(verdicts.map((r) => r.status).sort(), [200, 409]);
+assert.equal((await preview(fresh)).conversationId, other.id);
+const admitted = await read(c);
+assert.equal(admitted.notice, notice);
+assert.equal(admitted.pin, null);
+assert.equal(admitted.invite, undefined);
+assert.equal((await ok(c, room + "/messages")).messages.length, 0);
+assert.equal(
+  (await request(c, board, { action: "notice", text: "spoof", revision: admitted.revision }))
+    .status,
+  403,
+);
+assert.equal(
+  (await request(b, board, { action: "pin", messageId: receipt.id, revision: admitted.revision }))
+    .status,
+  409,
+);
+const expired = await ok(c, room + "/messages", {
+  ...post(c, [a, b]),
+  expiresAt: Date.now() - 100,
+});
+assert.equal(
+  (await request(b, board, { action: "pin", messageId: expired.id, revision: admitted.revision }))
+    .status,
+  409,
+);
+const live = await ok(c, room + "/messages", post(c, [a, b]));
+await write({ action: "pin", messageId: live.id }, a);
+assert.equal((await read(c)).pin.id, live.id);
+await write({ action: "pin", messageId: null });
+await write({ action: "notice", text: "" });
+assert.equal((await read()).pin, null);
+assert.equal((await read()).notice, "");
+console.log(
+  "Link revocation, duplicate requests, rejection, competing approvals, notice and pin scope passed",
+);

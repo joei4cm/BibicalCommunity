@@ -1,3 +1,4 @@
+import type { BoardTab } from "./GroupBoard";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -21,9 +22,11 @@ type Props = {
   close: () => void;
   refresh: () => Promise<void>;
   leave: () => void;
+  tools: (tab:BoardTab) => void;
+  waiting: number;
 };
 
-export function GroupMembers({ id, title, group, self, peers, close, refresh, leave }: Props) {
+export function GroupMembers({ id, title, group, self, peers, close, refresh, leave, tools, waiting }: Props) {
   const { t, i18n } = useTranslation();
   const ref = useRef<HTMLDialogElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
@@ -250,6 +253,25 @@ export function GroupMembers({ id, title, group, self, peers, close, refresh, le
           </div>
         ) : (
           <>
+            {!friends && manager && (
+              <div className="gb-tools">
+                {(["invite", "requests", "notice"] as const).map((tab, i) => (
+                  <button
+                    type="button"
+                    key={tab}
+                    disabled={busy}
+                    data-testid={"board-" + tab}
+                    onClick={() => tools(tab)}
+                  >
+                    <Icon name={i === 0 ? "link" : i === 1 ? "people" : "channel"} />
+                    <span>
+                      {t("board." + tab)}
+                      {i === 1 && waiting > 0 && <b> {waiting}</b>}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
             <label className="gm-search">
               <IconSearch />
               <input

@@ -1,4 +1,5 @@
-import type { GroupInfo } from "@logoshome/shared";
+import { BoardDialog, JoinGroup, useGroupBoard, type BoardTab } from "../components/GroupBoard";
+import { mayManageGroup, groupInviteToken, type GroupInfo } from "@logoshome/shared";
 import { GroupMembers } from "../components/GroupMembers";
 import { useDrafts, type Envelope } from "../lib/drafts";
 import { useOnline } from "../hooks/useOnline";
@@ -14,7 +15,7 @@ import { ChannelInvite, ChannelJoin } from "../components/ChannelActions";
 import { MessageActions } from "../components/MessageActions";
 import { MessageSearch } from "../components/MessageSearch";
 import { Fragment, useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { decryptSessionPayload, deriveSessionKey, encryptSessionPayload } from "@logoshome/crypto";
 import { isCoworkerAssemblyConversationTitle, messageReceiptState } from "@logoshome/shared";
@@ -264,6 +265,26 @@ export function ChatPanel({
     () => conversations.find((c) => c.id === selectedId) ?? null,
     [conversations, selectedId],
   );
+  const location = useLocation();
+  const [joining, setJoining] = useState(false);
+  const inviteHash = location.hash.startsWith("#join=") ? location.hash : "";
+  const joinOpen = !!inviteHash || joining;
+  function closeInvite() {
+    if (inviteHash) setSearchParams(searchParams, { replace: true });
+    setJoining(false);
+  }
+  const [boardTab, setBoardTab] = useState<BoardTab | null>(null);
+  const [boardSignal, setBoardSignal] = useState("");
+  const boardState = useGroupBoard(
+    selected?.group ? selected.id : undefined,
+    selected?.membership.role,
+    boardSignal,
+  );
+  const board = boardState.data;
+  const manager = !!selected?.group && mayManageGroup(selected.membership.role);
+  const waiting = manager ? (board?.requests?.length ?? 0) : 0;
+  const pin = board?.pin;
+  const [seek, setSeek] = useState("");
   const [membersOpen, setMembersOpen] = useState(false);
   const [clock, setClock] = useState(Date.now);
   const mutedUntil = selected?.group?.members.find(m => m.userId === selfUserId)?.mutedUntil ?? 0;
@@ -595,12 +616,14 @@ export function ChatPanel({
         messages: ChatMessage[];
         lastReadAt?: number;
         peerLastReadAt?: number | null;
+        boardRevision?: string;
         groupRevision?: string;
         subscriberCount?: number;
         hasMore?: boolean;
       }>(`/v1/chat/conversations/${conversationId}/messages?${qs}`, { signal });
       if (signal.aborted || selectedIdRef.current !== conversationId) return;
       const now = Date.now();
+      if (res.boardRevision !== undefined) setBoardSignal(conversationId+":"+res.boardRevision+":"+res.groupRevision);
       if (res.groupRevision !== undefined && res.groupRevision !==
         conversationsRef.current.find(row => row.id === conversationId)?.group?.revision) {
         void refreshConversations({ force: true, quiet: true });
@@ -923,6 +946,8 @@ export function ChatPanel({
 
   useLayoutEffect(() => {
     selectedIdRef.current = selectedId;
+    setBoardTab(null);
+    setSeek("");
     setMembersOpen(false);
     cursorRef.current = null;
     oldestRef.current = null;
@@ -1699,6 +1724,39 @@ export function ChatPanel({
       { duration: 1600 },
     );
   }, []);
+  useEffect(() => {
+    if (!seek) return;
+    if (pin?.id !== seek) {
+      setSeek("");
+      return;
+    }
+    if (document.getElementById("bubble-" + seek)) {
+      jump(seek);
+      setSeek("");
+      return;
+    }
+    if (history === "available") fetchOlder.current();
+    else if (history !== "loading") {
+      setSeek("");
+      setFlash("chat.replyMissing");
+    }
+  }, [seek, pin?.id, history, messages, jump]);
+  async function changePin(messageId: string | null) {
+    if (!board || !manager || !selectedId) return;
+    const prompt = messageId
+      ? (pin ? t("board.replace") : t("board.pin")) + "\n" + t("board.pinHint")
+      : t("board.unpin") + "?";
+    if (!window.confirm(prompt)) return;
+    try {
+      await api("/v1/chat/conversations/" + selectedId + "/board", {
+        method: "POST",
+        body: JSON.stringify({ action: "pin", revision: board.revision, messageId }),
+      });
+    } catch {
+      if (selectedIdRef.current === selectedId) setFlash("board.changed");
+    }
+    if (selectedIdRef.current === selectedId) void boardState.reload();
+  }
   function reply(id: string) {
     if (!selectedId) return;
     drafts.edit(selectedId, { replyId: id });
@@ -1726,7 +1784,7 @@ export function ChatPanel({
     return () => clearTimeout(timer);
   }, [flash]);
   useEffect(() => {
-    if (!selectedId || membersOpen || sheet !== "none" || actions || openRow) return;
+    if (!selectedId || membersOpen || boardTab || joinOpen || sheet !== "none" || actions || openRow) return;
     const menu = document.querySelector<HTMLDetailsElement>(".im-thread .im-more");
     function dismiss(e: PointerEvent) {
       if (menu?.open && !menu.contains(e.target as Node)) menu.open = false;
@@ -1752,7 +1810,7 @@ export function ChatPanel({
       window.removeEventListener("keydown", key);
       window.removeEventListener("pointerdown", dismiss);
     };
-  }, [selectedId, membersOpen, sheet, actions, searchOpen, emojiOpen, replyId, openRow]);
+  }, [selectedId, membersOpen, boardTab, joinOpen, sheet, actions, searchOpen, emojiOpen, replyId, openRow]);
 
   // Typing and toggling menus should not rebuild the whole message history.
   const dmPeerBlocked =
@@ -2016,16 +2074,57 @@ export function ChatPanel({
 
   return (
     <div className={`chat-home im-shell${selected ? " is-thread" : ""}`} data-testid="home-chat-panel">
+      {joinOpen && !authBlocked && (
+        <JoinGroup
+          key={inviteHash}
+          initial={groupInviteToken(inviteHash) || inviteHash}
+          close={closeInvite}
+          open={async (id) => {
+            closeInvite();
+            setListTab("group");
+            await refreshConversations({ force: true });
+            setSelectedId(id);
+          }}
+        />
+      )}
       {listNote && sheet === "none" && !selected && !authBlocked && renderNote(listNote)}
 
       {selected ? (
         <div className="im-thread" data-kind={selected.kind} key={selected.id} data-testid="im-thread">
-          {membersOpen && selected.group && selfUserId && <GroupMembers
-            id={selected.id} title={convoLabel(selected)} group={selected.group} peers={selected.peers ?? []}
-            self={selfUserId} close={() => setMembersOpen(false)}
-            refresh={() => refreshConversations({ force: true })}
-            leave={() => { setSelectedId(null); void refreshConversations({ force: true }); }}
-          />}
+          {boardTab && selected.group && (manager || boardTab === "notice") && (
+            <BoardDialog
+              id={selected.id}
+              title={convoLabel(selected)}
+              tab={boardTab}
+              manager={manager}
+              board={board}
+              reload={boardState.reload}
+              problem={boardState.problem}
+              close={() => setBoardTab(null)}
+              refresh={() => refreshConversations({ force: true, quiet: true })}
+            />
+          )}
+          {membersOpen && selected.group && selfUserId && (
+            <GroupMembers
+              id={selected.id}
+              title={convoLabel(selected)}
+              group={selected.group}
+              peers={selected.peers ?? []}
+              waiting={waiting}
+              tools={(tab) => {
+                setMembersOpen(false);
+                setBoardTab(tab);
+                void boardState.reload();
+              }}
+              self={selfUserId}
+              close={() => setMembersOpen(false)}
+              refresh={() => refreshConversations({ force: true })}
+              leave={() => {
+                setSelectedId(null);
+                void refreshConversations({ force: true });
+              }}
+            />
+          )}
           <header className="im-thread-bar">
             <button
               type="button"
@@ -2160,6 +2259,59 @@ export function ChatPanel({
             </details>
           </header>
 
+          {board && !!(board.notice || pin || waiting) && (
+            <div className="gb-strip">
+              {waiting > 0 && (
+                <button
+                  type="button"
+                  data-testid="requests-banner"
+                  onClick={() => setBoardTab("requests")}
+                >
+                  <Icon name="people" />
+                  <b>
+                    {t("board.requests")} · {waiting}
+                  </b>
+                </button>
+              )}
+              {board.notice && (
+                <button
+                  type="button"
+                  data-testid="notice-banner"
+                  onClick={() => setBoardTab("notice")}
+                >
+                  <Icon name="channel" />
+                  <b>{t("board.notice")}</b>
+                  <span>{board.notice}</span>
+                </button>
+              )}
+              {pin && (
+                <div>
+                  <button
+                    type="button"
+                    data-testid="pin-banner"
+                    onClick={() => setSeek(seek ? "" : pin.id)}
+                  >
+                    <Icon name="pin" />
+                    <b>{t("board.pinned")}</b>
+                    <span>
+                      {seek ? t("common.loading") : byId.get(pin.id)?.text || t("board.locate")}
+                    </span>
+                  </button>
+                  {manager && (
+                    <button
+                      type="button"
+                      className="gb-unpin"
+                      aria-label={t("board.unpin")}
+                      data-testid="pin-clear"
+                      onClick={() => void changePin(null)}
+                    >
+                      <Icon name="close" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           {searchOpen && (
             <MessageSearch items={visibleText} jump={jump} close={() => setSearchOpen(false)} />
           )}
@@ -2232,6 +2384,8 @@ export function ChatPanel({
                   setFlash("chat.copyFailed");
                 }
               }}
+              pinned={pin?.id===actions.id}
+              onPin={manager&&board&&!actions.id.startsWith("temp_")?()=>void changePin(pin?.id===actions.id?null:actions.id):undefined}
               toggleFavorite={() => void toggleFavoriteMessage(actionItem.message)}
             />
           )}
@@ -2454,6 +2608,17 @@ export function ChatPanel({
                   ))}
                 </div>
 
+                {listTab === "group" && (
+                  <button
+                    type="button"
+                    className="gb-join"
+                    data-testid="group-join"
+                    onClick={() => setJoining(true)}
+                  >
+                    <Icon name="link" />
+                    {t("board.join")}
+                  </button>
+                )}
                 <ul
                   className="list im-convo-list"
                   data-testid={listTab === "archived" ? "chat-archived-list" : "chat-active-list"}
@@ -2568,6 +2733,7 @@ export function ChatPanel({
                               {label}
                             </strong>
                             <span className="muted convo-row-preview">
+                              {c.group?.pendingCount ? <b className="gb-count">{t("board.requests")} · {c.group.pendingCount} </b>:null}
                               {draftText ? (
                                 <>
                                   <b className="draft-label">{t("chat.draftLabel")} · </b>
