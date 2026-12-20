@@ -1,3 +1,4 @@
+import { useReaderPosition } from "../lib/use-reader-position";
 import { ReaderLibrary } from "../components/OfflineLibrary";
 import { VerseTap } from "@logoshome/shared";
 import { useOnline } from "../hooks/useOnline";
@@ -804,7 +805,14 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
   const readerFont = fontStackFor(fontByLang[activeFontGroup]);
   const r = copy(bookNameLocale);
   const studyVerses = chapter && "verses" in chapter ? chapter.verses : [];
-  const requested = selection?.start ?? routeVerse ?? 1;
+  const position = useReaderPosition(
+    folioRef,
+    chapter && "verses" in chapter && chapter.translationId === translationId &&
+      chapter.book === bookId && chapter.chapter === chapterNum ? translationId + "." + ref : null,
+    localOnly,
+    fromPlans || routeVerse != null,
+  );
+  const requested = selection?.start ?? position.verse;
   const studyIndex = Math.max(
     0,
     studyVerses.findIndex((v) => requested >= v.verse && requested <= (v.verseEnd ?? v.verse)),
@@ -1380,6 +1388,7 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
     if (focusVerse === 1) {
       // Reset to page top so topbar, chapter lead, and section heading stay visible.
       document.querySelector(".app-main")?.scrollTo({ top: 0, behavior: "instant" });
+      position.focus.current(null);
       setFocusVerse(null);
       return;
     }
@@ -1391,6 +1400,7 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
     const heading = block?.querySelector(".verse-section-heading");
     const target = heading instanceof HTMLElement ? heading : el;
     target.scrollIntoView({ behavior: "instant", block: "start" });
+    position.focus.current(el);
     // Scroll only — do not auto-open selection/highlight chrome on chapter jumps.
     setFocusVerse(null);
   }, [focusVerse, chapter, bookId, chapterNum]);
@@ -1443,7 +1453,7 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
       await refreshNotes({ force: true });
       return;
     }
-    const verse = selection?.start ?? 1;
+    const verse = requested;
     const tempId = `local-bm-${bookId}-${chapterNum}`;
     setChapterBookmarkId(tempId);
     setBookmarks((prev) => [
@@ -1825,9 +1835,14 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
             className="bible-passage-trigger"
             data-testid="reader-passage-title"
             onClick={openPassagePicker}
-            aria-label={`${t("reader.book")} ${t("reader.chapter")}`}
+            aria-label={`${t("reader.book")} ${t("reader.chapter")} · ${passageTitle}:${position.verse}`}
           >
-            <span className="bible-reader-title">{passageTitle}</span>
+            <span className="bible-reader-title">
+              {passageTitle}
+              {position.verse > 1 && (
+                <span className="reader-current-verse" data-testid="reader-current-verse">:{position.verse}</span>
+              )}
+            </span>
             {chapterBookmarkId ? (
               <span
                 className="bible-chapter-bookmark-mark"

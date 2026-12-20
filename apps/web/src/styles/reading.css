@@ -47,6 +47,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.reader-current-verse {
+  color: var(--lh-accent);
+  font-variant-numeric: tabular-nums;
+}
 .bible-reader-topbar-actions {
   gap: 0;
 }
