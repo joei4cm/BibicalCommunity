@@ -138,10 +138,8 @@ try {
   assert.equal(await box.inputValue(), "我的草稿");
   await a.route("**/messages", (r) => (r.request().method() === "POST" ? r.abort() : r.continue()));
   await box.press("Enter");
-  await a
-    .getByText(/内容已放回输入框/)
-    .first()
-    .waitFor();
+  await id(a, "chat-retry").waitFor();
+  assert.match(await a.locator(".draft-pending").innerText(), /发送未确认/);
   assert.equal(await box.inputValue(), "我的草稿");
   await a.unroute("**/messages");
   await box.press("Enter");
