@@ -1,6 +1,6 @@
 const DEFAULT_PATH = "/app/bible/cuvs/john/1";
 
-export function readerStorageKey(name: "place" | "history") {
+export function readerStorageKey(name: "place" | "history" | "position") {
   const user = localStorage.getItem("lh.userId");
   return "lh.reader." + name + (user ? "." + user : "");
 }

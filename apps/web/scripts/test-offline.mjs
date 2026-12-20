@@ -151,6 +151,57 @@ try {
   assert.equal(await id("reader-top-bookmark").count(), 0);
   assert.equal(await page.evaluate(() => localStorage.getItem("lh.reader.place")), null);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+  // Remember the reading line, not the old pixel scroll distance. Psalm 119
+  // makes even a small font change displace the reader by dozens of verses.
+  const current = (n) =>
+    id("reader-current-verse")
+      .filter({ hasText: new RegExp("^:" + n + "$") })
+      .waitFor();
+  const top = async (n) =>
+    verse(n).evaluate((node) => {
+      const bar = document.querySelector(".bible-reader-topbar");
+      return node.getBoundingClientRect().top - bar.getBoundingClientRect().bottom;
+    });
+  await page.goto(origin + "app/read/ps/119");
+  await verse(90).evaluate((node) => node.scrollIntoView({ block: "start" }));
+  const readingLine = await top(90);
+  const checkPosition = async () => {
+    await current(90);
+    await page.waitForFunction((line) => {
+      const node = document.querySelector('[data-verse="90"]');
+      const bar = document.querySelector(".bible-reader-topbar");
+      return (
+        node &&
+        bar &&
+        Math.abs(node.getBoundingClientRect().top - bar.getBoundingClientRect().bottom - line) < 3
+      );
+    }, readingLine);
+    assert.equal(await page.locator(".verse-selected").count(), 0);
+  };
+  await checkPosition();
+  await tap("reader-dock-expand");
+  await tap("reader-dock-study");
+  assert.match(await id("reader-study-panel").locator("h2").innerText(), /119:90/);
+  await tap("study-close");
+  if (!(await id("reader-layout-btn").isVisible())) await tap("reader-dock-expand");
+  await tap("reader-layout-btn");
+  await tap("reader-size-28");
+  await tap("reader-layout-done");
+  await checkPosition();
+  await page.setViewportSize({ width: 812, height: 375 });
+  await checkPosition();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await checkPosition();
+  await page.locator('a[href="/app/read/daily"]').tap();
+  await id("daily-toggle").waitFor();
+  await page.locator('a[href="/app/read"]').tap();
+  await checkPosition();
+  await page.reload();
+  await checkPosition();
+  const guestPosition = await page.evaluate(() => localStorage.getItem("lh.localReading.position"));
+  assert.equal(JSON.parse(guestPosition).verse, 90);
+
   // Signed-in cold start from an existing device snapshot. No server is running.
   await page.evaluate(async () => {
     localStorage.setItem("lh.token", "offline-test");
@@ -196,10 +247,23 @@ try {
       };
     });
   });
+  await page.goto(origin + "app/bible/cuvs/ps/119");
+  await verse(176).waitFor({ state: "attached" });
+  assert.ok((await top(1)) > 0, "account must not resume a guest's position");
   await page.goto(origin + "app/bible/web/ps/119?verse=105");
   await tap("reader-offline-fallback");
   await page.waitForURL(/app\/bible\/cuvs\/ps\/119\?verse=105/);
   await verse(176).waitFor({ state: "attached" });
+  await current(105);
+  await page.goto(origin + "app/bible");
+  await current(105);
+  assert.ok(Math.abs(await top(105)) < 130);
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("lh.localReading.position")),
+    guestPosition,
+  );
+  await page.goto(origin + "app/bible/cuvs/ps/119?from=plans&verse=42");
+  await current(42);
   await page.goto(origin + "app/plans");
   await id("daily-toggle").waitFor();
   assert.doesNotMatch(await id("daily-toggle").innerText(), /完成/);
