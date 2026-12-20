@@ -61,7 +61,15 @@ async function session(p) {
   );
 }
 async function journal(p, other) {
-  const tap = (n) => id(p, n).tap();
+  const tap = async (n) => {
+    if (n === "daily-toggle") {
+      // The plans loading indicator above the card disappears asynchronously.
+      // Wait for the final layout so the touch lands on the intended control.
+      await id(p, n).waitFor();
+      await id(p, "plans-panel-mine").locator(":scope > p[role=status]").waitFor({ state: "hidden" });
+    }
+    await id(p, n).tap();
+  };
   const text = "求你让我留意身边需要帮助的人。";
   const field = p.locator(".daily-response textarea");
   await tap("daily-toggle");

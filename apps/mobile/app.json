@@ -7,7 +7,7 @@
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "platforms": ["ios", "android"],
-    "plugins": ["expo-router", "expo-notifications"],
+    "plugins": ["expo-router", "expo-notifications", "expo-secure-store"],
     "ios": {
       "bundleIdentifier": "app.logoshome.mobile",
       "supportsTablet": true,
