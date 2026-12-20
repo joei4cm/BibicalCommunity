@@ -50,6 +50,8 @@ jobs:
       - name: Verify the public installation without deploying
         if: github.event_name == 'workflow_dispatch' && inputs.check_live_install
         run: CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/check-deployed-pwa.mjs https://logoshome-web.pages.dev/
+      - name: Restore missing reader files and reject a different build
+        run: CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-offline-repair.mjs
       - name: Cold offline reading after PWA install
         run: CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-offline.mjs
       - name: Reader touch scrolling, paging and verse selection

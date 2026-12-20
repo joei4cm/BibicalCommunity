@@ -1,3 +1,4 @@
+import { ReaderLibrary } from "../components/OfflineLibrary";
 import { VerseTap } from "@logoshome/shared";
 import { useOnline } from "../hooks/useOnline";
 import { Icon, IconSearch, IconMore, IconChevronLeft } from "../components/icons";
@@ -2302,6 +2303,7 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
               </div>
             </div>
           )}
+          <ReaderLibrary />
         </div>
         </div>
       )}
@@ -2315,6 +2317,7 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
         {error && !chapter ? (
           <div className="bible-hint" data-testid="reader-chapter-load-failed">
             <p>{t("reader.chapterLoadFailed")}</p>
+            {translationId === "cuvs" && <ReaderLibrary />}
             {!online && translationId !== "cuvs" && (
               <button type="button" className="btn" data-testid="reader-offline-fallback"
                 onClick={() => goToPassage("cuvs", bookId, chapterNum)}>

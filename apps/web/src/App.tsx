@@ -2,10 +2,13 @@ import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AuthGate } from "./components/AuthGate";
+import { ReaderRecovery } from "./components/OfflineLibrary";
 import { LandingPage } from "./features/LandingPage";
 import { LoginPage } from "./features/LoginPage";
 
-const LocalReader = lazy(() => import("./features/LocalReader"));
+const LocalReader = lazy(() =>
+  import("./features/LocalReader").catch(() => ({ default: ReaderRecovery })),
+);
 const AppShell = lazy(() => import("./AppShell"));
 const AdminConsole = lazy(() =>
   import("./features/AdminConsole").then((m) => ({ default: m.AdminConsole })),

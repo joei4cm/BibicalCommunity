@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import {
   fetchLatestGithubRelease,
@@ -10,6 +10,7 @@ import {
   type GithubRelease,
 } from "../lib/github-release-update";
 import { useOfflineReader } from "../lib/use-offline-reader";
+import { OfflineLibrary } from "./OfflineLibrary";
 import { Icon } from "./icons";
 
 // The browser may offer installation before the user opens the download panel.
@@ -41,13 +42,15 @@ const invite = testFlightInvite(import.meta.env.VITE_TESTFLIGHT_URL);
 export function InstallLinks() {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  const [showPackages, setShowPackages] = useState(false);
   const [release, setRelease] = useState<GithubRelease>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const prompt = useSyncExternalStore(subscribe, () => pending);
   const packaged = isPackagedNativeShell();
-  const state = useOfflineReader(!packaged);
-  if (packaged) return null;
+  const library = useOfflineReader(!packaged);
+  const { state, online } = library;
   const ios =
     /iPhone|iPad|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -61,19 +64,48 @@ export function InstallLinks() {
         return file ? [{ platform, format, file }] : [];
       })
     : [];
-  const apk = files.some(({ platform }) => platform === "Android");
-
-  async function load() {
-    if (loading || release) return;
+  const apk = files.find(({ platform }) => platform === "Android");
+  const packages = files.filter(({ platform }) => !android || platform !== "Android");
+  const [attempt, setAttempt] = useState(0);
+  const shouldLoad = open && online && (!ios || showPackages);
+  useEffect(() => {
+    if (!shouldLoad || release) return;
+    let active = true;
     setLoading(true);
     setFailed(false);
-    try {
-      setRelease(await fetchLatestGithubRelease());
-    } catch {
-      setFailed(true);
-    } finally {
-      setLoading(false);
-    }
+    void fetchLatestGithubRelease()
+      .then((value) => {
+        if (active) setRelease(value);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shouldLoad, release, attempt]);
+
+  if (packaged) return null;
+
+  function download({ platform, format, file }: (typeof files)[number]) {
+    return (
+      <a
+        key={platform}
+        className="install-file"
+        href={file.browser_download_url}
+        rel="noreferrer"
+        target="_blank"
+      >
+        <strong>{platform}</strong>
+        <small>
+          {format} · {Math.ceil(file.size / 1e6)} MB
+        </small>
+        <Icon name="download" />
+      </a>
+    );
   }
 
   return (
@@ -84,8 +116,9 @@ export function InstallLinks() {
         aria-haspopup="dialog"
         data-testid="install-open"
         onClick={() => {
+          library.refresh();
           dialog.current?.showModal();
-          void load();
+          setOpen(true);
         }}
       >
         <Icon name="download" />
@@ -100,6 +133,7 @@ export function InstallLinks() {
       <dialog
         className="install-dialog"
         ref={dialog}
+        onClose={() => setOpen(false)}
         aria-labelledby="install-title"
         onClick={(e) => {
           if (e.target === e.currentTarget) e.currentTarget.close();
@@ -146,6 +180,7 @@ export function InstallLinks() {
               </>
             )}
           </div>
+          <OfflineLibrary library={library} />
           {invite && !android && (
             <a className="install-file" href={invite} rel="noreferrer" target="_blank">
               <strong>iPhone · iPad</strong>
@@ -153,50 +188,71 @@ export function InstallLinks() {
               <Icon name="arrow" />
             </a>
           )}
-          {loading && <p role="status">{t("common.loading")}</p>}
-          {failed && (
+          {online && android && release && (
+            <>
+              <h3>
+                Android <small>{release.tag_name}</small>
+              </h3>
+              {apk ? (
+                <>
+                  {download(apk)}
+                  <p>{t("landing.installNotes")}</p>
+                </>
+              ) : (
+                <p data-testid="install-no-apk">{t("me.apkUnavailable")}</p>
+              )}
+            </>
+          )}
+          {online && (ios || android) && (
+            <button
+              type="button"
+              className="install-more"
+              aria-expanded={showPackages}
+              data-testid="install-more"
+              onClick={() => setShowPackages(!showPackages)}
+            >
+              {t(ios ? "library.devices" : "library.desktop")}
+              <Icon name={showPackages ? "up" : "down"} />
+            </button>
+          )}
+          {shouldLoad && loading && <p role="status">{t("common.loading")}</p>}
+          {failed && shouldLoad && (
             <p role="status">
               {t("landing.downloadFailed")}{" "}
-              <button type="button" className="install-retry" onClick={() => void load()}>
+              <button
+                type="button"
+                className="install-retry"
+                onClick={() => setAttempt((n) => n + 1)}
+              >
                 {t("reader.retry")}
               </button>
             </p>
           )}
-          {release && (
+          {!online && <p>{t("library.offline")}</p>}
+          {online && release && ((!ios && !android) || showPackages) && (
             <>
-              <h3>
-                {t("landing.packages")} <small>{release.tag_name}</small>
-              </h3>
-              {android && !apk && <p data-testid="install-no-apk">{t("me.apkUnavailable")}</p>}
-              {files.map(({ platform, format, file }) => (
-                <a
-                  key={platform}
-                  className="install-file"
-                  href={file.browser_download_url}
-                  rel="noreferrer"
-                  target="_blank"
-                >
-                  <strong>{platform}</strong>
-                  <small>
-                    {format} · {Math.ceil(file.size / 1e6)} MB
-                  </small>
-                  <Icon name="download" />
-                </a>
-              ))}
-              {apk && <p>{t("landing.installNotes")}</p>}
-              {files.some(({ platform }) => platform !== "Android") && (
+              {!android && (
+                <h3>
+                  {t("landing.packages")} <small>{release.tag_name}</small>
+                </h3>
+              )}
+              {packages.map(download)}
+              {!android && apk && <p>{t("landing.installNotes")}</p>}
+              {packages.some(({ platform }) => platform !== "Android") && (
                 <p>{t("landing.desktopNotes")}</p>
               )}
             </>
           )}
-          <a
-            className="install-release"
-            href={releasePage + "/latest"}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {t("me.apkReleaseNotes")} <Icon name="arrow" />
-          </a>
+          {online && (
+            <a
+              className="install-release"
+              href={releasePage + "/latest"}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {t("me.apkReleaseNotes")} <Icon name="arrow" />
+            </a>
+          )}
         </section>
       </dialog>
     </div>

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
@@ -32,6 +33,7 @@ function resolveAppVersion(): string {
 
 const appVersion = resolveAppVersion();
 const packaged = process.env.VITE_PACKAGED === "1";
+let buildDir: string;
 
 export default defineConfig({
   define: {
@@ -74,10 +76,19 @@ export default defineConfig({
         return html.replace(/<link\s[^>]*href="https:\/\/[^"]+"[^>]*>/g, "");
       },
     },
+    {
+      name: "offline-output",
+      configResolved(config) {
+        buildDir = path.resolve(config.root, config.build.outDir);
+      },
+    },
     VitePWA({
       disable: packaged,
       registerType: "autoUpdate",
-      includeAssets: ["icon.svg", "icons/*.png"],
+      strategies: "injectManifest",
+      srcDir: "workers",
+      filename: "sw.js",
+      includeManifestIcons: false, // Already covered by the glob patterns below.
       manifest: {
         id: "/",
         name: "圣言家 LogosHome",
@@ -120,9 +131,7 @@ export default defineConfig({
           },
         ],
       },
-      workbox: {
-        importScripts: ["/call-push.js"],
-        navigateFallback: "/index.html",
+      injectManifest: {
         // Strong's is just over Workbox's 2 MiB default. Install dictionaries
         // alongside the reader so even their first lookup works offline.
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
@@ -135,23 +144,18 @@ export default defineConfig({
           "study/NOTICE.txt",
           "devotion/open-devotionals.json",
         ],
-        runtimeCaching: [
-          {
-            // Public bible JSON (Workers or same-origin proxy) — keep on device.
-            urlPattern: ({ url }: { url: URL }) =>
-              /\/v1\/bible\/(chapter|corpus-revision\/|translations|corpus-catalog)/.test(
-                url.pathname,
-              ),
-            handler: "StaleWhileRevalidate",
-            options: {
-              cacheName: "lh-bible-pd",
-              expiration: {
-                maxEntries: 800,
-                maxAgeSeconds: 60 * 60 * 24 * 30,
-              },
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
+        // Carry metadata in the installed worker, so an offline check never
+        // depends on the network or on another cached inventory file.
+        manifestTransforms: [
+          async (entries) => ({
+            manifest: entries.map((entry) => ({
+              ...entry,
+              bytes: entry.size,
+              repairHash: "sha256-" + createHash("sha256")
+                .update(readFileSync(path.resolve(buildDir, entry.url)))
+                .digest("base64"),
+            })),
+          }),
         ],
       },
     }),

@@ -4,7 +4,7 @@
 
 在首页或登录页选择「离线读经」即可进入 `/app/read`。无需账号即可读简体和合本全书（66 卷、1,189 章）、搜索经文、查 Strong’s 和 Easton 词典、阅读随包提供的中文释经和串珠，并完成每日灵修。离线入口只保存本设备的最近章节和灵修完成日期，不读取账号笔记，也不上传访客记录。
 
-Android、iOS 和桌面安装包已包含这些资源。PWA 首次安装需要联网，等待 Service Worker 安装完成后即可断网使用，首次查词也不必联网。清除站点存储或系统回收缓存后，PWA 需要重新下载。原文编号和中文释经仅覆盖已有资料的经节。马太·亨利简明释经按条目标示英文原文、中文机器翻译或中英混排。
+Android、iOS 和桌面安装包已包含这些资源。PWA 首次安装需要联网，等待 Service Worker 安装完成后即可断网使用，首次查词也不必联网。如果系统回收了部分文件，在首页「下载与安装」或阅读设置中查看「离线资料」。联网后点「补齐离线资料」，只下载当前版本缺失的文件，保留已有的阅读记录。若阅读页因缺少模块无法打开，也可在提示页补齐后继续阅读。站点存储被完全清除时，需要联网重新打开应用。原文编号和中文释经仅覆盖已有资料的经节。马太·亨利简明释经按条目标示英文原文、中文机器翻译或中英混排。
 
 登录后优先使用已下载的译本。简体和合本缺章时从 `cuvs-v1.pack` 读取，其他译本缺章时可在离线状态切换到同一章的内置和合本。全本搜索使用内置公版文本，本章搜索使用当前译本。不同版本的用字、标点和合节方式可能不同。新安装不再自动下载第二套和合本。已经完整安装的服务器版本保留每周修订检查。
 
@@ -92,11 +92,12 @@ pnpm --filter @logoshome/web test
 LOCAL_WEB_PORT=5173 CHROMIUM_PATH=/usr/bin/chromium node apps/web/scripts/test-reading-local.mjs
 ```
 
-生产构建的离线测试在本机临时端口运行。PWA 测试只安装 Service Worker，随后断网打开页面。打包测试拦截所有外部请求，并关闭浏览器内置 gzip 解压功能来模拟旧版 WebView。两者均检查免登录阅读、首次查词、章节恢复、每日灵修、切换译本和已缓存会话。
+生产构建的离线测试在本机临时端口运行。PWA 测试只安装 Service Worker，随后断网打开页面。修复测试会删除阅读模块和研经词典，再模拟离线、错误版本和恢复联网，检查能否只补齐缺失项并回到原章节。打包测试拦截所有外部请求，并关闭浏览器内置 gzip 解压功能来模拟旧版 WebView。两者均检查免登录阅读、首次查词、章节恢复、每日灵修、切换译本和已缓存会话。
 
 ```sh
 pnpm --filter @logoshome/web build
 CHROMIUM_PATH=/usr/bin/chromium node apps/web/scripts/test-offline.mjs
+CHROMIUM_PATH=/usr/bin/chromium node apps/web/scripts/test-offline-repair.mjs
 VITE_PACKAGED=1 pnpm --filter @logoshome/web exec vite build --outDir dist-packaged
 PACKAGED_DIST="$PWD/apps/web/dist-packaged" CHROMIUM_PATH=/usr/bin/chromium node apps/web/scripts/test-offline.mjs
 ```
