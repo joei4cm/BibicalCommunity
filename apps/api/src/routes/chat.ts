@@ -10,8 +10,11 @@ import { openField } from "../services/field-crypto";
 import { areFriends, isConversationMember } from "../services/access-graph";
 import { mintCallId } from "../services/call-push";
 import { enforceRateLimit } from "../services/rate-limit";
+import { channelRoutes, notifyConversation, subscriberEnvelope, subscriptionId } from "./channels";
+
 export const chatRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 chatRoutes.use("*", requireAuth);
+chatRoutes.route("/channels", channelRoutes);
 
 type MemberRow = { userId: string; lastReadAt: number | null };
 
@@ -55,15 +58,16 @@ const CALL_MAX_PEERS_DM = 2;
 const CALL_MAX_PEERS_GROUP = 16;
 
 const createConvoSchema = z.object({
-  kind: z.enum(["dm", "group", "seminar"]),
+  kind: z.enum(["dm", "group", "seminar", "channel"]),
   title: z.string().optional(),
-  memberIds: z.array(z.string()).min(1),
+  memberIds: z.array(z.string().min(1)),
   disappearingTtlSec: z.number().int().positive().optional(),
 });
 
 /** Ciphertext courier only: Zod .strict() rejects unknown plaintext body fields. */
 const sendMessageSchema = z
   .object({
+    requestId: z.string().uuid().optional(),
     ratchetHeader: z.string(),
     ciphertext: z.string(),
     contentType: z.enum(["msg", "receipt", "wipe", "control"]).default("msg"),
@@ -77,13 +81,18 @@ chatRoutes.post("/conversations", async (c) => {
   const selfId = c.get("userId");
   const members = Array.from(new Set([selfId, ...body.memberIds]));
   const peers = members.filter((id) => id !== selfId);
+  if (body.kind === "channel") {
+    const name = body.title?.trim();
+    if (!name || name.length > 80) return c.json({ error: "invalid_channel_title" }, 400);
+    body.title = name;
+  } else if (!body.memberIds.length) return c.json({ error: "members_required" }, 400);
   if (body.kind === "dm") {
     if (peers.length !== 1) return c.json({ error: "dm_requires_one_peer" }, 400);
     if (!(await areFriends(db, selfId, peers[0]!))) {
       return c.json({ error: "friends_required" }, 403);
     }
   } else {
-    // Group / seminar: each invitee must already be a friend (consent gate).
+    // Groups, seminars and private channels: each invitee must already be a friend (consent gate).
     for (const peerId of peers) {
       if (!(await areFriends(db, selfId, peerId))) {
         return c.json({ error: "friends_required", userId: peerId }, 403);
@@ -92,22 +101,25 @@ chatRoutes.post("/conversations", async (c) => {
   }
   const id = createId("convo");
   const now = Date.now();
-  await db.insert(schema.conversations).values({
-    id,
-    kind: body.kind,
-    title: body.title,
-    disappearingTtlSec: body.disappearingTtlSec,
-    createdBy: selfId,
-    createdAt: now,
-  });
-  for (const userId of members) {
-    await db.insert(schema.conversationMembers).values({
-      id: createId("cm"),
-      conversationId: id,
-      userId,
-      role: userId === selfId ? "owner" : "member",
-    });
-  }
+  await db.batch([
+    db.insert(schema.conversations).values({
+      id,
+      kind: body.kind,
+      title: body.title,
+      disappearingTtlSec: body.disappearingTtlSec,
+      createdBy: selfId,
+      createdAt: now,
+    }),
+    ...members.map((userId) => {
+      const subscriber = body.kind === "channel" && userId !== selfId;
+      return db.insert(schema.conversationMembers).values({
+        id: subscriber ? subscriptionId(id, userId) : createId("cm"),
+        conversationId: id,
+        userId,
+        role: userId === selfId ? "owner" : subscriber ? "subscriber" : "member",
+      });
+    }),
+  ]);
   return c.json({ id }, 201);
 });
 
@@ -177,7 +189,9 @@ chatRoutes.get("/conversations", async (c) => {
     membersByConvo.set(row.conversationId, list);
   }
 
-  const peerIds = [...new Set(allMembers.map((m) => m.userId).filter((id) => id !== userId))];
+  const peerIds = [...new Set(allMembers
+    .filter((m) => m.role !== "subscriber")
+    .map((m) => m.userId).filter((id) => id !== userId))];
   const peerUsers =
     peerIds.length === 0
       ? []
@@ -226,7 +240,10 @@ chatRoutes.get("/conversations", async (c) => {
   for (const convo of convos) {
     const m = membershipByConvo.get(convo.id);
     if (!m) continue;
-    const members = membersByConvo.get(convo.id) ?? [];
+    const all = membersByConvo.get(convo.id) ?? [];
+    const members = m.role === "subscriber"
+      ? all.filter((row) => row.userId === userId || row.role === "owner")
+      : all;
     const peerUserIds = members.map((row) => row.userId).filter((id) => id !== userId);
     conversations.push({
       id: convo.id,
@@ -242,7 +259,8 @@ chatRoutes.get("/conversations", async (c) => {
         .filter((p): p is { userId: string; uid: string; nickname: string | null } => Boolean(p)),
       unreadCount: unreadByConvo.get(convo.id) ?? 0,
       lastMessageAt: lastAtByConvo.get(convo.id) ?? convo.createdAt,
-      peerLastReadAt: peerLastReadFast(members),
+      subscriberCount: convo.kind === "channel" ? all.length - 1 : undefined,
+      peerLastReadAt: convo.kind === "channel" ? null : peerLastReadFast(members),
       membership: {
         id: m.id,
         role: m.role,
@@ -391,6 +409,12 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
       .where(eq(schema.conversations.id, conversationId))
       .limit(1)
   )[0];
+  if (convo?.kind === "channel") {
+    if (member.role !== "owner" || convo.createdBy !== c.get("userId"))
+      return c.json({ error: "forbidden" }, 403);
+    if (body.ratchetHeader !== "group-fanout:v1" || body.contentType !== "msg")
+      return c.json({ error: "invalid_channel_post" }, 400);
+  }
   if (convo?.kind === "dm") {
     const selfId = c.get("userId");
     const members = await db
@@ -406,9 +430,18 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
     body.expiresAt ??
     (convo?.disappearingTtlSec ? Date.now() + convo.disappearingTtlSec * 1000 : undefined);
 
-  const id = createId("msg");
+  // Bound the public message ID to the authenticated sender and thread.
+  // A unique primary key resolves concurrent retries in a single insert.
+  let id: string;
+  if (body.requestId) {
+    const scope = JSON.stringify([c.get("userId"), conversationId, body.requestId]);
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(scope));
+    id = "msg_" + Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+  } else {
+    id = createId("msg");
+  }
   const createdAt = Date.now();
-  await db.insert(schema.messages).values({
+  const inserted = await db.insert(schema.messages).values({
     id,
     conversationId,
     senderDeviceId: c.get("deviceId"),
@@ -417,16 +450,20 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
     contentType: body.contentType,
     createdAt,
     expiresAt,
-  });
+  }).onConflictDoNothing({ target: schema.messages.id }).returning({ id: schema.messages.id });
+  if (!inserted.length) {
+    const [original] = await db.select({
+      id: schema.messages.id,
+      createdAt: schema.messages.createdAt,
+      expiresAt: schema.messages.expiresAt,
+    }).from(schema.messages).where(and(
+      eq(schema.messages.id, id), eq(schema.messages.conversationId, conversationId),
+    )).limit(1);
+    if (!original) return c.json({ error: "message_unavailable" }, 409);
+    return c.json(original);
+  }
   // Delivery is durable in D1. A notification failure must never cause a resend.
-  const rooms = c.env.CHAT_UPDATES;
-  if (rooms)
-    c.executionCtx.waitUntil(
-      rooms
-        .get(rooms.idFromName(conversationId))
-        .fetch("https://updates/notify")
-        .catch(() => undefined),
-    );
+  notifyConversation(c, conversationId);
   return c.json({ id, createdAt, expiresAt }, 201);
 });
 
@@ -435,8 +472,15 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
   const db = drizzle(c.env.DB, { schema });
   const member = (
     await db
-      .select()
+      .select({
+        id: schema.conversationMembers.id,
+        userId: schema.conversationMembers.userId,
+        role: schema.conversationMembers.role,
+        lastReadAt: schema.conversationMembers.lastReadAt,
+        kind: schema.conversations.kind,
+      })
       .from(schema.conversationMembers)
+      .innerJoin(schema.conversations, eq(schema.conversations.id, schema.conversationMembers.conversationId))
       .where(
         and(
           eq(schema.conversationMembers.conversationId, conversationId),
@@ -519,16 +563,23 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
       : [];
   const senderUserByDevice = new Map(senderDevices.map((d) => [d.id, d.userId]));
 
-  const live = rows.map((m) => ({
-    id: m.id,
-    senderDeviceId: m.senderDeviceId,
-    senderUserId: senderUserByDevice.get(m.senderDeviceId) ?? null,
-    ratchetHeader: m.ratchetHeader,
-    ciphertext: m.ciphertext,
-    contentType: m.contentType,
-    createdAt: m.createdAt,
-    expiresAt: m.expiresAt,
-  }));
+  // Only expose the subscriber's own delivery envelope, never the audience list.
+  const live = rows.flatMap((m) => {
+    const ciphertext = member.role === "subscriber"
+      ? subscriberEnvelope(m.ciphertext, member.userId)
+      : m.ciphertext;
+    if (ciphertext === null) return [];
+    return [{
+      id: m.id,
+      senderDeviceId: m.senderDeviceId,
+      senderUserId: senderUserByDevice.get(m.senderDeviceId) ?? null,
+      ratchetHeader: m.ratchetHeader,
+      ciphertext,
+      contentType: m.contentType,
+      createdAt: m.createdAt,
+      expiresAt: m.expiresAt,
+    }];
+  });
 
   // Mark read only when something newer than the stored cursor arrived.
   // Idle polls used to write last_read_at every few seconds.
@@ -544,13 +595,20 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
       .where(eq(schema.conversationMembers.id, member.id));
   }
 
-  const members = await db
-    .select()
-    .from(schema.conversationMembers)
-    .where(eq(schema.conversationMembers.conversationId, conversationId));
-  const peerLastReadAt = await sharedPeerLastReadAt(db, members, c.get("userId"));
+  const cm = schema.conversationMembers;
+  let subscriberCount: number | undefined;
+  let peerLastReadAt: number | null = null;
+  if (member.kind === "channel") {
+    const [count] = await db.select({ n: sql<number>`count(*)` }).from(cm)
+      .where(and(eq(cm.conversationId, conversationId), eq(cm.role, "subscriber")));
+    subscriberCount = count?.n ?? 0;
+  } else {
+    const members = await db.select({ userId: cm.userId, lastReadAt: cm.lastReadAt })
+      .from(cm).where(eq(cm.conversationId, conversationId));
+    peerLastReadAt = await sharedPeerLastReadAt(db, members, c.get("userId"));
+  }
 
-  return c.json({ messages: live, lastReadAt, peerLastReadAt, hasMore });
+  return c.json({ messages: live, lastReadAt, peerLastReadAt, subscriberCount, hasMore });
 });
 
 const favoriteSchema = z.object({
@@ -640,6 +698,7 @@ chatRoutes.post("/calls", async (c) => {
       .where(eq(schema.conversations.id, body.conversationId))
       .limit(1)
   )[0];
+  if (convo?.kind === "channel") return c.json({ error: "forbidden" }, 403);
   const maxPeers = convo?.kind === "dm" ? CALL_MAX_PEERS_DM : CALL_MAX_PEERS_GROUP;
   // Deterministic unguessable room (HMAC) so both peers join the same DO after authz.
   const callId = await mintCallId(c.env, body.conversationId);

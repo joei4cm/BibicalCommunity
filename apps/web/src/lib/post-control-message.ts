@@ -20,9 +20,9 @@ export async function postControlMessage(opts: {
   payload: ChatPayload;
   peerUserIds?: string[];
   selfUserId?: string | null;
-  kind?: "dm" | "group" | "seminar";
+  kind?: "dm" | "group" | "seminar" | "channel";
 }): Promise<string | null> {
-  if (!getToken()) return null;
+  if (!getToken() || opts.kind === "channel") return null;
   const plaintext = encodeChatPayload(opts.payload);
   const peers = opts.peerUserIds ?? [];
   let ratchetHeader: string;

@@ -1,66 +1,14 @@
-import { useDrafts } from "../lib/drafts";
+import { OtherVersions, useJournal } from "./Notebook";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Icon, IconChevronRight, IconCheck } from "../components/icons";
-import { api } from "../lib/api";
-import { encryptJson } from "../lib/note-crypto";
 import { localReaderPath } from "../lib/reader-place";
 import { bookSlug } from "@logoshome/bible";
 import { passage, readingPath } from "../lib/reading";
 import { copy, dailyReading, guidedPlans, type ReadingLang } from "./reading-copy";
 
-type JournalProps = { reference: string; lang: ReadingLang; draftId: string };
-
-function useJournal(id: string, reference: string, localOnly = false) {
-  const account = localOnly ? null : localStorage.getItem("lh.userId");
-  const drafts = useDrafts("journal", account);
-  const row = drafts.entries[id];
-  const text = row?.text ?? "";
-  const [status, setStatus] = useState<"idle" | "saving" | "failed" | "saved">("idle");
-  const sending = useRef(false);
-  const edit = (text: string) => {
-    setStatus("idle");
-    drafts.edit(id, { text });
-  };
-  async function save() {
-    const p = passage(reference);
-    if (!p || !account || !row || !text.trim() || sending.current) return false;
-    sending.current = true;
-    setStatus("saving");
-    try {
-      const encrypted = await encryptJson({ text: text.trim() }, "note");
-      if (localStorage.getItem("lh.userId") !== account) return false;
-      const result = await api<{id: string}>("/v1/annotations", {
-        method: "POST",
-        body: JSON.stringify({
-          requestId: row.revision,
-          translationId: "cuvs",
-          kind: "note",
-          ref: {
-            book: p.book,
-            chapter: p.chapter,
-            verseStart: p.verseStart ?? 1,
-            verseEnd: p.verseEnd ?? p.verseStart ?? 1,
-          },
-          ...encrypted,
-        }),
-      });
-      if (!result?.id) throw new Error("Missing annotation");
-      if (!drafts.clearIfUnchanged(id, row.revision)) return false;
-      setStatus("saved");
-      return true;
-    } catch {
-      setStatus("failed");
-      return false;
-    } finally {
-      sending.current = false;
-    }
-  }
-  return { text, edit, save, status, busy: !drafts.ready || status === "saving", failed: drafts.failed };
-}
-
-function JournalEditor({ journal, lang }: { journal: ReturnType<typeof useJournal>; lang: ReadingLang }) {
+export function Journal({ journal, lang }: { journal: ReturnType<typeof useJournal>; lang: ReadingLang }) {
   const { t } = useTranslation();
   const r = copy(lang);
   const { text, edit, save, status, busy } = journal;
@@ -76,6 +24,7 @@ function JournalEditor({ journal, lang }: { journal: ReturnType<typeof useJourna
           <Icon name="compose" />
           {r("journal")}
         </summary>
+        <OtherVersions journal={journal} />
         <textarea
           aria-label={r("journal")}
           placeholder={r("journalHint")}
@@ -88,7 +37,7 @@ function JournalEditor({ journal, lang }: { journal: ReturnType<typeof useJourna
           onClick={() => void save()} disabled={!text.trim() || busy}>
           {t("reader.saveNote")}
         </button>
-        {status === "saved" && <p role="status">{r("saved")}</p>}
+        {status === "saved" && !text && <p role="status">{r("saved")}</p>}
       </details>
       {status === "failed" && <p role="alert">{t("draft.retryNote")}</p>}
       {journal.failed && <p role="alert">{t("draft.warning")}</p>}
@@ -96,15 +45,13 @@ function JournalEditor({ journal, lang }: { journal: ReturnType<typeof useJourna
   );
 }
 
-export function Journal({ reference, lang, draftId }: JournalProps) {
-  const journal = useJournal(draftId, reference);
-  return <JournalEditor lang={lang} journal={journal} />;
-}
-
 export function DailyCard({ lang, resume, localOnly = false }: { lang: ReadingLang; resume: string | null; localOnly?: boolean }) {
   const [now, setNow] = useState(() => new Date());
+  const [expanded, setExpanded] = useState(resume);
+  const editing = useRef(false);
   useEffect(() => {
-    const tick = () => setNow(new Date());
+    // Keep the original passage mounted through midnight while writing.
+    const tick = () => { if (!editing.current) setNow(new Date()); };
     const timer = setInterval(tick, 60000);
     window.addEventListener("focus", tick);
     return () => {
@@ -122,16 +69,20 @@ export function DailyCard({ lang, resume, localOnly = false }: { lang: ReadingLa
     : readingPath(daily.ref, "cuvs", { daily: daily.key })!;
   const storage = localOnly ? "lh.localReading.daily" : "lh.dailyDone." + localStorage.getItem("lh.userId");
   const [completed, setCompleted] = useState(() => localStorage.getItem(storage));
-  const [expanded, setExpanded] = useState(resume);
   const done = completed === daily.key;
   const open = expanded === daily.key;
   const journal = useJournal("daily." + daily.key, daily.ref, localOnly);
   const hasDraft = !!journal.text.trim();
+  editing.current = open && (hasDraft || journal.busy);
+  function collapse() {
+    setExpanded(null);
+    setNow(new Date());
+  }
   async function finish() {
     if (hasDraft && !(await journal.save())) return;
     localStorage.setItem(storage, daily.key);
     setCompleted(daily.key);
-    setExpanded(null);
+    collapse();
   }
   return (
     <section className="daily-card" data-testid="daily-card">
@@ -148,7 +99,7 @@ export function DailyCard({ lang, resume, localOnly = false }: { lang: ReadingLa
           type="button"
           data-testid="daily-toggle"
           aria-expanded={open}
-          onClick={() => setExpanded(open ? null : daily.key)}
+          onClick={() => open ? collapse() : setExpanded(daily.key)}
         >
           {done ? (
             <>
@@ -172,7 +123,7 @@ export function DailyCard({ lang, resume, localOnly = false }: { lang: ReadingLa
           </Link>
           <p>{daily.note}</p>
           <small>{r("weekly")}</small>
-          {!localOnly && <JournalEditor key={daily.key} journal={journal} lang={lang} />}
+          {!localOnly && <Journal key={daily.key} journal={journal} lang={lang} />}
           <p>{r("response")}</p>
           {!done && (
             <button
@@ -187,7 +138,7 @@ export function DailyCard({ lang, resume, localOnly = false }: { lang: ReadingLa
           )}
           {!done && hasDraft && !journal.failed && (
             <button type="button" className="btn ghost" data-testid="journal-keep"
-              disabled={journal.busy} onClick={() => setExpanded(null)}>
+              disabled={journal.busy} onClick={collapse}>
               {t("draft.keep")}
             </button>
           )}

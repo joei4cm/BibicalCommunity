@@ -1012,3 +1012,165 @@ body:has(.bible-reader) .tab-bar a.active {
   font-size: .9rem;
   color: var(--lh-ink);
 }
+
+/* Notebook shared by the reader, daily reflections and past plan days. */
+.app-main:has(.note-sheet[open]) { overflow-y: hidden; }
+.note-sheet {
+  padding: 0;
+  width: min(34rem, calc(100% - 1.25rem));
+  max-width: none;
+  max-height: min(90dvh, 46rem);
+  border: 1px solid var(--lh-border);
+  border-radius: 1.6rem;
+  background: var(--lh-bg-elevated);
+  color: var(--lh-ink);
+  box-shadow: 0 1rem 4rem #132c3540;
+  overscroll-behavior: contain;
+}
+.note-sheet::backdrop {
+  background: #10252366;
+  backdrop-filter: blur(4px);
+}
+@media (max-width: 600px) {
+  .note-sheet { margin: auto auto max(.65rem, env(safe-area-inset-bottom)); }
+}
+.note-sheet section {
+  padding: 1.15rem;
+  display: grid;
+  gap: .95rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+.note-sheet header, .note-sheet footer, .note-sheet small, .draft-shelf summary, .draft-shelf button {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+}
+.note-sheet header, .note-sheet footer { justify-content: space-between; }
+.note-sheet small, .draft-shelf summary, .draft-shelf small {
+  color: var(--lh-accent);
+  font-weight: 600;
+  font-size: .88rem;
+}
+.note-sheet h2 {
+  font: 700 1.4rem/1.35 var(--lh-font-reader);
+  margin: .4rem 0 0;
+  overflow-wrap: anywhere;
+}
+.note-sheet header button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 50%;
+  color: var(--lh-accent);
+  background: var(--lh-accent-soft);
+  cursor: pointer;
+}
+.note-sheet blockquote {
+  border-inline-start: 3px solid var(--lh-accent);
+  padding-inline: .85rem 0;
+  margin: .12rem 0;
+  font: 1.02rem/1.72 var(--lh-font-reader);
+  max-height: 5.16em;
+  overflow: auto;
+}
+.note-sheet textarea {
+  width: 100%;
+  max-width: 100%;
+  min-height: 6rem;
+  height: clamp(7rem, 27dvh, 15rem);
+  padding: .85rem 1rem;
+  color: var(--lh-ink);
+  background: var(--lh-bg);
+  border: 1px solid var(--lh-border);
+  border-radius: 1rem;
+  font: 1rem/1.8 system-ui, sans-serif;
+  resize: vertical;
+}
+.note-sheet blockquote:focus-visible,
+.note-sheet textarea:focus {
+  outline: 2px solid var(--lh-accent);
+  outline-offset: 1px;
+}
+.note-sheet footer .btn { min-height: 46px; flex: none; padding-inline: 1.3rem; }
+.note-sheet footer span, .note-sheet [role=alert] { font-size: .86rem; margin: 0; }
+.draft-shelf {
+  border-radius: 1.15rem;
+  background: var(--lh-accent-soft);
+  color: var(--lh-ink);
+  margin: 0 0 1rem;
+  overflow: hidden;
+}
+.draft-shelf summary {
+  cursor: pointer;
+  min-height: 52px;
+  padding: .45rem 1rem;
+  list-style: none;
+}
+.draft-shelf summary::-webkit-details-marker { display:none; }
+.draft-shelf b {
+  background: var(--lh-bg-elevated);
+  padding: .1rem .5rem;
+  border-radius: 1rem;
+}
+.draft-shelf summary .ui-icon:last-child { margin-inline-start: auto; }
+.draft-shelf[open] summary .ui-icon:last-child { transform: rotate(180deg); }
+.draft-shelf > div { max-height: 37dvh; overflow: auto; padding: 0 .55rem .55rem; }
+.draft-shelf button {
+  cursor: pointer;
+  background: var(--lh-bg-elevated);
+  border: none;
+  width: 100%;
+  text-align: start;
+  padding: .8rem;
+  color: inherit;
+  font: inherit;
+  border-radius: .9rem;
+}
+.draft-shelf button + button { margin-top: .35rem; }
+.draft-shelf button > span { display:grid; min-width:0; gap:.2rem; margin-inline-end:auto; }
+.draft-shelf small { text-overflow:ellipsis; white-space:nowrap; overflow:hidden; }
+.draft-shelf time { font-size:.8rem; color:var(--lh-ink-muted); flex:none; }
+.draft-shelf strong { font: 600 1.04rem/1.4 var(--lh-font-reader); overflow-wrap:anywhere; }
+.plan-draft-actions { display: grid; width: 100%; gap: .5rem; }
+.draft-alternative, .draft-pending {
+  display:flex;
+  align-items:center;
+  gap:.65rem;
+  min-height:44px;
+  width:100%;
+  color:var(--lh-accent);
+  background:var(--lh-accent-soft);
+  padding:.35rem .8rem;
+  font: .9rem/1.35 system-ui,sans-serif;
+  border:none;
+  border-radius:.9rem;
+}
+.draft-alternative {cursor:pointer;}
+.draft-alternative strong {flex:none;}
+.draft-alternative span {overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.draft-pending {justify-content:space-between; padding-block:0;}
+.draft-pending button {
+  min-height:44px;
+  min-width:44px;
+  background:transparent;
+  color:inherit;
+  border:none;
+  font-weight:700;
+  cursor:pointer;
+}
+.schedule-draft {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .3rem;
+  padding: 0 .7rem;
+  min-height: 44px;
+  color: var(--lh-accent);
+  background: var(--lh-accent-soft);
+  border: none;
+  border-radius: .9rem;
+  cursor: pointer;
+}

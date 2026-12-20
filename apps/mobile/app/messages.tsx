@@ -4,6 +4,8 @@ import { CallLink } from "@logoshome/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppState,
+  Alert,
+  Share,
   DeviceEventEmitter,
   Platform,
   Modal,
@@ -38,9 +40,12 @@ type Conversation = {
   peers?: { nickname?: string | null; uid?: string | null }[];
   disappearingTtlSec: number | null;
   peerUserIds?: string[];
+  subscriberCount?: number;
   peerLastReadAt?: number | null;
   membership: { id: string; role: string; archived: boolean };
 };
+
+type Friend = { id: string; uid: string; nickname?: string | null };
 
 type ChatMessage = {
   id: string;
@@ -70,10 +75,20 @@ export default function MessagesScreen() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [plaintexts, setPlaintexts] = useState<Record<string, string>>({});
-  const [kind, setKind] = useState<"dm" | "group">("dm");
+  const [kind, setKind] = useState<"dm" | "group" | "channel">("dm");
+  const [compose, setCompose] = useState(false);
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [filter, setFilter] = useState("");
+  const [code, setCode] = useState("");
+  const [joining, setJoining] = useState(false);
   const [title, setTitle] = useState("");
-  const [memberIds, setMemberIds] = useState("");
-  const [draft, setDraft] = useState("");
+  const [memberIds, setMemberIds] = useState<string[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draft = selectedId ? drafts[selectedId] ?? "" : "";
+  function setDraft(value: string | ((text: string) => string)) {
+    if (!selectedId) return;
+    setDrafts(prev => ({ ...prev, [selectedId]: typeof value === "string" ? value : value(prev[selectedId] ?? "") }));
+  }
   const [composerHeight, setComposerHeight] = useState(40);
   const [note, setNote] = useState<string | null>(null);
   const [route, setRoute] = useState<"speaker" | "earpiece" | "external">("earpiece");
@@ -182,19 +197,15 @@ export default function MessagesScreen() {
   }
 
   const selected = conversations.find((c) => c.id === selectedId) ?? null;
+  const isChannel = selected?.kind === "channel";
+  const readOnly = isChannel && selected.membership.role !== "owner";
+  const activeId = useRef(selectedId);
+  activeId.current = selectedId;
+  const peer = selected?.peerUserIds?.[0] ?? null;
 
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
-
-  const peersFor = useCallback(
-    (conversationId: string | null) => {
-      if (!conversationId) return [] as string[];
-      const c = conversations.find((x) => x.id === conversationId);
-      return (c?.peerUserIds ?? []).filter(Boolean);
-    },
-    [conversations],
-  );
 
   const refresh = useCallback(async () => {
     await hydrateToken();
@@ -221,21 +232,21 @@ export default function MessagesScreen() {
       const res = await api<{
         messages: ChatMessage[];
         peerLastReadAt?: number | null;
+        subscriberCount?: number;
       }>(`/v1/chat/conversations/${conversationId}/messages${qs}`);
+      if (activeId.current !== conversationId) return;
+      setConversations(prev => {
+        const row = prev.find(c => c.id === conversationId);
+        const count = row?.kind === "channel" ? res.subscriberCount : undefined;
+        if (!row || (row.peerLastReadAt === res.peerLastReadAt && row.subscriberCount === count)) return prev;
+        return prev.map(c => c.id === conversationId
+          ? { ...c, peerLastReadAt: res.peerLastReadAt, subscriberCount: count } : c);
+      });
       const now = Date.now();
       const incoming = res.messages.filter((m) => m.expiresAt == null || m.expiresAt > now);
       const knownIds = new Set(known.map((m) => m.id));
       const fresh = after > 0 ? incoming.filter((m) => !knownIds.has(m.id)) : incoming;
-      if (after > 0 && fresh.length === 0) {
-        if (res.peerLastReadAt !== undefined) {
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === conversationId ? { ...c, peerLastReadAt: res.peerLastReadAt } : c,
-            ),
-          );
-        }
-        return;
-      }
+      if (after > 0 && fresh.length === 0) return;
       const live =
         after > 0
           ? [...known.filter((m) => m.expiresAt == null || m.expiresAt > now), ...fresh].sort(
@@ -244,12 +255,6 @@ export default function MessagesScreen() {
           : incoming;
       messagesRef.current = live;
       setMessages(live);
-      if (res.peerLastReadAt !== undefined) {
-        setConversations((prev) =>
-          prev.map((c) => (c.id === conversationId ? { ...c, peerLastReadAt: res.peerLastReadAt } : c)),
-        );
-      }
-      const peer = peersFor(conversationId)[0] ?? null;
       const toDecode = after > 0 ? fresh : live;
       const decoded: Record<string, string> = {};
       const CONCURRENCY = 8;
@@ -281,14 +286,20 @@ export default function MessagesScreen() {
             }
           }),
         );
+        if (activeId.current !== conversationId) return;
         for (const [id, text] of parts) decoded[id] = text;
         if (i + CONCURRENCY < toDecode.length) {
           setPlaintexts((prev) => ({ ...prev, ...Object.fromEntries(parts) }));
         }
       }
-      setPlaintexts((prev) => (after > 0 ? { ...prev, ...decoded } : decoded));
+      setPlaintexts((prev) => {
+        for (const [id, text] of Object.entries(decoded)) {
+          if (text === "[ciphertext]" && prev[id]) decoded[id] = prev[id]!;
+        }
+        return after > 0 ? { ...prev, ...decoded } : decoded;
+      });
     },
-    [peersFor, selfUserId],
+    [peer, selfUserId],
   );
 
   useEffect(() => {
@@ -315,10 +326,10 @@ export default function MessagesScreen() {
   }, [refresh]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setMessages([]);
-      return;
-    }
+    messagesRef.current = [];
+    setMessages([]);
+    setPlaintexts({});
+    if (!selectedId) return;
     void loadMessages(selectedId).catch((e) => setNote(e instanceof Error ? e.message : "error"));
   }, [selectedId, loadMessages]);
 
@@ -344,6 +355,39 @@ export default function MessagesScreen() {
     };
   }, []);
 
+  async function subscription(id: string, join: boolean) {
+    setBusy(true);
+    try {
+      await api("/v1/chat/channels/" + id + "/subscribe", { method: join ? "POST" : "DELETE" });
+      await refresh();
+      setSelectedId(join ? id : null);
+      setShowArchived(false);
+      setCode("");
+      setCompose(false);
+    } catch {
+      Alert.alert(t(locale, "channel.failed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function previewChannel() {
+    const id = code.trim();
+    setBusy(true);
+    try {
+      if (!/^convo_[A-Z0-9]{26}$/.test(id)) throw new Error("invalid_code");
+      const preview = await api<{ title: string }>("/v1/chat/channels/" + id);
+      Alert.alert(preview.title, t(locale, "channel.subscribe"), [
+        { text: t(locale, "landing.close"), style: "cancel" },
+        { text: t(locale, "channel.subscribe"), onPress: () => void subscription(id, true) },
+      ]);
+    } catch {
+      Alert.alert(t(locale, "channel.invalid"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function createConversation() {
     setBusy(true);
     try {
@@ -352,23 +396,25 @@ export default function MessagesScreen() {
         setNote("login_required");
         return;
       }
-      const ids = memberIds
-        .split(/[\s,]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      if (ids.length === 0) {
-        setNote("members_required");
-        return;
+      if (kind === "dm") {
+        const existing = conversations.find(c => c.kind === "dm" && c.peerUserIds?.[0] === memberIds[0]);
+        if (existing) {
+          setSelectedId(existing.id);
+          setCompose(false);
+          return;
+        }
       }
       const res = await api<{ id: string }>("/v1/chat/conversations", {
         method: "POST",
         body: JSON.stringify({
           kind,
-          title: kind === "group" ? title || undefined : undefined,
-          memberIds: ids,
+          title: kind === "dm" ? undefined : title.trim() || undefined,
+          memberIds,
         }),
       });
-      setMemberIds("");
+      setMemberIds([]);
+      setCompose(false);
+      setShowArchived(false);
       setTitle("");
       await refresh();
       setSelectedId(res.id);
@@ -414,10 +460,10 @@ export default function MessagesScreen() {
   }
 
   async function send(envelope?: string) {
-    if (!selectedId || (!envelope && !draft.trim())) return false;
+    if (readOnly || !selected || !selectedId || (!envelope && !draft.trim())) return false;
     const conversationId = selectedId;
     const text = envelope ?? draft.trim();
-    const peers = peersFor(conversationId);
+    let peers = selected.peerUserIds ?? [];
     const expiresAt = selected?.disappearingTtlSec
       ? Date.now() + selected.disappearingTtlSec * 1000
       : undefined;
@@ -429,7 +475,12 @@ export default function MessagesScreen() {
       let ciphertext: string;
       let mode: string;
 
-      if (selected?.kind === "group" && peers.length >= 1 && selfUserId) {
+      if (isChannel) {
+        const audience = await api<{ peerUserIds: string[] }>("/v1/chat/channels/" + conversationId);
+        peers = audience.peerUserIds;
+        if (!peers.length || !selfUserId) throw new Error("channel_empty");
+      }
+      if ((selected.kind === "group" || isChannel) && peers.length >= 1 && selfUserId) {
         const fanout = await encryptGroupFanout({
           conversationId,
           plaintext: text,
@@ -456,6 +507,7 @@ export default function MessagesScreen() {
         createdAt,
         expiresAt: expiresAt ?? null,
       };
+      if (activeId.current !== conversationId) throw new Error("send_cancelled");
       setMessages((prev) => {
         const next = [...prev, optimistic];
         messagesRef.current = next;
@@ -468,6 +520,7 @@ export default function MessagesScreen() {
         method: "POST",
         body: JSON.stringify({ ratchetHeader, ciphertext, contentType: "msg", expiresAt }),
       });
+      if (activeId.current !== conversationId) return true;
       setMessages((prev) => {
         const rest = prev.filter((m) => m.id !== tempId && m.id !== res.id);
         const base = prev.find((m) => m.id === tempId) ?? optimistic;
@@ -831,47 +884,72 @@ export default function MessagesScreen() {
       <Text style={styles.muted}>{t(locale, "chat.cryptoHint")}</Text>
       {note && <Text style={styles.muted}>{humanizeStatus(locale, note)}</Text>}
 
-      <Text style={styles.section}>{t(locale, "chat.newConversation")}</Text>
-      <View style={styles.ttlRow}>
-        <Pressable
-          style={[styles.ttlChip, kind === "dm" && styles.ttlChipActive]}
-          onPress={() => setKind("dm")}
-        >
-          <Text style={[styles.ttlChipText, kind === "dm" && styles.ttlChipTextActive]}>
-            {t(locale, "chat.dm")}
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.ttlChip, kind === "group" && styles.ttlChipActive]}
-          onPress={() => setKind("group")}
-        >
-          <Text style={[styles.ttlChipText, kind === "group" && styles.ttlChipTextActive]}>
-            {t(locale, "chat.group")}
-          </Text>
-        </Pressable>
-      </View>
-      {kind === "group" && (
-        <TextInput
-          style={styles.input}
-          value={title}
-          onChangeText={setTitle}
-          placeholder={t(locale, "chat.title")}
-        />
-      )}
-      <TextInput
-        style={styles.input}
-        value={memberIds}
-        onChangeText={setMemberIds}
-        placeholder={t(locale, "chat.selfNote")}
-        autoCapitalize="none"
-      />
-      <Pressable
-        style={[styles.btn, busy && styles.btnDisabled]}
-        disabled={busy}
-        onPress={() => void createConversation()}
-      >
-        <Text style={styles.btnText}>{t(locale, "chat.create")}</Text>
+      <Pressable style={styles.btn} onPress={() => {
+        if (!compose) {
+          setFilter("");
+          setMemberIds([]);
+          setTitle("");
+          setJoining(false);
+          void api<{ friends: { user: Friend }[] }>("/v1/friends")
+            .then(res => setFriends(res.friends.map(f => f.user)))
+            .catch(() => Alert.alert(t(locale, "channel.failed")));
+        }
+        setCompose(!compose);
+      }}>
+        <Text style={styles.btnText}>{t(locale, compose ? "landing.close" : "comms.newChat")}</Text>
       </Pressable>
+      {compose && <View style={styles.thread}>
+        <View style={styles.ttlRow}>
+          {(["dm", "group", "channel"] as const).map(mode => (
+            <Pressable key={mode} accessibilityRole="button" accessibilityState={{ selected: kind === mode }}
+              style={[styles.ttlChip, kind === mode && styles.ttlChipActive]}
+              onPress={() => {
+                setKind(mode);
+                setMemberIds([]);
+                setTitle("");
+                setFilter("");
+                setJoining(false);
+              }}>
+              <Text style={[styles.ttlChipText, kind === mode && styles.ttlChipTextActive]}>
+                {t(locale, mode === "channel" ? "chat.channel" : "chat." + mode)}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+        {kind === "channel" && <Pressable style={styles.btnGhost} onPress={() => setJoining(!joining)}>
+          <Text style={styles.btnGhostText}>{t(locale, joining ? "channel.create" : "channel.join")}</Text>
+        </Pressable>}
+        {joining ? <>
+          <TextInput value={code} onChangeText={setCode} style={styles.input}
+            placeholder={t(locale, "channel.code")} autoCapitalize="none" autoCorrect={false} />
+          <Pressable style={styles.btn} disabled={busy} onPress={() => void previewChannel()}>
+            <Text style={styles.btnText}>{t(locale, "channel.preview")}</Text>
+          </Pressable>
+        </> : <>
+          {kind !== "dm" && <>
+            <Text style={styles.muted}>{t(locale, kind === "channel" ? "channel.intro" : "channel.groupIntro")}</Text>
+            <TextInput style={styles.input} value={title} maxLength={80} onChangeText={setTitle}
+              placeholder={t(locale, kind === "channel" ? "channel.name" : "chat.title")} />
+          </>}
+          <TextInput style={styles.input} value={filter} onChangeText={setFilter}
+            placeholder={t(locale, "chat.composeSearch")} />
+          {friends.length === 0 && <Text style={styles.muted}>{t(locale, "chat.composeEmpty")}</Text>}
+          {friends.filter(f => [f.nickname, f.uid].some(v => v?.toLowerCase().includes(filter.toLowerCase())))
+            .map(f => {
+              const checked = memberIds.includes(f.id);
+              return <Pressable key={f.id} accessibilityRole="checkbox" accessibilityState={{ checked }}
+                style={[styles.item, checked && styles.itemActive]}
+                onPress={() => setMemberIds(ids => checked ? ids.filter(x => x !== f.id)
+                  : kind === "dm" ? [f.id] : [...ids, f.id])}>
+                <Text style={styles.itemTitle}>{checked ? "✓ " : ""}{f.nickname || f.uid}</Text>
+              </Pressable>;
+            })}
+          <Pressable style={styles.btn} disabled={busy || (kind === "channel" ? !title.trim() : !memberIds.length)}
+            onPress={() => void createConversation()}>
+            <Text style={styles.btnText}>{t(locale, kind === "channel" ? "channel.create" : "chat.create")}</Text>
+          </Pressable>
+        </>}
+      </View>}
 
       <Text style={styles.section}>{t(locale, "home.messages")}</Text>
       <Pressable
@@ -891,10 +969,10 @@ export default function MessagesScreen() {
           onPress={() => setSelectedId(c.id)}
         >
           <Text style={styles.itemTitle}>
-            {c.title ?? (c.kind === "group" ? t(locale, "chat.group") : t(locale, "chat.dm"))}
+            {c.title || (c.kind === "dm" ? c.peers?.[0]?.nickname || c.peers?.[0]?.uid || t(locale, "chat.dm") : t(locale, "chat.group"))}
           </Text>
           <Text style={styles.muted}>
-            {c.kind}
+            {t(locale, c.kind === "channel" ? "chat.channel" : c.kind === "dm" ? "chat.dm" : "chat.group")}
             {c.disappearingTtlSec ? ` · TTL ${c.disappearingTtlSec}s` : ""}
             {c.membership.archived ? ` · ${t(locale, "chat.archived")}` : ""}
             {selectedId === c.id ? ` · ${t(locale, "chat.selected")}` : ""}
@@ -902,7 +980,7 @@ export default function MessagesScreen() {
         </Pressable>
       ))}
 
-      {selectedId && (
+      {selectedId && selected && (
         <View style={styles.thread}>
           <Modal visible={callPhase !== "idle"} onRequestClose={hangup} animationType="fade">
             <View style={styles.callSurface} testID="mobile-call">
@@ -1050,6 +1128,11 @@ export default function MessagesScreen() {
             </Pressable>
           </View>
           {callNote && <Text style={styles.muted}>{callNote}</Text>}
+          {isChannel && !readOnly && <Pressable style={styles.btnGhost}
+            onPress={() => void Share.share({ message: selectedId }).catch(() => Alert.alert(t(locale, "channel.failed")))}>
+            <Text style={styles.btnGhostText}>{t(locale, "channel.invite")}</Text>
+          </Pressable>}
+          {selected.membership.role === "owner" && <>
           <Text style={styles.label}>{t(locale, "chat.disappearing")}</Text>
           <View style={styles.ttlRow}>
             {TTL_OPTIONS.map((opt) => {
@@ -1068,8 +1151,9 @@ export default function MessagesScreen() {
               );
             })}
           </View>
+          </>}
           {busy && <ActivityIndicator color="#0f6b5c" />}
-          {messages.length === 0 && <Text style={styles.muted}>{t(locale, "chat.noMessages")}</Text>}
+          {messages.length === 0 && <Text style={styles.muted}>{t(locale, isChannel ? "channel.noPosts" : "chat.noMessages")}</Text>}
           {messages.map((m) => {
             const payload = parseChatPayload(plaintexts[m.id]);
             const mine = Boolean(
@@ -1119,6 +1203,15 @@ export default function MessagesScreen() {
               </View>
             );
           })}
+          {readOnly ? <>
+            <Text style={styles.muted}>{t(locale, "channel.reading")}</Text>
+            <Pressable style={styles.btnGhost} onPress={() => Alert.alert(t(locale, "channel.leave"), t(locale, "channel.confirm"), [
+              { text: t(locale, "landing.close"), style: "cancel" },
+              { text: t(locale, "channel.leave"), style: "destructive", onPress: () => void subscription(selectedId, false) },
+            ])}><Text style={styles.btnGhostText}>{t(locale, "channel.leave")}</Text></Pressable>
+          </> : isChannel && !selected.subscriberCount ? (
+            <Text style={styles.muted}>{t(locale, "channel.waiting")}</Text>
+          ) : <>
           {callPhase === "idle" && (
             <RecordVoice
               key={selectedId}
@@ -1134,7 +1227,7 @@ export default function MessagesScreen() {
             onChangeText={setDraft}
             multiline
             textAlignVertical="top"
-            placeholder={t(locale, "chat.message")}
+            placeholder={t(locale, isChannel ? "channel.publish" : "chat.message")}
             onContentSizeChange={(e) => {
               setComposerHeight(e.nativeEvent.contentSize.height + 16);
             }}
@@ -1144,8 +1237,9 @@ export default function MessagesScreen() {
             disabled={busy}
             onPress={() => void send()}
           >
-            <Text style={styles.btnText}>{t(locale, "chat.send")}</Text>
+            <Text style={styles.btnText}>{t(locale, isChannel ? "channel.publish" : "chat.send")}</Text>
           </Pressable>
+          </>}
         </View>
       )}
     </ScrollView>

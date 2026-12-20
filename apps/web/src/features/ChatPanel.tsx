@@ -1,4 +1,4 @@
-import { useDrafts } from "../lib/drafts";
+import { useDrafts, type Envelope } from "../lib/drafts";
 import { useOnline } from "../hooks/useOnline";
 import { rowAction, useChatGestures } from "../hooks/useChatGestures";
 import { useThreadViewport } from "../hooks/useThreadViewport";
@@ -8,6 +8,7 @@ import type { VoiceNote } from "../lib/voice-message";
 import { watchChat } from "../lib/chat-updates";
 import { ChatAttachment } from "../components/ChatAttachment";
 import { byMessageTime, mergeMessagePage, type MessageCursor } from "../lib/chat-timeline";
+import { ChannelInvite, ChannelJoin } from "../components/ChannelActions";
 import { MessageActions } from "../components/MessageActions";
 import { MessageSearch } from "../components/MessageSearch";
 import { Fragment, useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -63,7 +64,7 @@ function readerTranslationId(): string {
   }
 }
 
-type ConversationKind = "dm" | "group" | "seminar";
+type ConversationKind = "dm" | "group" | "seminar" | "channel";
 
 type Conversation = {
   id: string;
@@ -72,6 +73,7 @@ type Conversation = {
   disappearingTtlSec: number | null;
   createdBy: string;
   createdAt: number;
+  subscriberCount?: number;
   memberIds?: string[];
   peerUserIds?: string[];
   /** Server-enriched peer labels (avoids UID flash while friends load). */
@@ -150,6 +152,21 @@ export function ChatPanel({
   const [archiving, setArchiving] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // A push or history refresh can confirm delivery even if the POST response
+  // was lost. Compare the actual envelope, never the user's plaintext.
+  const { clearIfUnchanged } = drafts;
+  useEffect(() => {
+    const wire = entry?.envelope;
+    if (!wire || !selectedId || !selfUserId) return;
+    const delivered = messages.find(m =>
+      !m.id.startsWith("temp_") && m.senderUserId === selfUserId &&
+      m.ciphertext === wire.ciphertext && m.ratchetHeader === wire.ratchetHeader
+    );
+    if (delivered) {
+      clearIfUnchanged(selectedId, entry.revision);
+      setNote(previous => previous === "send_failed_draft" ? null : previous);
+    }
+  }, [clearIfUnchanged, entry, messages, selectedId, selfUserId]);
   const [favorites, setFavorites] = useState<
     { id: string; messageId: string; preview?: string; createdAt?: number }[]
   >([]);
@@ -172,7 +189,7 @@ export function ChatPanel({
       setFlash("chat.pinError");
     }
   }
-  const [listTab, setListTab] = useState<"all" | "unread" | "dm" | "group" | "archived">("all");
+  const [listTab, setListTab] = useState<"all" | "unread" | "dm" | "group" | "channel" | "archived">("all");
   const [sheet, setSheet] = useState<"none" | "discover" | "compose">("none");
   const [searched, setSearched] = useState(false);
   const [discoverQ, setDiscoverQ] = useState("");
@@ -244,6 +261,8 @@ export function ChatPanel({
     () => conversations.find((c) => c.id === selectedId) ?? null,
     [conversations, selectedId],
   );
+  const channel = selected?.kind === "channel";
+  const readOnly = channel && selected.membership.role !== "owner";
   useThreadViewport(selected?.id ?? null, messagesRef, stickToBottomRef);
 
   const [keyBusy, setKeyBusy] = useState(false);
@@ -288,7 +307,7 @@ export function ChatPanel({
   }
 
   function renderNote(code: string) {
-    const text = humanizeStatus(t, code);
+    const text = code === "channel_empty" ? t("channel.waiting") : humanizeStatus(t, code);
     const showUpload =
       ["chat_degraded_soft", "chat_keys_required", "keys_failed"].includes(code) && !localKeysReady;
     if (!showUpload) {
@@ -557,11 +576,22 @@ export function ChatPanel({
         messages: ChatMessage[];
         lastReadAt?: number;
         peerLastReadAt?: number | null;
+        subscriberCount?: number;
         hasMore?: boolean;
       }>(`/v1/chat/conversations/${conversationId}/messages?${qs}`, { signal });
       if (signal.aborted || selectedIdRef.current !== conversationId) return;
       const now = Date.now();
       fetchedThread.current = conversationId;
+      if (res.subscriberCount !== undefined && conversationsRef.current.some(
+        (row) => row.id === conversationId && row.kind === "channel" && row.subscriberCount !== res.subscriberCount,
+      )) {
+        setConversations((prev) => {
+          const next = prev.map((row) => row.id === conversationId
+            ? { ...row, subscriberCount: res.subscriberCount } : row);
+          conversationsRef.current = next;
+          return next;
+        });
+      }
       const lastServer = res.messages.at(-1);
       if (!older && lastServer) cursorRef.current = lastServer;
       if (!older && (initial || !oldestRef.current)) {
@@ -1062,6 +1092,39 @@ export function ChatPanel({
     };
   }, [online, selectedId, loadMessages]);
 
+  function compose() {
+    setKind(listTab === "group" || listTab === "channel" ? listTab : "dm");
+    setTitle("");
+    setGroupPick([]);
+    setNote(null);
+    setComposeFilter("");
+    setSheet("compose");
+    void loadDirectory();
+  }
+
+  async function openChannel(id: string) {
+    await refreshConversations({ force: true });
+    setSheet("none");
+    setListTab("channel");
+    setSelectedId(id);
+    setNote(null);
+  }
+
+  async function unsubscribe(id: string) {
+    if (busy || !window.confirm(t("channel.confirm"))) return;
+    setBusy(true);
+    try {
+      await api("/v1/chat/channels/" + id + "/subscribe", { method: "DELETE" });
+      setSelectedId(null);
+      setListTab("channel");
+      await refreshConversations({ force: true });
+    } catch {
+      setFlash("channel.failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function createConversation(explicitIds: string[], explicitKind: ConversationKind) {
     if (!getToken()) {
       setNote("login_required");
@@ -1071,7 +1134,7 @@ export function ChatPanel({
     try {
       const useKind = explicitKind;
       const ids = explicitIds.map((s) => s.trim()).filter(Boolean);
-      if (ids.length === 0) {
+      if (ids.length === 0 && useKind !== "channel") {
         setNote("members_required");
         return;
       }
@@ -1079,7 +1142,7 @@ export function ChatPanel({
         method: "POST",
         body: JSON.stringify({
           kind: useKind,
-          title: useKind === "dm" ? undefined : title || undefined,
+          title: useKind === "dm" ? undefined : title.trim() || undefined,
           memberIds: ids,
         }),
       });
@@ -1088,7 +1151,7 @@ export function ChatPanel({
       setSheet("none");
       await refreshConversations({ force: true });
       setSelectedId(res.id);
-      setListTab("all");
+      setListTab(useKind === "channel" ? "channel" : "all");
       setNote(null);
     } catch (e) {
       setNote(e instanceof Error ? e.message : "error");
@@ -1242,14 +1305,17 @@ export function ChatPanel({
     plaintextsRef.current = nextPt;
   }
 
-  async function sendEncryptedPayload(payload: ChatPayload) {
+  async function sendEncryptedPayload(
+    payload: ChatPayload,
+    prepare?: (envelope: Envelope) => Promise<void>,
+  ) {
     if (!selectedId) return;
     const conversationId = selectedId;
     const plaintext = encodeChatPayload(
       payload.kind !== "call" && replyId ? { ...payload, replyTo: replyId } : payload,
     );
-    const peers = peersFor(conversationId);
-    const expiresAt = selected?.disappearingTtlSec
+    let peers = peersFor(conversationId);
+    let expiresAt = selected?.disappearingTtlSec
       ? Date.now() + selected.disappearingTtlSec * 1000
       : undefined;
     const tempId = `temp_${crypto.randomUUID()}`;
@@ -1260,8 +1326,20 @@ export function ChatPanel({
     let mode: string;
 
     try {
-      const groupLike = selected?.kind === "group" || selected?.kind === "seminar";
-      if (groupLike && peers.length >= 1 && selfUserId) {
+      // Always refresh recipients before new broadcasts. Retries use the exact
+      // saved envelope, including its original audience.
+      if (channel && !(prepare && entry?.envelope)) {
+        const audience = await api<{ peerUserIds?: string[] }>("/v1/chat/channels/" + conversationId);
+        peers = audience.peerUserIds ?? [];
+        if (!peers.length || !selfUserId) {
+          void refreshConversations({ force: true });
+          throw new Error("channel_empty");
+        }
+      }
+      const groupLike = channel || selected?.kind === "group" || selected?.kind === "seminar";
+      if (prepare && entry?.envelope) {
+        ({ ratchetHeader, ciphertext, mode, expiresAt } = entry.envelope);
+      } else if (groupLike && peers.length >= 1 && selfUserId) {
         const fanout = await encryptGroupFanout({
           conversationId,
           plaintext,
@@ -1288,11 +1366,13 @@ export function ChatPanel({
         });
       }
 
+      if (prepare) await prepare({ ratchetHeader, ciphertext, mode, expiresAt });
       const res = await api<{ id: string; createdAt?: number; expiresAt?: number }>(
         `/v1/chat/conversations/${conversationId}/messages`,
         {
           method: "POST",
           body: JSON.stringify({
+            requestId: prepare ? entry?.revision : undefined,
             ratchetHeader,
             ciphertext,
             contentType: "msg",
@@ -1323,22 +1403,22 @@ export function ChatPanel({
   }
 
   async function sendMessage() {
-    if (busy || !selectedId || !draft.trim()) return;
+    if (readOnly || busy || !selectedId || !entry || !draft.trim()) return;
     if (dmPeerBlocked) {
       setNote("friends_required");
       return;
     }
     setBusy(true);
     const text = draft.trim();
-    const finish = drafts.beginSend(selectedId);
-    if (!finish) { setBusy(false); return; }
+    const attempt = drafts.beginSend(selectedId, entry.revision);
+    if (!attempt) { setBusy(false); return; }
     setEmojiOpen(false);
     stickToBottomRef.current = true;
     try {
-      await sendEncryptedPayload({ v: 1, kind: "text", text });
-      finish(true);
+      await sendEncryptedPayload({ v: 1, kind: "text", text }, attempt.prepare);
+      attempt.finish(true);
     } catch (e) {
-      finish(false);
+      attempt.finish(false);
       if (selectedIdRef.current === selectedId) {
         const code = normalizeErrorCode(e);
         setNote(isLoadFailureNote(code) ? "send_failed_draft" : code);
@@ -1349,7 +1429,7 @@ export function ChatPanel({
   }
 
   async function sendAttachment(file: File, voice?: VoiceNote) {
-    if (!selectedId || !getToken() || busy || dmPeerBlocked) return false;
+    if (readOnly || !selectedId || !getToken() || busy || dmPeerBlocked) return false;
     setBusy(true);
     let caption = "";
 
@@ -1517,13 +1597,14 @@ export function ChatPanel({
   }
 
   function kindLabel(k: ConversationKind) {
+    if (k === "channel") return t("chat.channel");
     if (k === "seminar") return t("comms.seminar");
     if (k === "group") return t("chat.group");
     return t("chat.dm");
   }
 
   function convoLabel(c: Conversation) {
-    if (isCoworkerAssemblyConversationTitle(c.title)) return t("home.assembly.title");
+    if (c.kind !== "channel" && isCoworkerAssemblyConversationTitle(c.title)) return t("home.assembly.title");
     if (c.title) return c.title;
     if (c.kind === "dm") {
       const peer = (c.peerUserIds ?? [])[0];
@@ -1727,7 +1808,7 @@ export function ChatPanel({
             {...(unlocked &&
               gesture(
                 "message",
-                () => reply(m.id),
+                readOnly ? undefined : () => reply(m.id),
                 (x, y) => {
                   const rect = document.getElementById("bubble-" + m.id)?.getBoundingClientRect();
                   setActions({
@@ -1740,19 +1821,19 @@ export function ChatPanel({
               ))}
             onDoubleClick={(e) => {
               if (
-                unlocked &&
+                !readOnly && unlocked &&
                 !(e.target as HTMLElement).closest("a,button,input,audio,video,.voice-track")
               )
                 reply(m.id);
             }}
           >
-            {unlocked && (
+            {!readOnly && unlocked && (
               <span className="swipe-reply" aria-hidden>
                 <Icon name="reply" />
               </span>
             )}
             {payload && payload.kind !== "call" && payload.replyTo && quote(payload.replyTo)}
-            {!grouped && !mine && selected.kind !== "dm" && m.senderUserId && (
+            {!grouped && !mine && !channel && selected.kind !== "dm" && m.senderUserId && (
               <strong className="im-author">
                 {peerLabels[m.senderUserId] ?? m.senderUserId.slice(0, 10)}
               </strong>
@@ -1851,6 +1932,8 @@ export function ChatPanel({
     });
   }, [
     renderedMessages,
+    readOnly,
+    channel,
     busy,
     dmPeerBlocked,
     callSessionActive,
@@ -1890,6 +1973,7 @@ export function ChatPanel({
     );
   }, [directory, composeFilter]);
 
+  const eligible = matches.filter((c) => friendIds.has(c.userId));
   const authBlocked = isAuthBlocked(note);
   const loadFailed = isLoadFailureNote(note);
   const listNote =
@@ -1900,7 +1984,7 @@ export function ChatPanel({
       {listNote && sheet === "none" && !selected && !authBlocked && renderNote(listNote)}
 
       {selected ? (
-        <div className="im-thread" key={selected.id} data-testid="im-thread">
+        <div className="im-thread" data-kind={selected.kind} key={selected.id} data-testid="im-thread">
           <header className="im-thread-bar">
             <button
               type="button"
@@ -1913,11 +1997,17 @@ export function ChatPanel({
             </button>
             <div className="im-thread-peer">
               <span className="im-avatar" data-tone={avatarTone(selected.id)} aria-hidden>
-                {avatarLetter(convoLabel(selected))}
+                {channel ? <Icon name="channel" /> : avatarLetter(convoLabel(selected))}
               </span>
               <div className="im-thread-title">
                 <strong>{convoLabel(selected)}</strong>
-                {selected.kind !== "dm" && <span className="muted">{kindLabel(selected.kind)}</span>}
+                {selected.kind !== "dm" && (
+                  <span className="muted">
+                    {channel
+                      ? t("channel.subscribers", { count: selected.subscriberCount ?? 0 })
+                      : kindLabel(selected.kind) + " · " + t("channel.members", { count: selected.memberIds?.length ?? 0 })}
+                  </span>
+                )}
               </div>
             </div>
             <button
@@ -1966,7 +2056,13 @@ export function ChatPanel({
                   <Icon name="pin" />
                   {t(pins.includes(selected.id) ? "chat.unpin" : "chat.pin")}
                 </button>
-                <div className="field">
+                {channel && !readOnly && !!selected.subscriberCount && <ChannelInvite id={selected.id} />}
+                {readOnly ? (
+                  <button type="button" className="btn ghost" data-testid="channel-leave"
+                    disabled={busy} onClick={() => void unsubscribe(selected.id)}>
+                    {t("channel.leave")}
+                  </button>
+                ) : <div className="field">
                   <label>{t("chat.disappearing")}</label>
                   <select
                     value={selected.disappearingTtlSec ?? ""}
@@ -1982,8 +2078,8 @@ export function ChatPanel({
                       </option>
                     ))}
                   </select>
-                </div>
-                {callSessionActive && (
+                </div>}
+                {callSessionActive && !channel && (
                   <>
                     <button
                       type="button"
@@ -2066,7 +2162,7 @@ export function ChatPanel({
             )}
             {messages.length === 0 && syncState !== "offline" && (
               <p className="muted im-empty">
-                {t(syncState === "loading" ? "common.loading" : "chat.noMessages")}
+                {t(syncState === "loading" ? "common.loading" : channel ? "channel.noPosts" : "chat.noMessages")}
               </p>
             )}
             {messageBubbles}
@@ -2077,7 +2173,7 @@ export function ChatPanel({
               position={actions}
               favorite={favoriteIds.has(actions.id)}
               close={() => setActions(null)}
-              reply={() => reply(actions.id)}
+              reply={readOnly ? undefined : () => reply(actions.id)}
               copy={async () => {
                 try {
                   await navigator.clipboard.writeText(actionItem.text);
@@ -2094,6 +2190,21 @@ export function ChatPanel({
               <span role="status" className="im-flash">
                 {t(flash)}
               </span>
+            )}
+            {drafts.alternatives[selected.id]?.map((other) => (
+              <button type="button" key={other.revision} className="draft-alternative"
+                data-testid="chat-alternative" onClick={() => drafts.choose(selected.id, other.revision)}>
+                <Icon name="compose" />
+                <strong>{t(other.envelope ? "draft.pending" : "draft.other")}</strong>
+                <span>{other.text || t("chat.reply")}</span>
+              </button>
+            ))}
+            {entry?.envelope && (
+              <div className="draft-pending" role="status">
+                <span>{t("draft.pending")}</span>
+                <button type="button" onClick={() => void sendMessage()} disabled={busy || dmPeerBlocked}
+                  data-testid="chat-retry">{t("comms.retry")}</button>
+              </div>
             )}
             {drafts.failed && <p role="alert" className="im-banner">{t("draft.warning")}</p>}
             {replyId && (
@@ -2119,7 +2230,19 @@ export function ChatPanel({
                 {t("chat.latest")} {newCount > 0 && <b>{newCount > 99 ? "99+" : newCount}</b>}
               </button>
             )}
-            {note && renderNote(note)}
+            {note && !(note === "send_failed_draft" && entry?.envelope) && renderNote(note)}
+            {readOnly ? (
+              <div className="channel-reading" data-testid="channel-reading">
+                <Icon name="channel" /> {t("channel.reading")}
+              </div>
+            ) : channel && !selected.subscriberCount && !entry?.envelope ? (
+              <div className="channel-waiting">
+                <strong>{t("channel.waiting")}</strong>
+                <ChannelInvite id={selected.id} />
+                <button type="button" className="btn ghost" data-testid="channel-refresh"
+                  onClick={() => void refreshConversations({ force: true })}>{t("channel.refresh")}</button>
+              </div>
+            ) : <>
             {emojiOpen && <EmojiPicker onPick={insertEmoji} />}
             <div className="im-composer-row">
               <div className="im-composer-tools">
@@ -2163,8 +2286,8 @@ export function ChatPanel({
                 rows={1}
                 className="im-composer-input"
                 value={draft}
-                aria-label={t("chat.message")}
-                placeholder={t("chat.message")}
+                aria-label={t(channel ? "channel.publish" : "chat.message")}
+                placeholder={t(channel ? "channel.publish" : "chat.message")}
                 disabled={dmPeerBlocked || !drafts.ready}
                 data-testid="chat-composer"
                 onChange={(e) => setDraft(e.target.value)}
@@ -2190,7 +2313,7 @@ export function ChatPanel({
                   type="button"
                   className="btn im-send"
                   disabled={busy || dmPeerBlocked || !draft.trim()}
-                  aria-label={t("chat.send")}
+                  aria-label={t(channel ? "channel.publish" : "chat.send")}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => void sendMessage()}
                 >
@@ -2199,6 +2322,7 @@ export function ChatPanel({
                 </button>
               )}
             </div>
+            </>}
           </footer>
         </div>
       ) : (
@@ -2220,13 +2344,7 @@ export function ChatPanel({
                 className="comms-action"
                 data-testid="chat-compose-open"
                 aria-label={t("comms.newChat")}
-                onClick={() => {
-                  setKind(listTab === "group" ? "group" : "dm");
-                  setNote(null);
-                  setComposeFilter("");
-                  setSheet("compose");
-                  void loadDirectory();
-                }}
+                onClick={compose}
               >
                 <Icon name="compose" /> {t("comms.newChat")}
               </button>,
@@ -2257,6 +2375,7 @@ export function ChatPanel({
                       ["unread", "comms.unread"],
                       ["dm", "chat.dm"],
                       ["group", "chat.group"],
+                      ["channel", "chat.channel"],
                       ["archived", "chat.tabArchived"],
                     ] as const
                   ).map(([id, key]) => (
@@ -2317,7 +2436,7 @@ export function ChatPanel({
                             ? t("chat.noUnread")
                             : listTab === "archived"
                               ? t("chat.archivedEmpty")
-                              : t("chat.empty")}
+                              : t(listTab === "channel" ? "channel.empty" : "chat.empty")}
                       </strong>
                       {listQuery.trim() ? (
                         <button
@@ -2334,6 +2453,11 @@ export function ChatPanel({
                           onClick={() => setListTab("all")}
                         >
                           {t("chat.all")}
+                        </button>
+                      ) : listTab === "channel" || listTab === "group" ? (
+                        <button type="button" className="im-note-action" onClick={compose}>
+                          <Icon name={listTab === "channel" ? "channel" : "people"} />
+                          {t(listTab === "channel" ? "channel.manage" : "chat.composeAsGroup")}
                         </button>
                       ) : listTab !== "archived" ? (
                         <>
@@ -2378,11 +2502,12 @@ export function ChatPanel({
                           onClick={() => (expanded ? setOpenRow(null) : setSelectedId(c.id))}
                         >
                           <span className="im-avatar" data-tone={avatarTone(c.id)} aria-hidden>
-                            {avatarLetter(label)}
+                            {c.kind === "channel" ? <Icon name="channel" /> : avatarLetter(label)}
                           </span>
                           <span className="convo-row-main">
                             <strong>
                               {pinned && <Icon name="pin" />}
+                              {c.kind === "group" && <Icon name="people" />}
                               {label}
                             </strong>
                             <span className="muted convo-row-preview">
@@ -2493,6 +2618,7 @@ export function ChatPanel({
             <div
               className="sheet-panel"
               role="dialog"
+              aria-labelledby="chat-sheet-title"
               aria-modal="true"
               data-testid={sheet === "discover" ? "chat-discover-sheet" : "chat-compose-sheet"}
               onKeyDown={(e) => {
@@ -2502,7 +2628,7 @@ export function ChatPanel({
             >
               <div className="sheet-handle" aria-hidden />
               <div className="chat-sheet-head">
-                <h3 style={{ margin: 0 }}>
+                <h3 id="chat-sheet-title" style={{ margin: 0 }}>
                   {sheet === "discover" ? t("chat.discoverFriends") : t("comms.newChat")}
                 </h3>
                 <button type="button" className="btn ghost" onClick={() => setSheet("none")}>
@@ -2586,6 +2712,23 @@ export function ChatPanel({
 
               {sheet === "compose" && (
                 <>
+                  <div className="compose-modes" data-testid="chat-compose-kind">
+                    {(["dm", "group", "channel"] as const).map((mode) => (
+                      <button key={mode} type="button" aria-pressed={kind === mode}
+                        data-testid={"chat-compose-kind-" + mode}
+                        onClick={() => {
+                          if (kind === mode) return;
+                          setKind(mode);
+                          setTitle("");
+                          setGroupPick([]);
+                          setComposeFilter("");
+                          setNote(null);
+                        }}>
+                        <Icon name={mode === "dm" ? "chat" : mode === "group" ? "people" : "channel"} />
+                        {kindLabel(mode)}
+                      </button>
+                    ))}
+                  </div>
                   {kind === "dm" ? (
                     <>
                       <label className="im-search" style={{ marginTop: "0.2rem" }}>
@@ -2598,7 +2741,7 @@ export function ChatPanel({
                           autoFocus
                         />
                       </label>
-                      <div className="chat-compose-secondary" data-testid="chat-compose-kind">
+                      <div className="chat-compose-secondary">
                         <button
                           type="button"
                           className="btn ghost"
@@ -2611,14 +2754,6 @@ export function ChatPanel({
                           }}
                         >
                           {t("chat.discoverFriends")}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn ghost"
-                          data-testid="chat-compose-kind-group"
-                          onClick={() => setKind("group")}
-                        >
-                          {t("chat.composeAsGroup")}
                         </button>
                       </div>
                       <ul className="list" data-testid="chat-compose-contacts">
@@ -2663,33 +2798,25 @@ export function ChatPanel({
                     </>
                   ) : (
                     <div className="chat-compose-group">
-                      <button
-                        type="button"
-                        className="btn ghost"
-                        data-testid="chat-compose-kind-dm"
-                        onClick={() => setKind("dm")}
-                        style={{ marginBottom: "0.35rem" }}
-                      >
-                        ← {t("chat.dm")}
-                      </button>
+                      {kind === "channel" && <ChannelJoin joined={openChannel} />}
                       <div className="field">
-                        <label>{t("chat.title")}</label>
-                        <input
-                          value={title}
-                          onChange={(e) => setTitle(e.target.value)}
-                          placeholder={kind === "seminar" ? t("comms.seminarTitleHint") : undefined}
-                        />
+                        <label htmlFor="new-chat-title">{t(kind === "channel" ? "channel.name" : "chat.title")}</label>
+                        <input id="new-chat-title" data-testid="chat-compose-title" value={title} maxLength={80}
+                          onChange={(e) => setTitle(e.target.value)} />
                       </div>
                       <div className="field" style={{ marginBottom: 0 }}>
-                        <label>{t("chat.members")}</label>
                         <p className="muted" style={{ marginTop: 0 }}>
-                          {t("chat.pickMembers")}
+                          {t(kind === "channel" ? "channel.intro" : "channel.groupIntro")}
                         </p>
+                        <label htmlFor="chat-member-filter">{t("channel.pick")} · {groupPick.length}</label>
+                        {directory.length > 4 && <input id="chat-member-filter" type="search"
+                          value={composeFilter} onChange={(e) => setComposeFilter(e.target.value)}
+                          placeholder={t("chat.composeSearch")} />}
                         <ul className="list chat-compose-members" data-testid="chat-compose-members">
-                          {directory.length === 0 && (
+                          {eligible.length === 0 && (
                             <li className="muted">{t("chat.discoverEmpty")}</li>
                           )}
-                          {directory.map((c) => {
+                          {eligible.map((c) => {
                             const checked = groupPick.includes(c.userId);
                             const label = c.nickname || c.uid || c.userId.slice(0, 10);
                             return (
@@ -2726,11 +2853,11 @@ export function ChatPanel({
                         <button
                           type="button"
                           className="btn"
-                          disabled={busy || groupPick.length === 0}
+                          disabled={busy || (kind === "channel" ? !title.trim() : groupPick.length === 0)}
                           data-testid="chat-compose-create"
-                          onClick={() => void createConversation(groupPick, "group")}
+                          onClick={() => void createConversation(groupPick, kind)}
                         >
-                          {groupPick.length > 0
+                          {kind === "channel" ? t("channel.create") : groupPick.length > 0
                             ? t("chat.createWithCount", { count: groupPick.length })
                             : t("chat.create")}
                         </button>
