@@ -1,4 +1,4 @@
-import { useDrafts } from "../lib/drafts";
+import { useDrafts, type Envelope } from "../lib/drafts";
 import { useOnline } from "../hooks/useOnline";
 import { rowAction, useChatGestures } from "../hooks/useChatGestures";
 import { useThreadViewport } from "../hooks/useThreadViewport";
@@ -150,6 +150,21 @@ export function ChatPanel({
   const [archiving, setArchiving] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // A push or history refresh can confirm delivery even if the POST response
+  // was lost. Compare the actual envelope, never the user's plaintext.
+  const { clearIfUnchanged } = drafts;
+  useEffect(() => {
+    const wire = entry?.envelope;
+    if (!wire || !selectedId || !selfUserId) return;
+    const delivered = messages.find(m =>
+      !m.id.startsWith("temp_") && m.senderUserId === selfUserId &&
+      m.ciphertext === wire.ciphertext && m.ratchetHeader === wire.ratchetHeader
+    );
+    if (delivered) {
+      clearIfUnchanged(selectedId, entry.revision);
+      setNote(previous => previous === "send_failed_draft" ? null : previous);
+    }
+  }, [clearIfUnchanged, entry, messages, selectedId, selfUserId]);
   const [favorites, setFavorites] = useState<
     { id: string; messageId: string; preview?: string; createdAt?: number }[]
   >([]);
@@ -1242,14 +1257,17 @@ export function ChatPanel({
     plaintextsRef.current = nextPt;
   }
 
-  async function sendEncryptedPayload(payload: ChatPayload) {
+  async function sendEncryptedPayload(
+    payload: ChatPayload,
+    prepare?: (envelope: Envelope) => Promise<void>,
+  ) {
     if (!selectedId) return;
     const conversationId = selectedId;
     const plaintext = encodeChatPayload(
       payload.kind !== "call" && replyId ? { ...payload, replyTo: replyId } : payload,
     );
     const peers = peersFor(conversationId);
-    const expiresAt = selected?.disappearingTtlSec
+    let expiresAt = selected?.disappearingTtlSec
       ? Date.now() + selected.disappearingTtlSec * 1000
       : undefined;
     const tempId = `temp_${crypto.randomUUID()}`;
@@ -1261,7 +1279,9 @@ export function ChatPanel({
 
     try {
       const groupLike = selected?.kind === "group" || selected?.kind === "seminar";
-      if (groupLike && peers.length >= 1 && selfUserId) {
+      if (prepare && entry?.envelope) {
+        ({ ratchetHeader, ciphertext, mode, expiresAt } = entry.envelope);
+      } else if (groupLike && peers.length >= 1 && selfUserId) {
         const fanout = await encryptGroupFanout({
           conversationId,
           plaintext,
@@ -1288,11 +1308,13 @@ export function ChatPanel({
         });
       }
 
+      if (prepare) await prepare({ ratchetHeader, ciphertext, mode, expiresAt });
       const res = await api<{ id: string; createdAt?: number; expiresAt?: number }>(
         `/v1/chat/conversations/${conversationId}/messages`,
         {
           method: "POST",
           body: JSON.stringify({
+            requestId: prepare ? entry?.revision : undefined,
             ratchetHeader,
             ciphertext,
             contentType: "msg",
@@ -1323,22 +1345,22 @@ export function ChatPanel({
   }
 
   async function sendMessage() {
-    if (busy || !selectedId || !draft.trim()) return;
+    if (busy || !selectedId || !entry || !draft.trim()) return;
     if (dmPeerBlocked) {
       setNote("friends_required");
       return;
     }
     setBusy(true);
     const text = draft.trim();
-    const finish = drafts.beginSend(selectedId);
-    if (!finish) { setBusy(false); return; }
+    const attempt = drafts.beginSend(selectedId, entry.revision);
+    if (!attempt) { setBusy(false); return; }
     setEmojiOpen(false);
     stickToBottomRef.current = true;
     try {
-      await sendEncryptedPayload({ v: 1, kind: "text", text });
-      finish(true);
+      await sendEncryptedPayload({ v: 1, kind: "text", text }, attempt.prepare);
+      attempt.finish(true);
     } catch (e) {
-      finish(false);
+      attempt.finish(false);
       if (selectedIdRef.current === selectedId) {
         const code = normalizeErrorCode(e);
         setNote(isLoadFailureNote(code) ? "send_failed_draft" : code);
@@ -2095,6 +2117,21 @@ export function ChatPanel({
                 {t(flash)}
               </span>
             )}
+            {drafts.alternatives[selected.id]?.map((other) => (
+              <button type="button" key={other.revision} className="draft-alternative"
+                data-testid="chat-alternative" onClick={() => drafts.choose(selected.id, other.revision)}>
+                <Icon name="compose" />
+                <strong>{t(other.envelope ? "draft.pending" : "draft.other")}</strong>
+                <span>{other.text || t("chat.reply")}</span>
+              </button>
+            ))}
+            {entry?.envelope && (
+              <div className="draft-pending" role="status">
+                <span>{t("draft.pending")}</span>
+                <button type="button" onClick={() => void sendMessage()} disabled={busy || dmPeerBlocked}
+                  data-testid="chat-retry">{t("comms.retry")}</button>
+              </div>
+            )}
             {drafts.failed && <p role="alert" className="im-banner">{t("draft.warning")}</p>}
             {replyId && (
               <div className="im-reply-draft" data-testid="reply-draft">
@@ -2119,7 +2156,7 @@ export function ChatPanel({
                 {t("chat.latest")} {newCount > 0 && <b>{newCount > 99 ? "99+" : newCount}</b>}
               </button>
             )}
-            {note && renderNote(note)}
+            {note && !(note === "send_failed_draft" && entry?.envelope) && renderNote(note)}
             {emojiOpen && <EmojiPicker onPick={insertEmoji} />}
             <div className="im-composer-row">
               <div className="im-composer-tools">

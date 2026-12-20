@@ -3,11 +3,12 @@ export const url = "http://localhost:" + (Number(process.env.LOCAL_WEB_PORT) || 
 export const id = (p, key) => p.getByTestId(key);
 export async function pair(browser, errors, { width = 1120, options = {}, init } = {}) {
   async function user(name, width) {
-    const p = await browser.newPage({
+    const context = await browser.newContext({
       serviceWorkers: "block",
       viewport: { width, height: 820 },
       ...options,
     });
+    const p = await context.newPage();
     await init?.(p);
     p.on("dialog", (d) => (d.type() === "confirm" ? d.accept() : d.dismiss()));
     p.setDefaultTimeout(15000);

@@ -174,6 +174,112 @@ async function chat() {
   console.log(
     "Encrypted chat reply, navigation, reload, failed send and successful delivery passed",
   );
+  const other = await a.context().newPage();
+  other.setDefaultTimeout(15000);
+  await other.route("https://**", (r) => r.abort());
+  const open = async (page) => {
+    await page.goto(url + "/app/chat");
+    await page.locator(".convo-row").first().click();
+    await page.locator('[data-testid="chat-composer"]:enabled').waitFor();
+  };
+  const changed = (page, text) =>
+    page.waitForFunction(
+      (value) => document.querySelector('[data-testid="chat-composer"]')?.value === value,
+      text,
+    );
+  await composer.fill("周六一起读诗篇吗？");
+  await checkStorage(a, "chat", "周六一起读诗篇吗？");
+  await open(other);
+  const second = id(other, "chat-composer");
+  await changed(other, "周六一起读诗篇吗？");
+  await second.fill("周六晚上七点一起读诗篇吗？");
+  await changed(a, "周六晚上七点一起读诗篇吗？");
+
+  // Hold an older acknowledgement while a second tab edits the same reply.
+  let release, started;
+  const gate = new Promise((resolve) => (release = resolve)),
+    sending = new Promise((resolve) => (started = resolve));
+  await a.route(messages, async (r) => {
+    if (r.request().method() !== "POST") return r.continue();
+    const response = await r.fetch();
+    started();
+    await gate;
+    await r.fulfill({ response });
+  });
+  await a.locator(".im-send").click();
+  await sending;
+  const revision = "改到八点，你方便吗？";
+  await second.fill(revision);
+  await changed(a, revision);
+  release();
+  await a.locator(".im-send:enabled").waitFor();
+  await a.unroute(messages);
+  await open(other);
+  await changed(other, revision);
+  await other.close();
+  console.log("Second tab revision survived the older acknowledgement and reload");
+
+  // Drop only the response. The recipient has already received the original.
+  // Simulate a lagging read until the explicit retry, then let history catch up.
+  const history = "**/v1/chat/conversations/*/messages?*";
+  await a.route(history, (r) => r.fulfill({ json: { messages: [], hasMore: false } }));
+  const ids = [],
+    bodies = [];
+  const lost = "那我们就约八点见。";
+  await a.route(messages, async (r) => {
+    if (r.request().method() !== "POST") return r.continue();
+    bodies.push(r.request().postDataJSON());
+    const response = await r.fetch();
+    ids.push((await response.json()).id);
+    if (ids.length === 1) return r.abort("failed");
+    return r.fulfill({ response });
+  });
+  const received = b.locator(".im-thread").getByText(lost, { exact: true });
+  await composer.fill(lost);
+  await a.locator(".im-send").click();
+  await received.first().waitFor();
+  await id(a, "chat-retry").waitFor();
+  await open(a);
+  await id(a, "chat-retry").waitFor();
+  assert.equal(await composer.inputValue(), lost);
+  await shot(a, "retry-chat");
+  await id(a, "chat-retry").tap();
+  await id(a, "chat-retry").waitFor({ state: "hidden" });
+  await a.waitForFunction(
+    () =>
+      !Object.keys(localStorage).some((k) => k.startsWith("lh.drafts.") && k.includes(".chat.")),
+  );
+  assert.ok(ids[0]);
+  assert.deepEqual(ids, [ids[0], ids[0]]);
+  assert.deepEqual(bodies[0], bodies[1]);
+  await a.unroute(history);
+  assert.equal(await received.count(), 1);
+  await composer.fill(lost);
+  await a.locator(".im-send").click();
+  await received.nth(1).waitFor();
+  assert.equal(new Set(ids).size, 2);
+  assert.equal(await received.count(), 2);
+  await a.unroute(messages);
+  await a.route(messages, async (r) => {
+    if (r.request().method() !== "POST") return r.continue();
+    await r.fetch();
+    return r.abort("failed");
+  });
+  const recovered = "重连后确认送达";
+  await composer.fill(recovered);
+  await a.locator(".im-send").click();
+  await b.locator(".im-thread").getByText(recovered, { exact: true }).waitFor();
+  await open(a);
+  await a.locator(".im-thread").getByText(recovered, { exact: true }).waitFor();
+  await a.waitForFunction(
+    () =>
+      !Object.keys(localStorage).some((k) => k.startsWith("lh.drafts.") && k.includes(".chat.")),
+  );
+  assert.equal(await composer.inputValue(), "");
+  console.log("History confirmed delivery after a lost response without resending");
+  console.log(
+    "Retry reused the envelope after restart. An intentional repeat delivered separately",
+  );
 }
 try {
   const consented = await register(true);

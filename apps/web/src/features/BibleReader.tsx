@@ -1,3 +1,4 @@
+import { NoteSheet } from "./Notebook";
 import { PassagePicker } from "./PassagePicker";
 import { useReaderPosition } from "../lib/use-reader-position";
 import { ReaderLibrary } from "../components/OfflineLibrary";
@@ -96,7 +97,7 @@ import {
 } from "../lib/bible-local-db";
 import { scheduleAdjacentPrefetch } from "../lib/bible-chapter-cache";
 
-type DockPanel = "note" | "study" | "search" | "speak" | "settings" | null;
+type DockPanel = "study" | "search" | "speak" | "settings" | null;
 
 type AnnotationRow = {
   id: string;
@@ -740,7 +741,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
   useEffect(() => {
     localStorage.setItem("lh.readerDockCollapsed", dockCollapsed ? "1" : "0");
   }, [dockCollapsed]);
-  const [noteText, setNoteText] = useState("");
   const [chapter, setChapter] = useState<ChapterPayload | null>(null);
   const [secondChapter, setSecondChapter] = useState<ChapterPayload | null>(null);
   const [selection, setSelection] = useState<VerseRange | null>(null);
@@ -761,7 +761,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [noteMsg, setNoteMsg] = useState<string | null>(null);
   const [decryptedNotes, setDecryptedNotes] = useState<DecryptedNote[]>([]);
   const [highlightByVerse, setHighlightByVerse] = useState<Record<number, string>>({});
   const [highlightIdByVerse, setHighlightIdByVerse] = useState<Record<number, string>>({});
@@ -1194,7 +1193,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
     setHighlightIdByVerse({});
     setChapterBookmarkId(null);
     setDecryptedNotes([]);
-    setNoteMsg(null);
     setSelection(null);
     dragAnchor.current = null;
   }, [translationId, bookId, chapterNum]);
@@ -1219,7 +1217,7 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
         method: "POST",
         body: JSON.stringify({ translationId }),
       });
-      setNoteMsg("entitlement_ok");
+      setCorpusHint(t("reader.entitlementOk"));
     } catch (e) {
       setError(e instanceof Error ? e.message : "error");
     }
@@ -1258,9 +1256,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
           installedTotal += installed;
         }
         pages += 1;
-        setNoteMsg(
-          `corpus_installed:${installedTotal}${pack.totalChapterKeys ? `/${pack.totalChapterKeys}` : ""}`,
-        );
         if (pack.done !== false || !pack.nextAfter) break;
         after = pack.nextAfter;
       }
@@ -1462,7 +1457,7 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
       setBookmarks((prev) =>
         prev.map((b) => (b.id === tempId ? { ...b, id: res.id } : b)),
       );
-      setNoteMsg("bookmark_ok");
+
       await refreshNotes({ force: true });
     } catch (e) {
       setError(e instanceof Error ? e.message : "error");
@@ -1573,42 +1568,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
     }
   }
 
-  const [savingNote, setSavingNote] = useState(false);
-  async function saveNote() {
-    if (!getToken()) {
-      setError("login_required");
-      return;
-    }
-    if (selection == null || !noteText.trim() || savingNote) return;
-    setSavingNote(true);
-    try {
-      const verse = selection.start;
-      const { ciphertext, iv } = await encryptJson({ text: noteText.trim() }, "note");
-      await api("/v1/annotations", {
-        method: "POST",
-        body: JSON.stringify({
-          translationId,
-          ref: {
-            book: bookId,
-            chapter: chapterNum,
-            verseStart: verse,
-            verseEnd: selection.end,
-          },
-          kind: "note",
-          ciphertext,
-          iv,
-        }),
-      });
-      setNoteMsg("saved");
-      setNoteText("");
-      await refreshNotes({ force: true });
-    } catch {
-      setNoteMsg("failed");
-    } finally {
-      setSavingNote(false);
-    }
-  }
-
   const activeTranslation = translations.find((tr) => tr.id === translationId);
   const peerTranslation = translations.find((tr) => tr.id === secondTranslationId);
   const activeAbbr =
@@ -1691,6 +1650,17 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
       : selection.start === selection.end
         ? `${passageTitle}:${selection.start}`
         : `${passageTitle}:${selection.start}–${selection.end}`;
+
+  const noteRange = location.state?.verseNote as VerseRange | undefined;
+  const noteOpen = !localOnly && !!noteRange;
+  function openNote() {
+    const verse = studyVerses[studyIndex]?.verse;
+    const range = selection ?? (verse ? { start: verse, end: verse } : null);
+    if (!range) return;
+    if (!selection) selectStudy(studyIndex);
+    setDockPanel(null);
+    navigate(location.pathname + location.search, { state: { verseNote: range } });
+  }
 
   const selectionHasHighlight =
     selection != null && highlightIdsInRange(highlightIdByVerse, selection).length > 0;
@@ -2273,9 +2243,9 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
             </button>
             {!localOnly && (<button
               type="button"
-              className={`bible-dock-btn${dockPanel === "note" ? " is-on" : ""}`}
+              className={`bible-dock-btn${noteOpen ? " is-on" : ""}`}
               data-testid="reader-dock-note"
-              onClick={() => setDockPanel("note")}
+              onClick={openNote}
             >
               <Icon name="compose"/>{r("notes")}
             </button>)}
@@ -2302,9 +2272,9 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
           <div className="bible-dock-tools" data-testid="reader-dock-tools">
             {!localOnly && (<button
               type="button"
-              className={`bible-dock-btn${dockPanel === "note" ? " is-on" : ""}`}
+              className={`bible-dock-btn${noteOpen ? " is-on" : ""}`}
               data-testid="reader-dock-note"
-              onClick={() => { if(!selection) selectStudy(studyIndex); toggleDock("note"); }}
+              onClick={openNote}
             >
               {t("reader.note")}
             </button>)}
@@ -2357,35 +2327,19 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
         )}
       </div>
       )}
-      {dockPanel === "note" && (
-        <div className="bible-modal-backdrop" role="presentation" onClick={() => setDockPanel(null)}>
-        <div
-          className="bible-dock-panel bible-dock-panel--modal"
-          data-testid="reader-note-compose"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="bible-modal-close-row">
-            <button type="button" className="bible-text-btn" onClick={() => setDockPanel(null)}>✕</button>
-          </div>
-          <h2>
-            {t("reader.note")}
-            {selectionLabel ? ` · ${selectionLabel}` : ""}
-          </h2>
-          {!selection && <p className="bible-hint">{t("reader.selectHint")}</p>}
-          <textarea
-            rows={2}
-            value={noteText}
-            onChange={(e) => {setNoteText(e.target.value);setNoteMsg(null)}}
-            placeholder={t("reader.note")}
-          />
-          <button type="button" className="bible-text-btn is-on" disabled={!selection || savingNote || !noteText.trim()} onClick={() => void saveNote()}>
-            {t("reader.saveNote")}
-          </button>
-          {noteMsg && <p className="bible-hint">{noteMsg==="failed" ? r("retry") : humanizeStatus(t, noteMsg)}</p>}
-        </div>
-        </div>
+      {noteOpen && noteRange && (
+        <NoteSheet
+          key={[translationId, ref, noteRange.start, noteRange.end].join(".")}
+          id={["verse", translationId, ref, noteRange.start, noteRange.end].join(".")}
+          reference=""
+          title={t("reader.note") + " · " + activeAbbr}
+          label={passageTitle + ":" + noteRange.start + (noteRange.end === noteRange.start ? "" : "–" + noteRange.end)}
+          excerpt={studyVerses.filter(v => v.verse >= noteRange.start && v.verse <= noteRange.end)
+            .map(v => displayVerseText(v.text)).join(" ")}
+          lang={bookNameLocale}
+          onClose={() => navigate(-1)}
+          onSaved={() => void refreshNotes({ force: true })}
+        />
       )}
 
       {dockPanel === "study" && (
@@ -2403,11 +2357,7 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
           notes={decryptedNotes.filter((n) => n.label.startsWith(`${bookId} ${chapterNum}:`))}
           onSelect={selectStudy}
           onClose={() => setDockPanel(null)}
-          onWrite={() => {
-            if (!selection) selectStudy(studyIndex);
-            setNoteMsg(null);
-            setDockPanel("note");
-          }}
+          onWrite={openNote}
           onJump={(book, chapter, verse) => {
             goToPassage(translationId, book, chapter, { verse });
             setDockPanel(null);

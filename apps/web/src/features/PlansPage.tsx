@@ -1,3 +1,4 @@
+import { DraftShelf, useJournal } from "./Notebook";
 import { useOnline } from "../hooks/useOnline";
 import { SectionHeader } from "../components/SectionHeader";
 import { Icon, IconPlus } from "../components/icons";
@@ -5,7 +6,7 @@ import { Journal, DailyCard, Picks, Scenery, type Guide } from "./ReadingCards";
 import { copy, responseFor } from "./reading-copy";
 import { readingPath, readingLabel, passage } from "../lib/reading";
 import { useCallback, useRef, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   calendarMd,
@@ -71,6 +72,10 @@ export function PlansPage() {
   const online = useOnline();
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
+  function openDraft(id: string) {
+    navigate(location.pathname + location.search, { state: { notebook: id } });
+  }
   const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTab] = useState<PlansTab>(searchParams.get("tab") === "done" ? "done" : "mine");
   const [sheet, setSheet] = useState<PlansSheet>("none");
@@ -128,6 +133,8 @@ export function PlansPage() {
   const activeMaterial =
     devotionMaterials.find((m) => m.id === materialId) ?? devotionMaterials[0] ?? null;
   const todayDay = activeSub ? todayDayForSub(activeSub) : null;
+  const planDraftId = "plan." + activeSub?.planId + "." + activeSub?.progressDay;
+  const journal = useJournal(planDraftId, todayDay?.ref ?? "", false, activeSub?.title);
   const response = responseFor(todayDay?.ref, lang);
   const stepGuide = activeMaterial?.steps ?? DEVOTION_STEPS;
   const step =
@@ -595,11 +602,17 @@ export function PlansPage() {
               day: index + 1,
               completed: isSubscriptionComplete(sub),
             });
+            const draftId = "plan." + sub.planId + "." + index;
             return (
               <li key={index} aria-current={index === sub.progressDay ? "step" : undefined}>
                 <small>{t("plans.dayOf", { day: index + 1 })}</small>
                 {href ? <Link to={href}>{readingLabel(day.ref, lang)}</Link> : day.ref}
-                {index < sub.progressDay ? "✓" : index === sub.progressDay ? r("today") : ""}
+                {journal.hasDraft(draftId) ? (
+                  <button type="button" className="schedule-draft" data-testid="schedule-draft"
+                    onClick={() => openDraft(draftId)}>
+                    <Icon name="compose" />{t("chat.draftLabel")}
+                  </button>
+                ) : index < sub.progressDay ? "✓" : index === sub.progressDay ? r("today") : ""}
               </li>
             );
           })}
@@ -661,6 +674,10 @@ export function PlansPage() {
         ))}
       </div>
 
+      {loggedIn && (
+        <DraftShelf plans={subscriptions ?? []} lang={lang}
+          openId={location.state?.notebook} open={openDraft} close={() => navigate(-1)} />
+      )}
       {tab === "mine" && (
         <div className="plans-tab-panel" data-testid="plans-panel-mine" role="tabpanel">
           {online && loggedIn && !subscriptions && !loadError && <p role="status">{r("loading")}</p>}
@@ -769,8 +786,7 @@ export function PlansPage() {
                     {todayDay && (
                       <Journal
                         key={activeSub.planId + "." + activeSub.progressDay}
-                        draftId={"plan." + activeSub.planId + "." + activeSub.progressDay}
-                        reference={todayDay.ref}
+                        journal={journal}
                         lang={lang}
                       />
                     )}
@@ -817,11 +833,28 @@ export function PlansPage() {
                       {t("plans.nextStep")} · {t("devotion." + nextStep(step, stepGuide))}
                       <Icon name="arrow" />
                     </button>
+                  ) : journal.text.trim() ? (
+                    <div className="plan-draft-actions">
+                      {journal.status === "failed" && <p role="alert">{t("draft.retryNote")}</p>}
+                      {journal.failed && <p role="alert">{t("draft.warning")}</p>}
+                      <button type="button" className="btn" data-testid="plans-save-finish"
+                        disabled={busy || journal.busy || !journal.canSave}
+                        onClick={async () => {
+                          if (await journal.save()) await advancePlanDay(activeSub.planId, activeSub.progressDay);
+                        }}>
+                        {t("draft.saveAndFinish")}
+                      </button>
+                      <button type="button" className="btn ghost" data-testid="plans-advance-day"
+                        disabled={busy || journal.busy || journal.failed}
+                        onClick={() => void advancePlanDay(activeSub.planId, activeSub.progressDay)}>
+                        {t("draft.keepFinish")}
+                      </button>
+                    </div>
                   ) : (
                     <button
                       type="button"
                       className="btn"
-                      disabled={busy}
+                      disabled={busy || journal.busy}
                       data-testid="plans-advance-day"
                       onClick={() => void advancePlanDay(activeSub.planId, activeSub.progressDay)}
                     >

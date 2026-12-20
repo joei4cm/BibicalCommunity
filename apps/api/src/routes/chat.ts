@@ -64,6 +64,7 @@ const createConvoSchema = z.object({
 /** Ciphertext courier only: Zod .strict() rejects unknown plaintext body fields. */
 const sendMessageSchema = z
   .object({
+    requestId: z.string().uuid().optional(),
     ratchetHeader: z.string(),
     ciphertext: z.string(),
     contentType: z.enum(["msg", "receipt", "wipe", "control"]).default("msg"),
@@ -406,9 +407,18 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
     body.expiresAt ??
     (convo?.disappearingTtlSec ? Date.now() + convo.disappearingTtlSec * 1000 : undefined);
 
-  const id = createId("msg");
+  // Bound the public message ID to the authenticated sender and thread.
+  // A unique primary key resolves concurrent retries in a single insert.
+  let id: string;
+  if (body.requestId) {
+    const scope = JSON.stringify([c.get("userId"), conversationId, body.requestId]);
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(scope));
+    id = "msg_" + Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+  } else {
+    id = createId("msg");
+  }
   const createdAt = Date.now();
-  await db.insert(schema.messages).values({
+  const inserted = await db.insert(schema.messages).values({
     id,
     conversationId,
     senderDeviceId: c.get("deviceId"),
@@ -417,7 +427,18 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
     contentType: body.contentType,
     createdAt,
     expiresAt,
-  });
+  }).onConflictDoNothing({ target: schema.messages.id }).returning({ id: schema.messages.id });
+  if (!inserted.length) {
+    const [original] = await db.select({
+      id: schema.messages.id,
+      createdAt: schema.messages.createdAt,
+      expiresAt: schema.messages.expiresAt,
+    }).from(schema.messages).where(and(
+      eq(schema.messages.id, id), eq(schema.messages.conversationId, conversationId),
+    )).limit(1);
+    if (!original) return c.json({ error: "message_unavailable" }, 409);
+    return c.json(original);
+  }
   // Delivery is durable in D1. A notification failure must never cause a resend.
   const rooms = c.env.CHAT_UPDATES;
   if (rooms)

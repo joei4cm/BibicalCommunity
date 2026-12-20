@@ -1,6 +1,6 @@
 # 圣言家体验复审 · #214 合并后
 
-基线为 [main 5f93d60](https://github.com/joei4cm/BibicalCommunity/commit/5f93d60)。本文记录复现结果和建议，未修改应用行为。
+基线为 [main 5f93d60](https://github.com/joei4cm/BibicalCommunity/commit/5f93d60)。下文记录修复前的复现结果。修复后的操作见[继续写手记](reading.md#继续写手记)，回归测试见[笔记与计划](../apps/web/scripts/test-notebook.mjs)和[聊天与草稿](../apps/web/scripts/test-draft-continuity.mjs)。
 
 **下一轮先保护正在编辑的文字，再处理重复发送。** [上一轮评估](ux-review-212.md)中的单窗口聊天草稿、当天默想和注册续读已经通过回归。风险集中在几次切换上，包括切换经节、在另一窗口修改、跨过午夜和进入计划下一天。另有一种弱网情况会让收件人看到重复消息。
 
