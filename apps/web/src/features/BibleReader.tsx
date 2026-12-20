@@ -217,11 +217,10 @@ function useVerseGesture(opts: {
     mouse: boolean;
     last: number;
     dragged: boolean;
-    tap: VerseTap;
   } | null>(null);
   const optsRef = useRef(opts);
   optsRef.current = opts;
-  const lastScroll = useRef(-Infinity);
+  const tap = useRef(new VerseTap()).current;
 
   useEffect(() => {
     const scroller = document.querySelector(".app-main") ?? window;
@@ -229,7 +228,7 @@ function useVerseGesture(opts: {
       active.current = null;
     }
     function scroll() {
-      lastScroll.current = performance.now();
+      tap.scroll(performance.now());
       cancel();
     }
     function additionalPointer(e: PointerEvent) {
@@ -238,7 +237,7 @@ function useVerseGesture(opts: {
     function move(e: PointerEvent) {
       const press = active.current;
       if (!press || press.pointerId !== e.pointerId) return;
-      press.tap.move(e.clientX, e.clientY);
+      tap.move(e.clientX, e.clientY);
       if (!press.mouse || !(e.buttons & 1)) return;
       const under = verseFromPoint(e.clientX, e.clientY);
       if (under == null || under === press.last) return;
@@ -250,7 +249,7 @@ function useVerseGesture(opts: {
       const press = active.current;
       if (!press || press.pointerId !== e.pointerId) return;
       cancel();
-      if (!press.dragged && press.tap.finish(e.clientX, e.clientY)) {
+      if (!press.dragged && tap.finish(e.clientX, e.clientY)) {
         optsRef.current.onTapVerse(press.verse);
       }
     }
@@ -269,16 +268,13 @@ function useVerseGesture(opts: {
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("blur", cancel);
     };
-  }, []);
+  }, [tap]);
 
   function onPointerDown(verse: number, e: ReactPointerEvent) {
     if (e.button !== 0 || !e.isPrimary) return;
     const mouse = e.pointerType === "mouse";
-    // Touching a moving page to stop momentum isn't a verse tap.
-    if (!mouse && performance.now() - lastScroll.current < 90) return;
-    const tap = new VerseTap();
-    tap.start(e.clientX, e.clientY);
-    active.current = { pointerId: e.pointerId, verse, mouse, last: verse, dragged: false, tap };
+    tap.start(e.clientX, e.clientY, mouse ? undefined : performance.now());
+    active.current = { pointerId: e.pointerId, verse, mouse, last: verse, dragged: false };
   }
 
   return { onPointerDown };

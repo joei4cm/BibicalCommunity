@@ -148,7 +148,17 @@
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
-.bible-prose .verse-inline.verse-selected {
+.bible-reader .bible-folio .compare-verse {
+  margin-inline: -0.5rem;
+  padding-inline: 0.5rem;
+}
+.bible-reader .compare-verse.verse-selected {
+  outline: none;
+  box-shadow: inset 3px 0 var(--lh-accent);
+  border-radius: 0.4rem;
+}
+.bible-reader .compare-verse.verse-selected:not(.verse-highlighted),
+.bible-prose .verse-inline.verse-selected:not(.verse-highlighted) {
   background: color-mix(in srgb, var(--lh-accent) 18%, transparent);
 }
 .edition-credit {

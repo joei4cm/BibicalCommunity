@@ -4,7 +4,22 @@
 export class VerseTap {
   private origin: { x: number; y: number } | null = null;
 
-  start(x: number, y: number) {
+  private lastScroll = -Infinity;
+  private lastMotion = -Infinity;
+
+  // One scroll event can be an instant jump to a reference. Consecutive
+  // frames indicate motion, when touching the page should only stop it.
+  scroll(now: number) {
+    this.cancel();
+    if (now - this.lastScroll < 90) this.lastMotion = now;
+    this.lastScroll = now;
+  }
+
+  start(x: number, y: number, now = Infinity) {
+    if (now - this.lastMotion < 90) {
+      this.cancel();
+      return;
+    }
     this.origin = { x, y };
   }
 
