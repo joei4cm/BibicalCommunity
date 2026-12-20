@@ -90,19 +90,24 @@ export function isRemoteNewer(remoteTagOrVersion: string, localVersion: string):
   return false;
 }
 
-export function pickAndroidApkAsset(assets: GithubReleaseAsset[]): GithubReleaseAsset | null {
-  const apk = assets.filter((a) => /\.apk$/i.test(a.name));
-  if (apk.length === 0) return null;
-  const preferred =
-    apk.find((a) => /android/i.test(a.name) && /LogosHome/i.test(a.name)) ??
-    apk.find((a) => /android/i.test(a.name)) ??
-    apk[0];
-  return preferred ?? null;
+export function pickAndroidApkAsset(
+  assets: GithubReleaseAsset[],
+  tag: string,
+  page = releasePage,
+): GithubReleaseAsset | null {
+  if (!/^v\d+\.\d+\.\d+$/.test(tag)) return null;
+  const name = `LogosHome-${tag.slice(1)}-android.apk`;
+  return (
+    assets.find(
+      (asset) =>
+        asset.name === name &&
+        asset.size > 0 &&
+        asset.browser_download_url === `${page}/download/${tag}/${name}`,
+    ) ?? null
+  );
 }
 
-export async function fetchLatestGithubRelease(
-  repo = resolveGithubRepo(),
-): Promise<GithubRelease> {
+export async function fetchLatestGithubRelease(repo = resolveGithubRepo()): Promise<GithubRelease> {
   const url = `https://api.github.com/repos/${repo}/releases/latest`;
   const res = await fetch(url, {
     signal: AbortSignal.timeout?.(8000),
@@ -124,9 +129,14 @@ export async function checkApkUpdateFromGithub(opts?: {
   currentVersion?: string;
 }): Promise<ApkUpdateInfo | null> {
   const current = opts?.currentVersion ?? APP_VERSION;
-  const release = await fetchLatestGithubRelease(opts?.repo ?? resolveGithubRepo());
+  const repo = opts?.repo ?? resolveGithubRepo();
+  const release = await fetchLatestGithubRelease(repo);
   if (!isRemoteNewer(release.tag_name, current)) return null;
-  const asset = pickAndroidApkAsset(release.assets ?? []);
+  const asset = pickAndroidApkAsset(
+    release.assets ?? [],
+    release.tag_name,
+    `https://github.com/${repo}/releases`,
+  );
   if (!asset) return null;
   return {
     tag: release.tag_name,

@@ -15,6 +15,8 @@
 
 PR 不会发布 Release，不读取 FCM 配置，也不提交 EAS 任务。正式版本标签 v* 和手动勾选 create_release 的运行会把签名 APK、模拟器包、桌面包、网页资源与校验文件附到 Release。打包任务与推送 main 后的 Cloudflare 部署工作流相互独立。合并前请检查部署环境的数据库迁移、Durable Objects 和[通话服务配置](mobile-calls.md)。
 
+如只发布桌面安装包，在 Package 手动运行中仅勾选 `publish_desktop`，填写与 package.json 一致的新标签，如 `v0.1.26`。该任务只下载桌面产物，核对六个文件并生成校验清单。手机用户使用已部署的网页应用。完整发布仍需配置下文的 Android 签名和 Firebase。不要使用普通构建的临时签名 APK 覆盖正式版。
+
 ## 本地构建
 
 使用 Node 24、仓库指定的 pnpm 和 npm。仓库根目录执行以下命令。设置 VITE_API_BASE 可覆盖内置 Worker 地址，GitHub Actions 使用同名仓库变量。打包时去掉 PWA 更新脚本和阻塞启动的外部字体请求。
@@ -33,7 +35,7 @@ VITE_PACKAGED=1 pnpm --filter @logoshome/web build
 
 ## 安装验证与签名
 
-Package 在 Android 35 模拟器安装 APK 并检查 WebView，Windows 执行静默安装，macOS 挂载 DMG，Linux 启动 Electron 并刷新登录页。iOS 模拟器包仅用于 Xcode。iPhone 可在 Safari 打开网页版，使用分享菜单中的“添加到主屏幕”。
+Package 在 Android 35 模拟器安装 APK 并检查 WebView，Windows 执行静默安装，macOS 挂载 DMG，Linux 分别从 DEB 和 AppImage 提取并启动客户端，验证离线读经与登录页刷新。iOS 模拟器包仅用于 Xcode。iPhone 可在 Safari 打开网页版，使用分享菜单中的“添加到主屏幕”。
 
 Android 正式分发时，在 GitHub Actions Secrets 中配置 ANDROID_KEYSTORE_BASE64、ANDROID_KEY_ALIAS、ANDROID_STORE_PASSWORD。密钥密码不同时另设 ANDROID_KEY_PASSWORD。只在版本标签或主分支的发布任务使用，私钥和密码需在仓库外安全备份。普通验证构建可回退到一次性签名。发布标签和勾选 create_release 时必须配置固定签名和 FCM_ANDROID_CONFIG，签名后检查 APK 内是否存在 Firebase 资源。旧版如果使用了临时密钥，新签名无法直接覆盖安装。升级前请先备份本机数据和密钥，避免丢失加密消息。
 

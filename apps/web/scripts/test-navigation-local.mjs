@@ -45,10 +45,11 @@ try {
     const id = (name) => p.getByTestId(name);
     if (width === 320) {
       let calls = 0;
-      const path = "https://github.com/joei4cm/BibicalCommunity/releases/download/v1/";
+      const path = "https://github.com/joei4cm/BibicalCommunity/releases/download/v1.0.0/";
       await p.route("https://api.github.com/**", (route) => {
         calls++;
         const assets = [
+          "android-debug.apk",
           "android.apk",
           "win-x64-setup.exe",
           "win-x64-portable.exe",
@@ -56,21 +57,30 @@ try {
           "mac-arm64.dmg",
           "linux-amd64.deb",
         ].map((suffix) => ({
-          name: "LogosHome-1-" + suffix,
+          name: "LogosHome-1.0.0-" + suffix,
           size: 100,
-          browser_download_url: path + "LogosHome-1-" + suffix,
+          browser_download_url: path + "LogosHome-1.0.0-" + suffix,
         }));
-        return route.fulfill({ json: { tag_name: "v1", assets } });
+        return route.fulfill({ json: { tag_name: "v1.0.0", assets } });
       });
       await p.goto(url);
       const install = p.locator(".install-links");
       await install.waitFor();
       assert.equal(calls, 0);
+      await p.evaluate(() => {
+        const event = Object.assign(new Event("beforeinstallprompt"), {
+          async prompt() { document.body.dataset.prompted = "yes"; },
+        });
+        window.dispatchEvent(event);
+      });
       await install.locator("summary").click();
+      await id("install-web").click();
+      assert.equal(await p.locator("body").getAttribute("data-prompted"), "yes");
+      assert.equal(await id("install-web").count(), 0);
       await install.locator("div a").first().waitFor();
       const hrefs = await install.locator("div a").evaluateAll((list) => list.map((el) => el.href));
       assert.equal(hrefs.length, 4);
-      assert.ok(hrefs.every((href) => href.startsWith(path) && !/portable|simulator/.test(href)));
+      assert.ok(hrefs.every((href) => href.startsWith(path) && !/debug|portable|simulator/.test(href)));
       assert.equal(calls, 1);
     }
     await p.goto(url + "/app/me");

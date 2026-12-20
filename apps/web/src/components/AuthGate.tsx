@@ -25,6 +25,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, []);
 
   if (!token) {
+    // The standalone manifest starts at /app/. Keep private deep links gated.
+    if (!expired && location.pathname === "/app/" && !location.search && !location.hash) {
+      return <Navigate to="/app/read" replace />;
+    }
     // Keep query (?verse=) so post-login deep links still land on the verse.
     const from = `${location.pathname}${location.search}`;
     return (

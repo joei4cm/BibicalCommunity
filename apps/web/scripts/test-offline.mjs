@@ -53,6 +53,12 @@ try {
   const id = (name) => page.getByTestId(name);
   const tap = (name) => id(name).tap();
   const verse = (n) => page.locator('.verse-inline[data-verse="' + n + '"]');
+  if (!packaged) {
+    await page.goto(origin + "app/");
+    await verse(51).waitFor({ state: "attached" });
+    await page.goto(origin + "app/chat");
+    await id("login-page").waitFor();
+  }
   await page.goto(origin);
   await tap("landing-cta");
   await verse(51).waitFor({ state: "attached" });

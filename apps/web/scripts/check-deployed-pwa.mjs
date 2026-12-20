@@ -20,8 +20,13 @@ try {
   }
   await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active);
   await page.goto(new URL(app.start_url, url).href);
+  await page.locator('.verse-inline[data-verse="51"]').waitFor({ state: "attached" });
+  await page.context().setOffline(true);
+  await page.goto(new URL(app.start_url, url).href);
+  await page.locator('.verse-inline[data-verse="51"]').waitFor({ state: "attached" });
+  await page.goto(new URL("/app/chat", url).href);
   await page.getByTestId("login-page").waitFor();
-  console.log("Standalone start, public manifest, icons, service worker and login verified.");
+  console.log("Standalone reader, offline restart, protected route, manifest and icons verified.");
 } finally {
   await browser.close();
 }
