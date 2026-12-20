@@ -122,3 +122,22 @@ test("an old screen cannot remove new input when its receipt arrives late", asyn
   assert.equal(reopened.read().text, "下次见");
   assert.equal(reopened.read().pending, undefined);
 });
+
+test("a refused group audience restores editable text and never overwrites a newer draft", async () => {
+  const { start } = fixture();
+  const store = await start();
+  await store.edit("小组分享");
+  const attempt = store.begin()!;
+  const requestId = await attempt.prepare(wire);
+  await store.edit("新的草稿");
+  await store.rejectAudience(requestId);
+  assert.equal(store.read().text, "新的草稿");
+  assert.equal(store.read().pending?.text, "小组分享");
+  await store.edit("");
+  await store.rejectAudience(requestId);
+  attempt.finish();
+  const restored = (await start()).read();
+  assert.equal(restored.text, "小组分享");
+  assert.equal(restored.pending, undefined);
+  assert.notEqual(restored.revision, requestId);
+});

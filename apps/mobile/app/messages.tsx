@@ -1,6 +1,7 @@
 import InCallManager from "react-native-incall-manager";
 import { toggleCallPush } from "../src/call-alerts";
-import { CallLink } from "@logoshome/shared";
+import { GroupMembers } from "../src/GroupMembers";
+import { CallLink, type GroupInfo } from "@logoshome/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppState,
@@ -38,7 +39,8 @@ type Conversation = {
   id: string;
   kind: string;
   title: string | null;
-  peers?: { nickname?: string | null; uid?: string | null }[];
+  group?: GroupInfo;
+  peers?: { userId: string; nickname?: string | null; uid?: string | null }[];
   disappearingTtlSec: number | null;
   peerUserIds?: string[];
   subscriberCount?: number;
@@ -192,6 +194,18 @@ export default function MessagesScreen() {
   }
 
   const selected = conversations.find((c) => c.id === selectedId) ?? null;
+  const groupRevision = useRef(selected?.group?.revision);
+  groupRevision.current = selected?.group?.revision;
+  const mutedUntil = selected?.group?.members.find(m => m.userId === selfUserId)?.mutedUntil ?? 0;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const delay = mutedUntil - Date.now();
+    if (delay <= 0) return;
+    const timer = setTimeout(() => tick(v => v + 1), delay + 50);
+    return () => clearTimeout(timer);
+  }, [mutedUntil]);
+  const muted = mutedUntil > Date.now();
+  const alone = selected?.group?.members.length === 1;
   const isChannel = selected?.kind === "channel";
   const readOnly = isChannel && selected.membership.role !== "owner";
   const { store: composer, snapshot: draft } = useChatDraft(
@@ -228,6 +242,8 @@ export default function MessagesScreen() {
       return;
     }
     const res = await api<{ conversations: Conversation[] }>("/v1/chat/conversations");
+    if (groupRevision.current && !res.conversations.some(c => c.id === activeId.current))
+      setSelectedId(null);
     setConversations(
       res.conversations.filter((c) => (showArchived ? c.membership.archived : !c.membership.archived)),
     );
@@ -240,11 +256,20 @@ export default function MessagesScreen() {
       const after = known.length > 0 ? known.reduce((max, m) => Math.max(max, m.createdAt), 0) : 0;
       const qs = after > 0 ? `?after=${after}&limit=100` : mode === "full" ? "?limit=50" : "?limit=100";
       const res = await api<{
+        groupRevision?: string;
         messages: ChatMessage[];
         peerLastReadAt?: number | null;
         subscriberCount?: number;
-      }>(`/v1/chat/conversations/${conversationId}/messages${qs}`);
+      }>(`/v1/chat/conversations/${conversationId}/messages${qs}`).catch(e => {
+        if (e instanceof Error && e.message === "forbidden" && activeId.current === conversationId) {
+          setSelectedId(null);
+          void refresh().catch(() => {});
+        }
+        throw e;
+      });
       if (activeId.current !== conversationId) return;
+      if (res.groupRevision !== undefined && res.groupRevision !== groupRevision.current)
+        void refresh().catch(() => {});
       setConversations(prev => {
         const row = prev.find(c => c.id === conversationId);
         const count = row?.kind === "channel" ? res.subscriberCount : undefined;
@@ -310,7 +335,7 @@ export default function MessagesScreen() {
         return after > 0 ? { ...prev, ...decoded } : decoded;
       });
     },
-    [peer, selfUserId],
+    [peer, selfUserId, refresh, selected?.membership.id],
   );
 
   useEffect(() => {
@@ -473,7 +498,7 @@ export default function MessagesScreen() {
   async function send(envelope?: string, retry = false) {
     const session = getToken();
     const server = getApiBase();
-    if (readOnly || !selected || !selectedId || !session || !selfUserId) return false;
+    if (readOnly || muted || alone || !selected || !selectedId || !session || !selfUserId) return false;
     const attempt = envelope ? undefined : composer?.begin(retry);
     if (!envelope && !attempt) return false;
     const conversationId = selectedId;
@@ -483,6 +508,7 @@ export default function MessagesScreen() {
       ? Date.now() + selected.disappearingTtlSec * 1000
       : undefined;
     const tempId = `temp_${Date.now().toString(36)}`;
+    let requestId: string | undefined;
     let painted = false;
     try {
       let ratchetHeader: string;
@@ -514,7 +540,7 @@ export default function MessagesScreen() {
       }
 
       if (getToken() !== session || getApiBase() !== server) throw new Error("send_cancelled");
-      const requestId = await attempt?.prepare({ ratchetHeader, ciphertext, mode, expiresAt });
+      requestId = await attempt?.prepare({ ratchetHeader, ciphertext, mode, expiresAt });
       if (getToken() !== session || getApiBase() !== server) throw new Error("send_cancelled");
       const createdAt = Date.now();
       const optimistic: ChatMessage = {
@@ -564,7 +590,13 @@ export default function MessagesScreen() {
       void loadMessages(conversationId, "incremental").catch(() => {});
       return true;
     } catch (e) {
+      const changed = e instanceof Error && (e.message === "group_changed" || e.message === "group_muted");
+      if (changed && requestId) await composer?.rejectAudience(requestId);
       if (activeId.current !== conversationId) return false;
+      if (changed) {
+        void refresh().catch(() => {});
+        Alert.alert(t(locale, "group.changed"));
+      }
       if (painted) {
         setMessages((prev) => {
           const next = prev.filter((m) => m.id !== tempId);
@@ -577,7 +609,7 @@ export default function MessagesScreen() {
           return next;
         });
       }
-      if (!composer?.read().pending || envelope) setNote(e instanceof Error ? e.message : "error");
+      if (!changed && (!composer?.read().pending || envelope)) setNote(e instanceof Error ? e.message : "error");
       return false;
     } finally {
       attempt?.finish();
@@ -1123,6 +1155,11 @@ export default function MessagesScreen() {
               </View>
             </View>
           </Modal>
+          {selected.group && selfUserId && (
+            <GroupMembers key={selected.membership.id} id={selected.id} group={selected.group}
+              peers={selected.peers ?? []} self={selfUserId} refresh={refresh}
+              leave={() => setSelectedId(null)} />
+          )}
           <View style={styles.ttlRow}>
             {selected?.kind === "dm" &&
               [false, true].map((useVideo) => (
@@ -1225,7 +1262,9 @@ export default function MessagesScreen() {
               </View>
             );
           })}
-          {readOnly ? <>
+          {muted ? <Text style={styles.muted}>
+            {t(locale, "group.until")} {new Date(mutedUntil).toLocaleString(locale)}
+          </Text> : alone ? <Text style={styles.muted}>{t(locale, "group.empty")}</Text> : readOnly ? <>
             <Text style={styles.muted}>{t(locale, "channel.reading")}</Text>
             <Pressable style={styles.btnGhost} onPress={() => Alert.alert(t(locale, "channel.leave"), t(locale, "channel.confirm"), [
               { text: t(locale, "landing.close"), style: "cancel" },

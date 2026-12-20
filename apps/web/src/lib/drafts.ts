@@ -251,10 +251,19 @@ function createStore(account: string, kind: Kind) {
         await persist(name, draft, true);
         if (!current()) throw new Error("unauthorized");
       },
-      finish(success: boolean) {
+      finish(success: boolean, staleAudience = false) {
         sending.delete(id);
         if (success) retire(name);
-        else if (!snapshot.entries[id]) selected.set(id, revision);
+        else {
+          // The server definitively rejected this recipient set. Preserve the
+          // draft and let the user review the new roster before sending again.
+          if (staleAudience && rows.has(name)) {
+            const draft = { ...sent, envelope: undefined };
+            rows.set(name, { id, draft });
+            void persist(name, draft);
+          }
+          if (!snapshot.entries[id]) selected.set(id, revision);
+        }
         publish();
       },
     };
