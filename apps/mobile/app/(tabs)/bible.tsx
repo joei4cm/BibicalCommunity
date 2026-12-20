@@ -26,6 +26,7 @@ import {
 import { t, VerseTap } from "@logoshome/shared";
 import { api, getApiBase, getToken, hydrateToken } from "../../src/api";
 import { bibleLocalDb, installDownloadedPack, readLocalChapter } from "../../src/bible-local-db";
+import { PaperLayer, PaperSettings, useReaderPattern } from "../../src/ReaderPaper";
 import { StudySheet } from "../../src/StudySheet";
 import { useLocale } from "../../src/locale";
 import { decryptJson, encryptJson } from "../../src/note-crypto";
@@ -129,6 +130,7 @@ export default function BibleScreen() {
   );
   const [downloadingTid, setDownloadingTid] = useState<string | null>(null);
   const corpusCatalog = useMemo(() => listDownloadableCorpusCatalog(), []);
+  const paper = useReaderPattern();
   const skinPalette = readerSkinPalette(readerSkin);
 
   const refreshInstalledCorpus = useCallback(async () => {
@@ -476,7 +478,8 @@ export default function BibleScreen() {
     setSelectedVerse(null);
   }
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { backgroundColor: skinPalette.readerBg }]}>
+      <PaperLayer pattern={paper.pattern} night={readerSkin === "ink"} />
       <View style={styles.toolbar}>
         <Pressable
           accessibilityRole="button"
@@ -768,6 +771,11 @@ export default function BibleScreen() {
                   </Pressable>
                 ))}
               </View>
+              <PaperSettings
+                {...paper}
+                night={readerSkin === "ink"}
+                backgroundColor={skinPalette.readerBg}
+              />
               <Text style={styles.label}>
                 {t(locale, "reader.lineHeight")}: {lineHeight.toFixed(2)}
               </Text>
@@ -795,7 +803,7 @@ export default function BibleScreen() {
       )}
       <ScrollView
         ref={scroll}
-        style={{ flex: 1, backgroundColor: skinPalette.readerBg }}
+        style={{ flex: 1 }}
         contentContainerStyle={styles.content}
         onScrollBeginDrag={() => tap.cancel()}
         onMomentumScrollBegin={() => tap.cancel()}
@@ -820,7 +828,7 @@ export default function BibleScreen() {
           </View>
         ) : (
           <View
-            style={[styles.proseBlock, { backgroundColor: skinPalette.readerBg }]}
+            style={styles.proseBlock}
             testID="reader-prose"
             onTouchStart={({ nativeEvent: e }) => {
               if (e.touches.length === 1) tap.start(e.pageX, e.pageY, Date.now());

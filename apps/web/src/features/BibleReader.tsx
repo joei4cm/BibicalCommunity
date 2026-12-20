@@ -1,6 +1,7 @@
 import { VerseTap } from "@logoshome/shared";
 import { useOnline } from "../hooks/useOnline";
 import { Icon, IconSearch, IconMore, IconChevronLeft } from "../components/icons";
+import { PaperLayer, ReaderPaper, useReaderPattern } from "./ReaderPaper";
 import { StudySheet } from "./StudySheet";
 import { copy } from "./reading-copy";
 import { fallbackChapter, findVerses, localText, passage, readingLabel, type ScriptureHit } from "../lib/reading";
@@ -508,6 +509,7 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
   const [appTheme, setAppTheme] = useState(() =>
     typeof localStorage !== "undefined" ? localStorage.getItem("lh.theme") ?? "day" : "day",
   );
+  const paper = useReaderPattern();
   const skinsEnabled = appThemeAllowsReaderSkins(appTheme);
   const [dockPanel, setDockPanel] = useState<DockPanel>(null);
   const [dockCollapsed, setDockCollapsed] = useState(() => {
@@ -776,6 +778,10 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
   const [pickerChapter, setPickerChapter] = useState(routeChapter);
   const folioRef = useRef<HTMLDivElement | null>(null);
   const [layoutOpen, setLayoutOpen] = useState(false);
+  function closeLayout() {
+    setLayoutOpen(false);
+    if (dockPanel === "settings") setDockPanel(null);
+  }
   const [copyFlash, setCopyFlash] = useState<string | null>(null);
   const [focusVerse, setFocusVerse] = useState<number | null>(null);
   const [installedByTid, setInstalledByTid] = useState<
@@ -1807,6 +1813,9 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
 
   return (
     <section className="bible-reader" data-testid="bible-reader">
+      {appTheme !== "highContrast" && (
+        <PaperLayer pattern={paper.pattern} night={appTheme === "night"} />
+      )}
       <header className="bible-reader-topbar">
         <div className="chapter-progress" ref={progressRef}/>
         <div className="bible-reader-topbar-main">
@@ -2103,10 +2112,8 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
         <div
           className="bible-modal-backdrop"
           role="presentation"
-          onClick={() => {
-            setLayoutOpen(false);
-            if (dockPanel === "settings") setDockPanel(null);
-          }}
+          onClick={closeLayout}
+          onKeyDown={(e) => { if (e.key === "Escape") closeLayout(); }}
         >
         <div
           className="bible-settings-sheet bible-modal-sheet"
@@ -2116,6 +2123,20 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
           aria-label={t("reader.layout")}
           onClick={(e) => e.stopPropagation()}
         >
+          <div className="reader-paper-heading">
+            <h2>{t("reader.settings")}</h2>
+            <button
+              autoFocus
+              type="button"
+              data-testid="reader-layout-done"
+              onClick={() => {
+                closeLayout();
+                setDockCollapsed(true);
+              }}
+            >
+              {t("reader.pattern.done")}
+            </button>
+          </div>
           <div className="bible-settings-row">
             <span>{t("reader.colorTheme")}</span>
             {skinsEnabled ? (
@@ -2125,6 +2146,8 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
                     key={id}
                     type="button"
                     className={`bible-text-btn${readerSkin === id ? " is-on" : ""}`}
+                    aria-pressed={readerSkin === id}
+                    data-testid={"reader-skin-" + id}
                     onClick={() => setReaderSkin(id)}
                   >
                     {t(`reader.skin.${id}`)}
@@ -2137,6 +2160,12 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
               </p>
             )}
           </div>
+          {appTheme === "highContrast" ? (
+            <p className="bible-hint">{t("reader.pattern.contrast")}</p>
+          ) : (
+            <ReaderPaper {...paper} night={appTheme === "night"} font={readerFont}
+              sample={studyVerses[studyIndex]?.text || passageTitle} />
+          )}
           <div className="bible-settings-row bible-settings-row--stack">
             <span>{t("reader.fontFamily")}</span>
             {(
