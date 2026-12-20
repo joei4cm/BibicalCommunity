@@ -1,8 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { BOOK_LIST, STUDY_GUIDES, relatedReadings, sanitizeCorpusVerses } from "@logoshome/bible";
+import {
+  BOOK_LIST,
+  CHAPTER_GUIDES_ZH,
+  bundledCommentaryLanguage,
+  STUDY_GUIDES,
+  relatedReadings,
+  sanitizeCorpusVerses,
+} from "@logoshome/bible";
 import counts from "./cuvs-counts.json";
 import { findVerses, passage, readingLabel, readingPath } from "./reading.ts";
 import { guidedPlans, dailyReading, responseFor } from "../features/reading-copy.ts";
@@ -110,4 +117,20 @@ it("keeps every themed study passage within the bundled edition", () => {
   for (const guide of STUDY_GUIDES) {
     for (const ref of guide.refs) assert.ok(passage(ref)?.verseStart, ref);
   }
+});
+
+it("distinguishes original chapter guides from English, mixed and translated MHCC entries", () => {
+  const root = new URL("../../public/study/mhcc-zh/", import.meta.url);
+  const keys: string[] = [];
+  const counts = { en: 0, zh: 0, mixed: 0 };
+  for (const file of readdirSync(root, { recursive: true })) {
+    if (!file.endsWith(".json")) continue;
+    const chapter = JSON.parse(readFileSync(new URL(file.replaceAll("\\", "/"), root), "utf8"));
+    const key = BOOK_LIST[chapter.book - 1]!.id + "." + chapter.chapter;
+    keys.push(key);
+    assert.ok(passage(key));
+    for (const entry of chapter.entries) counts[bundledCommentaryLanguage(entry.text)]++;
+  }
+  assert.deepEqual(keys.sort(), Object.keys(CHAPTER_GUIDES_ZH).sort());
+  assert.deepEqual(counts, { en: 143, zh: 78, mixed: 7 });
 });

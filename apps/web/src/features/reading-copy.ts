@@ -53,7 +53,6 @@ const labels = {
   moreSites: ["其他参考网站", "More resources", "その他の資料"],
   previousVerse: ["上一节", "Previous verse", "前の節"],
   nextVerse: ["下一节", "Next verse", "次の節"],
-  translated: ["机器翻译", "Machine translation", "機械翻訳"],
   completeDaily: ["完成今日灵修", "Finish reflection", "今日の黙想を完了"],
   observe: ["联系上下文", "Read in context", "前後の文脈"],
   observeBody: [

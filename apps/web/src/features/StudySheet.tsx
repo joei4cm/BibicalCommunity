@@ -5,6 +5,8 @@ import {
   STUDY_COMMENTARIES,
   STUDY_SITES,
   STUDY_GUIDES,
+  CHAPTER_GUIDES_ZH,
+  bundledCommentaryLanguage,
   guideForVerse,
   studySections,
   weDevoteReference,
@@ -69,6 +71,7 @@ export function StudySheet(props: StudyProps) {
   const verse = current?.verse ?? 1;
   const sections = useMemo(() => studySections(book, chapter, verses), [book, chapter, verses]);
   const section = sections.find((row) => verse >= row.start && verse <= row.end);
+  const prompt = lang === "zh" ? CHAPTER_GUIDES_ZH[book + "." + chapter] : undefined;
   const relatedGuide = guideForVerse([book, chapter, verse].join("."));
   const location = { book, chapter, verse, lang, onJump: props.onJump };
   const reference = props.title + ":" + formatVerseNumLabel(verse, current?.verseEnd);
@@ -242,6 +245,15 @@ export function StudySheet(props: StudyProps) {
                     {t("reader.study.topics")} · {relatedGuide.topic[lang]} <IconChevronRight />
                   </button>
                 )}
+                {prompt && (
+                  <aside className="study-question study-intro" data-testid="study-intro">
+                    <strong>
+                      <Icon name="leaf" />
+                      本章导读 · 圣言家
+                    </strong>
+                    <p>{prompt}</p>
+                  </aside>
+                )}
                 <Commentary
                   {...location}
                   key={source}
@@ -251,19 +263,25 @@ export function StudySheet(props: StudyProps) {
                   remote={online && !localOnly}
                   setSource={setSource}
                 />
-                <div className="study-question">
-                  <strong>
-                    <Icon name="leaf" />
-                    {r("observe")}
-                  </strong>
-                  <p>{r("observeBody")}</p>
-                  {!localOnly && (
-                    <button type="button" onClick={props.onWrite}>
-                      <Icon name="compose" />
-                      {r("journal")}
-                    </button>
-                  )}
-                </div>
+                {(!prompt || !localOnly) && (
+                  <div className="study-question">
+                    {!prompt && (
+                      <>
+                        <strong>
+                          <Icon name="leaf" />
+                          {r("observe")}
+                        </strong>
+                        <p>{r("observeBody")}</p>
+                      </>
+                    )}
+                    {!localOnly && (
+                      <button type="button" onClick={props.onWrite}>
+                        <Icon name="compose" />
+                        {r("journal")}
+                      </button>
+                    )}
+                  </div>
+                )}
                 {!localOnly && props.notes.length > 0 && (
                   <details>
                     <summary>
@@ -442,6 +460,7 @@ function Commentary({
             chapter +
             (entry.verse ? "." + entry.verse + (end && end > entry.verse ? "-" + end : "") : "");
           const paragraphs = entry.text
+            .replace(/^\s*\*\s*Verses?\s+[\d–—-]+\s*\*\s*/i, "")
             .replace(/^\s*\*第\s*[\d–—-]+节\*\s*/, "")
             .trim()
             .split(/\n+/);
@@ -449,7 +468,9 @@ function Commentary({
             <article key={i} className="study-entry">
               <div className="study-meta">
                 <b>{readingLabel(ref, lang)}</b>
-                {local && <small>{r("translated")}</small>}
+                {local && (
+                  <small>{t("reader.mhcc." + bundledCommentaryLanguage(entry.text))}</small>
+                )}
               </div>
               {paragraphs.map((p, j) => (
                 <p className="bible-study-body" key={j}>

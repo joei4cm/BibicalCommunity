@@ -12,6 +12,8 @@ import {
 } from "react-native";
 import {
   STUDY_GUIDES,
+  CHAPTER_GUIDES_ZH,
+  bundledCommentaryLanguage,
   guideForVerse,
   studySections,
   formatVerseNumLabel,
@@ -75,6 +77,7 @@ export function StudySheet(props: Props) {
   const sections = studySections(book, chapter, verses);
   const section = sections.find((row) => row.start <= verse && row.end >= verse);
   const [outline, setOutline] = useState(false);
+  const prompt = lang === "zh" ? CHAPTER_GUIDES_ZH[book + "." + chapter] : undefined;
   const relatedGuide = guideForVerse(ref);
   const [choice, setChoice] = useState<{ ref: string; index: number }>();
   const guide =
@@ -110,7 +113,10 @@ export function StudySheet(props: Props) {
         );
         if (!data) return [];
         return entriesForVerse(data, verse).map((entry) => ({
-          label: t(locale, "reader.mhccCredit"),
+          label:
+            t(locale, "reader.mhccCredit") +
+            " · " +
+            t(locale, "reader.mhcc." + bundledCommentaryLanguage(entry.text)),
           text: entry.text.replace(/\*([^*\n]+)\*/g, "$1 "),
         }));
       }
@@ -296,6 +302,14 @@ export function StudySheet(props: Props) {
             </>
           )}
           {tab === "library" && <Text style={s.caption}>{t(locale, "reader.outsideStudy")}</Text>}
+          {tab === "studyTabCommentary" && prompt && (
+            <View style={s.row}>
+              <Text style={s.emphasis}>本章导读 · 圣言家</Text>
+              <Text selectable style={s.body}>
+                {prompt}
+              </Text>
+            </View>
+          )}
           {failed ? (
             <Pressable style={s.button} onPress={() => setRetry((n) => n + 1)}>
               <Text>
