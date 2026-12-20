@@ -26,6 +26,7 @@ type Props = {
 export function GroupMembers({ id, title, group, self, peers, close, refresh, leave }: Props) {
   const { t, i18n } = useTranslation();
   const ref = useRef<HTMLDialogElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "team" | "restricted">("all");
   const [selected, setSelected] = useState("");
@@ -81,6 +82,10 @@ export function GroupMembers({ id, title, group, self, peers, close, refresh, le
       window.clearInterval(timer);
     };
   }, []);
+  // Moving between views removes the previously focused action from the DOM.
+  useEffect(() => {
+    backButton.current?.focus({ preventScroll: true });
+  }, [!!friends, !!pending]);
   useEffect(() => {
     if (!success) return;
     const timer = window.setTimeout(() => setSuccess(""), 2600);
@@ -171,6 +176,7 @@ export function GroupMembers({ id, title, group, self, peers, close, refresh, le
             className="gm-icon"
             type="button"
             aria-label={t(friends || pending ? "group.cancel" : "landing.close")}
+            ref={backButton}
             data-testid="group-close"
             onClick={back}
           >

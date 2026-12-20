@@ -77,6 +77,16 @@ try {
   await tap(a, "group-filter-team");
   assert.equal(await id(a, "group-member").count(), 2);
   await tap(a, "group-filter-all");
+  // Esc in a confirmation must never close the conversation behind the dialog.
+  await member(a, "小溪").locator(".gm-person").tap();
+  await tap(a, "group-transfer");
+  await id(a, "group-confirm").waitFor();
+  await a.keyboard.press("Escape");
+  await id(a, "group-search").waitFor();
+  await a.keyboard.press("Escape");
+  await id(a, "group-sheet").waitFor({state: "detached"});
+  await id(a, "chat-composer").waitFor();
+  await tap(a, "group-open");
   await open(c);
   const ready = c.waitForResponse((r) => r.url().endsWith("/v1/keys/bundle") && r.ok());
   await id(c, "chat-upload-keys-confirm").click();

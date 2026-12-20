@@ -1726,7 +1726,7 @@ export function ChatPanel({
     return () => clearTimeout(timer);
   }, [flash]);
   useEffect(() => {
-    if (!selectedId || sheet !== "none" || actions || openRow) return;
+    if (!selectedId || membersOpen || sheet !== "none" || actions || openRow) return;
     const menu = document.querySelector<HTMLDetailsElement>(".im-thread .im-more");
     function dismiss(e: PointerEvent) {
       if (menu?.open && !menu.contains(e.target as Node)) menu.open = false;
@@ -1752,7 +1752,7 @@ export function ChatPanel({
       window.removeEventListener("keydown", key);
       window.removeEventListener("pointerdown", dismiss);
     };
-  }, [selectedId, sheet, actions, searchOpen, emojiOpen, replyId, openRow]);
+  }, [selectedId, membersOpen, sheet, actions, searchOpen, emojiOpen, replyId, openRow]);
 
   // Typing and toggling menus should not rebuild the whole message history.
   const dmPeerBlocked =

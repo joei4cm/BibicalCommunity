@@ -26,6 +26,13 @@ button.im-thread-peer {
   border-radius: 24px;
   box-shadow: 0 20px 90px #0b262c3d;
 }
+[data-theme="night"] .group-sheet {
+  --lh-danger: #ff9990;
+}
+.group-sheet button:focus-visible {
+  outline: 2px solid var(--lh-accent);
+  outline-offset: -2px;
+}
 .group-sheet::backdrop {
   background: #071f285c;
   backdrop-filter: blur(4px);
