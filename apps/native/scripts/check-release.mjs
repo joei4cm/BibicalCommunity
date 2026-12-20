@@ -72,6 +72,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     result.errors.push("Synchronize all client versions before packaging.");
   if (process.env.GITHUB_EVENT_NAME !== "pull_request" && process.env.GITHUB_STEP_SUMMARY)
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, result.report);
+  if (process.env.GITHUB_EVENT_NAME === "push" && process.env.GITHUB_REF === "refs/heads/main") {
+    for (const line of result.report.split("\n")) {
+      if (line.includes(" · Missing ")) console.log("::notice::" + line.slice(2));
+    }
+  }
   if (result.errors.length) {
     for (const error of result.errors) console.error("::error::" + error);
     process.exitCode = 1;

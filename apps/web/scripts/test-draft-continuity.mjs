@@ -61,7 +61,15 @@ async function session(p) {
   );
 }
 async function journal(p, other) {
-  const tap = (n) => id(p, n).tap();
+  const tap = async (n) => {
+    if (n === "daily-toggle") {
+      // The plans loading indicator above the card disappears asynchronously.
+      // Wait for the final layout so the touch lands on the intended control.
+      await id(p, n).waitFor();
+      await id(p, "plans-panel-mine").locator(":scope > p[role=status]").waitFor({ state: "hidden" });
+    }
+    await id(p, n).tap();
+  };
   const text = "求你让我留意身边需要帮助的人。";
   const field = p.locator(".daily-response textarea");
   await tap("daily-toggle");
@@ -148,6 +156,30 @@ async function chat() {
   assert.equal(await composer.inputValue(), text);
   await shot(a, "reply");
   const messages = "**/v1/chat/conversations/*/messages";
+  // No POST until an encrypted retry can survive a reload.
+  let attempted = 0;
+  await a.route(messages, (r) => {
+    if (r.request().method() === "POST") attempted++;
+    return r.abort("failed");
+  });
+  await a.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      if (k.startsWith("lh.drafts.") && k.includes(".chat.")) {
+        throw new DOMException("full", "QuotaExceededError");
+      }
+      return write.call(this, k, v);
+    };
+    window.restoreSpace = () => { Storage.prototype.setItem = write; };
+  });
+  await a.locator(".im-send").click();
+  await id(a, "chat-retry").waitFor();
+  assert.equal(attempted, 0);
+  assert.equal(await composer.inputValue(), text);
+  await a.evaluate(() => window.restoreSpace());
+  await a.unroute(messages);
+  console.log("Full storage blocked the POST without losing the reply");
+
   await a.route(messages, (r) =>
     r.request().method() === "POST" ? r.abort("failed") : r.continue(),
   );

@@ -19,6 +19,7 @@ import {
 } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useChatDraft } from "../src/use-chat-draft";
 import { PlayVoice, RecordVoice } from "../src/VoiceMessage";
 import { messageReceiptState, t, parseChatPayload, formatCallDuration } from "@logoshome/shared";
 import { api, getApiBase, getToken, hydrateToken } from "../src/api";
@@ -83,12 +84,6 @@ export default function MessagesScreen() {
   const [joining, setJoining] = useState(false);
   const [title, setTitle] = useState("");
   const [memberIds, setMemberIds] = useState<string[]>([]);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const draft = selectedId ? drafts[selectedId] ?? "" : "";
-  function setDraft(value: string | ((text: string) => string)) {
-    if (!selectedId) return;
-    setDrafts(prev => ({ ...prev, [selectedId]: typeof value === "string" ? value : value(prev[selectedId] ?? "") }));
-  }
   const [composerHeight, setComposerHeight] = useState(40);
   const [note, setNote] = useState<string | null>(null);
   const [route, setRoute] = useState<"speaker" | "earpiece" | "external">("earpiece");
@@ -199,6 +194,21 @@ export default function MessagesScreen() {
   const selected = conversations.find((c) => c.id === selectedId) ?? null;
   const isChannel = selected?.kind === "channel";
   const readOnly = isChannel && selected.membership.role !== "owner";
+  const { store: composer, snapshot: draft } = useChatDraft(
+    getApiBase(), selfUserId, readOnly ? null : selected?.id ?? null,
+  );
+  // Only a non-optimistic row from this sender can acknowledge an outstanding post.
+  useEffect(() => {
+    const post = draft.pending;
+    if (!post || !composer || draft.sending) return;
+    const delivered = messages.find(m => !m.id.startsWith("temp_") &&
+      m.senderUserId === selfUserId && m.ciphertext === post.ciphertext &&
+      m.ratchetHeader === post.ratchetHeader);
+    if (delivered) {
+      setPlaintexts(prev => ({ ...prev, [delivered.id]: post.text }));
+      void composer.confirm(post.requestId);
+    }
+  }, [composer, draft.pending, draft.sending, messages, selfUserId]);
   const activeId = useRef(selectedId);
   activeId.current = selectedId;
   const peer = selected?.peerUserIds?.[0] ?? null;
@@ -279,6 +289,7 @@ export default function MessagesScreen() {
                 m.ratchetHeader,
                 m.ciphertext,
                 peer,
+                selfUserId,
               );
               return [m.id, pt ?? "[ciphertext]"] as const;
             } catch {
@@ -459,28 +470,33 @@ export default function MessagesScreen() {
     }
   }
 
-  async function send(envelope?: string) {
-    if (readOnly || !selected || !selectedId || (!envelope && !draft.trim())) return false;
+  async function send(envelope?: string, retry = false) {
+    const session = getToken();
+    const server = getApiBase();
+    if (readOnly || !selected || !selectedId || !session || !selfUserId) return false;
+    const attempt = envelope ? undefined : composer?.begin(retry);
+    if (!envelope && !attempt) return false;
     const conversationId = selectedId;
-    const text = envelope ?? draft.trim();
+    const text = envelope ?? attempt!.text;
     let peers = selected.peerUserIds ?? [];
-    const expiresAt = selected?.disappearingTtlSec
+    let expiresAt = selected?.disappearingTtlSec
       ? Date.now() + selected.disappearingTtlSec * 1000
       : undefined;
     const tempId = `temp_${Date.now().toString(36)}`;
     let painted = false;
-    if (!envelope) setDraft("");
     try {
       let ratchetHeader: string;
       let ciphertext: string;
       let mode: string;
 
-      if (isChannel) {
+      if (isChannel && !attempt?.pending) {
         const audience = await api<{ peerUserIds: string[] }>("/v1/chat/channels/" + conversationId);
         peers = audience.peerUserIds;
         if (!peers.length || !selfUserId) throw new Error("channel_empty");
       }
-      if ((selected.kind === "group" || isChannel) && peers.length >= 1 && selfUserId) {
+      if (attempt?.pending) {
+        ({ ratchetHeader, ciphertext, mode, expiresAt } = attempt.pending);
+      } else if ((selected.kind === "group" || isChannel) && peers.length >= 1 && selfUserId) {
         const fanout = await encryptGroupFanout({
           conversationId,
           plaintext: text,
@@ -491,12 +507,15 @@ export default function MessagesScreen() {
         ciphertext = fanout.ciphertext;
         mode = fanout.degradedPeers.length > 0 ? "degraded" : "group-fanout";
       } else {
-        const enc = await encryptMobileMessage(conversationId, text, peers[0] ?? null);
+        const enc = await encryptMobileMessage(conversationId, text, peers[0] ?? null, selfUserId);
         ratchetHeader = enc.ratchetHeader;
         ciphertext = enc.ciphertext;
         mode = enc.mode;
       }
 
+      if (getToken() !== session || getApiBase() !== server) throw new Error("send_cancelled");
+      const requestId = await attempt?.prepare({ ratchetHeader, ciphertext, mode, expiresAt });
+      if (getToken() !== session || getApiBase() !== server) throw new Error("send_cancelled");
       const createdAt = Date.now();
       const optimistic: ChatMessage = {
         id: tempId,
@@ -518,8 +537,9 @@ export default function MessagesScreen() {
 
       const res = await api<{ id: string }>(`/v1/chat/conversations/${conversationId}/messages`, {
         method: "POST",
-        body: JSON.stringify({ ratchetHeader, ciphertext, contentType: "msg", expiresAt }),
+        body: JSON.stringify({ requestId, ratchetHeader, ciphertext, contentType: "msg", expiresAt }),
       });
+      if (requestId) await composer?.confirm(requestId);
       if (activeId.current !== conversationId) return true;
       setMessages((prev) => {
         const rest = prev.filter((m) => m.id !== tempId && m.id !== res.id);
@@ -544,6 +564,7 @@ export default function MessagesScreen() {
       void loadMessages(conversationId, "incremental").catch(() => {});
       return true;
     } catch (e) {
+      if (activeId.current !== conversationId) return false;
       if (painted) {
         setMessages((prev) => {
           const next = prev.filter((m) => m.id !== tempId);
@@ -556,9 +577,10 @@ export default function MessagesScreen() {
           return next;
         });
       }
-      if (!envelope) setDraft((cur) => (cur.trim() ? cur : text));
-      setNote(e instanceof Error ? e.message : "error");
+      if (!composer?.read().pending || envelope) setNote(e instanceof Error ? e.message : "error");
       return false;
+    } finally {
+      attempt?.finish();
     }
   }
 
@@ -1209,9 +1231,33 @@ export default function MessagesScreen() {
               { text: t(locale, "landing.close"), style: "cancel" },
               { text: t(locale, "channel.leave"), style: "destructive", onPress: () => void subscription(selectedId, false) },
             ])}><Text style={styles.btnGhostText}>{t(locale, "channel.leave")}</Text></Pressable>
-          </> : isChannel && !selected.subscriberCount ? (
+          </> : isChannel && !selected.subscriberCount && !draft.pending ? (
             <Text style={styles.muted}>{t(locale, "channel.waiting")}</Text>
           ) : <>
+          {draft.failed && <View>
+            <Text accessibilityRole="alert" style={styles.muted}>{t(locale, "draft.warning")}</Text>
+            {!draft.ready && <Pressable style={styles.btnGhost} onPress={() => void composer?.load()}>
+              <Text style={styles.btnGhostText}>{t(locale, "comms.retry")}</Text>
+            </Pressable>}
+          </View>}
+          {draft.pending && !draft.sending && <View style={styles.pendingPost}>
+            <Text style={styles.itemTitle}>{t(locale, "draft.pending")}</Text>
+            <Text selectable numberOfLines={3}>{draft.pending.text}</Text>
+            <View style={styles.ttlRow}>
+              <Pressable style={styles.btn} onPress={() => void send(undefined, true)}>
+                <Text style={styles.btnText}>{t(locale, "comms.retry")}</Text>
+              </Pressable>
+              <Pressable style={styles.btnGhost} onPress={() => {
+                const id = draft.pending!.requestId;
+                Alert.alert(t(locale,"draft.dismiss"), t(locale,"draft.dismissHint"), [
+                  { text: t(locale, "landing.close"), style:"cancel" },
+                  { text: t(locale, "draft.dismiss"), style:"destructive", onPress: () => void composer?.confirm(id) },
+                ]);
+              }}>
+                <Text style={styles.btnGhostText}>{t(locale,"draft.dismiss")}</Text>
+              </Pressable>
+            </View>
+          </View>}
           {callPhase === "idle" && (
             <RecordVoice
               key={selectedId}
@@ -1223,8 +1269,9 @@ export default function MessagesScreen() {
           )}
           <TextInput
             style={[styles.input, { height: Math.max(40, Math.min(composerHeight, 140)) }]}
-            value={draft}
-            onChangeText={setDraft}
+            value={draft.text}
+            editable={draft.ready}
+            onChangeText={text => void composer?.edit(text)}
             multiline
             textAlignVertical="top"
             placeholder={t(locale, isChannel ? "channel.publish" : "chat.message")}
@@ -1233,8 +1280,8 @@ export default function MessagesScreen() {
             }}
           />
           <Pressable
-            style={[styles.btn, busy && styles.btnDisabled]}
-            disabled={busy}
+            style={[styles.btn, (busy || draft.sending || !!draft.pending || !draft.text.trim()) && styles.btnDisabled]}
+            disabled={busy || draft.sending || !!draft.pending || !draft.text.trim()}
             onPress={() => void send()}
           >
             <Text style={styles.btnText}>{t(locale, isChannel ? "channel.publish" : "chat.send")}</Text>
@@ -1247,6 +1294,7 @@ export default function MessagesScreen() {
 }
 
 const styles = StyleSheet.create({
+  pendingPost: { backgroundColor: "#e3eee8", borderRadius: 14, padding: 12, gap: 8 },
   callSurface: {
     flex: 1,
     alignItems: "center",

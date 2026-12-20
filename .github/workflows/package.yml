@@ -224,6 +224,16 @@ jobs:
           npm run sync:android
           chmod +x android/gradlew
           test -s android/app/src/main/assets/public/corpus/cuvs-v1.pack
+      # Same source, lower versionCode. Only disposable PR keys may sign this fixture.
+      - name: Build upgrade fixture for Android 15
+        if: github.event_name == 'pull_request' && github.run_number > 1
+        working-directory: apps/native/android
+        run: |
+          cp app/build.gradle "$RUNNER_TEMP/candidate.gradle"
+          sed -i -E 's/versionCode [0-9]+/versionCode 1/' app/build.gradle
+          ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/baseline-unsigned.apk"
+          cp "$RUNNER_TEMP/candidate.gradle" app/build.gradle
       - name: Assemble Android release APK and unsigned release bundle
         working-directory: apps/native/android
         run: ./gradlew testDebugUnitTest assembleRelease bundleRelease --no-daemon
@@ -244,6 +254,13 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: bash scripts/sign-apk.sh
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && github.run_number > 1
+        with:
+          name: android-upgrade-fixture
+          path: ${{ runner.temp }}/baseline.apk
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
         with:
           name: android-apk
           path: apps/native/release/LogosHome-*-android.apk
@@ -260,6 +277,11 @@ jobs:
         with:
           name: android-apk
           path: apps/native/release
+      - uses: actions/download-artifact@v4
+        if: github.event_name == 'pull_request' && github.run_number > 1
+        with:
+          name: android-upgrade-fixture
+          path: ${{ runner.temp }}/upgrade
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

@@ -1,3 +1,4 @@
+import { DraftBackup } from "../components/DraftBackup";
 import { InstallLinks } from "../components/InstallLinks";
 import { SectionHeader } from "../components/SectionHeader";
 import { disableCallAlerts, nativePlatform } from "../lib/call-alerts";
@@ -698,6 +699,7 @@ export function MePage() {
 
       {meSection === "system" && (
         <div className="plans-tab-panel" data-testid="me-system-panel">
+          <DraftBackup />
           <div className="panel" data-testid="me-system-settings-panel">
             <h2>{t("me.settings")}</h2>
             <div className="field">
