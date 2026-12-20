@@ -5,6 +5,11 @@ on:
     branches: [main, "cursor/**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      check_live_install:
+        description: "Check the public Pages app in a fresh browser, without deploying"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,6 +45,11 @@ jobs:
           pnpm --filter @logoshome/shared --filter @logoshome/bible --filter @logoshome/api --filter @logoshome/mobile --filter @logoshome/web test
           node --test apps/desktop/routes.test.cjs apps/native/scripts/*.test.mjs
       - run: pnpm --filter @logoshome/web build
+      - name: Install through the landing page and launch offline
+        run: CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/check-deployed-pwa.mjs --local
+      - name: Verify the public installation without deploying
+        if: github.event_name == 'workflow_dispatch' && inputs.check_live_install
+        run: CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/check-deployed-pwa.mjs https://logoshome-web.pages.dev/
       - name: Cold offline reading after PWA install
         run: CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-offline.mjs
       - name: Reader touch scrolling, paging and verse selection

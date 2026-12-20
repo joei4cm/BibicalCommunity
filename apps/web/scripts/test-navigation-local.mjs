@@ -73,15 +73,20 @@ try {
         });
         window.dispatchEvent(event);
       });
-      await install.locator("summary").click();
+      await id("install-open").click();
       await id("install-web").click();
       assert.equal(await p.locator("body").getAttribute("data-prompted"), "yes");
       assert.equal(await id("install-web").count(), 0);
-      await install.locator("div a").first().waitFor();
-      const hrefs = await install.locator("div a").evaluateAll((list) => list.map((el) => el.href));
+      await install.locator(".install-file").first().waitFor();
+      const hrefs = await install.locator(".install-file").evaluateAll((list) => list.map((el) => el.href));
       assert.equal(hrefs.length, 4);
       assert.ok(hrefs.every((href) => href.startsWith(path) && !/debug|portable|simulator/.test(href)));
       assert.equal(calls, 1);
+      await p.keyboard.press("Escape");
+      await p.locator(".install-dialog").waitFor({ state: "hidden" });
+      await id("install-open").click();
+      assert.equal(calls, 1);
+      await p.locator(".install-dialog header button").click();
     }
     await p.goto(url + "/app/me");
     await id("me-uid").filter({ hasText: user.uid }).waitFor();
@@ -128,6 +133,16 @@ try {
       await installBridge(p, platform);
       await p.goto(url + "/app/me?section=system");
       await id("me-uid").filter({ hasText: user.uid }).waitFor();
+      assert.equal(await id("install-open").count(), 0);
+      if (platform === "android") {
+        await p.route("https://api.github.com/**", (route) =>
+          route.fulfill({ json: { tag_name: "v2.0.0", assets: [] } }),
+        );
+        await id("me-apk-check").click();
+        await id("me-apk-missing").waitFor();
+        assert.equal(await id("me-apk-latest").count(), 0);
+        assert.equal(await id("me-apk-available").count(), 0);
+      }
       const status = id("call-alert-status");
       await status.filter({ hasText: /not enabled|尚未开启/ }).waitFor();
       await p.evaluate(() => {

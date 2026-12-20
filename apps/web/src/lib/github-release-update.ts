@@ -56,13 +56,18 @@ export function isCapacitorAndroid(): boolean {
 /** True for Capacitor / Electron packaged shells (not browser PWA). */
 export function isPackagedNativeShell(): boolean {
   try {
-    const w = window as Window & { Capacitor?: unknown; electronAPI?: unknown };
+    const w = window as Window & {
+      Capacitor?: { getPlatform?: () => string };
+      electronAPI?: unknown;
+    };
+    const platform = w.Capacitor?.getPlatform?.();
     const proto = window.location.protocol;
     return (
       proto === "capacitor:" ||
       proto === "ionic:" ||
       proto === "file:" ||
-      Boolean(w.Capacitor) ||
+      platform === "android" ||
+      platform === "ios" ||
       Boolean(w.electronAPI)
     );
   } catch {
@@ -90,21 +95,40 @@ export function isRemoteNewer(remoteTagOrVersion: string, localVersion: string):
   return false;
 }
 
-export function pickAndroidApkAsset(
+export const installers = [
+  ["Android", "APK", "android.apk"],
+  ["Windows", "x64 · EXE", "win-x64-setup.exe"],
+  ["macOS", "Apple Silicon · DMG", "mac-arm64.dmg"],
+  ["Linux", "x64 · DEB", "linux-amd64.deb"],
+] as const;
+
+export function pickInstaller(
   assets: GithubReleaseAsset[],
   tag: string,
+  suffix: (typeof installers)[number][2],
   page = releasePage,
 ): GithubReleaseAsset | null {
   if (!/^v\d+\.\d+\.\d+$/.test(tag)) return null;
-  const name = `LogosHome-${tag.slice(1)}-android.apk`;
+  const name = `LogosHome-${tag.slice(1)}-${suffix}`;
   return (
     assets.find(
       (asset) =>
-        asset.name === name &&
+        asset?.name === name &&
         asset.size > 0 &&
         asset.browser_download_url === `${page}/download/${tag}/${name}`,
     ) ?? null
   );
+}
+
+export function pickAndroidApkAsset(assets: GithubReleaseAsset[], tag: string, page = releasePage) {
+  return pickInstaller(assets, tag, "android.apk", page);
+}
+
+export function testFlightInvite(url: unknown) {
+  return typeof url === "string" &&
+    /^https:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9]{8}$/.test(url)
+    ? url
+    : null;
 }
 
 export async function fetchLatestGithubRelease(repo = resolveGithubRepo()): Promise<GithubRelease> {
@@ -120,28 +144,28 @@ export async function fetchLatestGithubRelease(repo = resolveGithubRepo()): Prom
     throw new Error(`github_release_http_${res.status}`);
   }
   const json = (await res.json()) as GithubRelease;
-  if (!json?.tag_name) throw new Error("github_release_invalid");
+  if (!json?.tag_name || !Array.isArray(json.assets)) throw new Error("github_release_invalid");
   return json;
 }
 
 export async function checkApkUpdateFromGithub(opts?: {
   repo?: string;
   currentVersion?: string;
-}): Promise<ApkUpdateInfo | null> {
+}): Promise<ApkUpdateInfo | "no-apk" | null> {
   const current = opts?.currentVersion ?? APP_VERSION;
   const repo = opts?.repo ?? resolveGithubRepo();
   const release = await fetchLatestGithubRelease(repo);
-  if (!isRemoteNewer(release.tag_name, current)) return null;
   const asset = pickAndroidApkAsset(
     release.assets ?? [],
     release.tag_name,
     `https://github.com/${repo}/releases`,
   );
-  if (!asset) return null;
+  if (!asset) return "no-apk";
+  if (!isRemoteNewer(release.tag_name, current)) return null;
   return {
     tag: release.tag_name,
     version: release.tag_name.replace(/^v/i, ""),
-    releaseUrl: release.html_url,
+    releaseUrl: `https://github.com/${repo}/releases/tag/${release.tag_name}`,
     apkUrl: asset.browser_download_url,
     apkName: asset.name,
     currentVersion: current,
@@ -181,18 +205,5 @@ export function dismissApkUpdate(tag: string): void {
     localStorage.setItem(DISMISS_KEY, tag);
   } catch {
     /* ignore */
-  }
-}
-
-/** Open APK download / release page (Android WebView hands off to system). */
-export function openApkDownload(info: ApkUpdateInfo): void {
-  const url = info.apkUrl || info.releaseUrl;
-  try {
-    const opened = window.open(url, "_blank", "noopener,noreferrer");
-    if (!opened) {
-      window.location.href = url;
-    }
-  } catch {
-    window.location.href = url;
   }
 }
