@@ -109,6 +109,7 @@ jobs:
           trap 'echo "::error::Failed group check $BASH_COMMAND"' ERR
           node apps/api/scripts/check-group-management.mjs
           CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-group-management.mjs
+          CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-group-board.mjs
       - name: Native call answer and multi-device dismissal with local D1
         env:
           WRANGLER_SEND_METRICS: "false"

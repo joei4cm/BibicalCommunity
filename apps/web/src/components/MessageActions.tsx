@@ -10,6 +10,8 @@ export function MessageActions({
   reply,
   copy,
   toggleFavorite,
+  onPin,
+  pinned,
 }: {
   position: { x: number; y: number; above?: number };
   favorite: boolean;
@@ -17,6 +19,8 @@ export function MessageActions({
   reply?: () => void;
   copy: () => void;
   toggleFavorite: () => void;
+  onPin?: () => void;
+  pinned?: boolean;
 }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDialogElement>(null);
@@ -53,6 +57,18 @@ export function MessageActions({
         if (e.target === e.currentTarget) close();
       }}
     >
+      {onPin && (
+        <button
+          data-testid="message-pin"
+          onClick={() => {
+            close();
+            onPin();
+          }}
+        >
+          <Icon name="pin" />
+          {t(pinned ? "board.unpin" : "board.pin")}
+        </button>
+      )}
       {reply && (
         <button
           onClick={() => {

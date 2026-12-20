@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupPermissions } from "./group";
+import { groupPermissions, groupInviteLink, groupInviteToken, mayManageGroup } from "./group";
 
 const owner = { userId: "a", role: "owner", mutedUntil: null };
 const admin = { userId: "b", role: "admin", mutedUntil: null };
@@ -24,4 +24,23 @@ test("moderation is restricted to regular members, and mute expires at the deadl
   assert.deepEqual(groupPermissions(member, undefined), []);
   for (const manager of [owner, admin])
     assert.deepEqual(groupPermissions(manager, undefined), ["add"]);
+});
+
+test("group links keep credentials in the fragment and reject unexpected formats", () => {
+  const token = "ab".repeat(24);
+  const url = new URL(groupInviteLink(token));
+  assert.equal(url.pathname, "/app/chat");
+  assert.equal(url.search, "");
+  for (const value of [url.href, url.hash, token, " " + url.href + " "])
+    assert.equal(groupInviteToken(value), token);
+  for (const value of [
+    token.slice(1),
+    url.href + "x",
+    url.href + "&next=bad",
+    "javascript:" + url.href,
+    "https://test.invalid/other#join=" + token,
+  ])
+    assert.equal(groupInviteToken(value), "");
+  for (const role of ["owner", "admin"]) assert.ok(mayManageGroup(role));
+  for (const role of ["member", "subscriber", undefined]) assert.ok(!mayManageGroup(role));
 });

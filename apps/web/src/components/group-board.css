@@ -1,0 +1,240 @@
+.gb-sheet,
+.gb-strip,
+.gb-tools,
+.gb-join {
+  font: inherit;
+  color: var(--lh-ink);
+}
+.gb-sheet {
+  padding: 0;
+  border: 0;
+  background: var(--lh-bg-elevated);
+  width: min(460px, 100%);
+  margin: auto;
+  max-width: 100%;
+  max-height: 94dvh;
+  border-radius: 26px;
+  box-shadow: 0 20px 90px #0b262c44;
+}
+.gb-sheet::backdrop {
+  background: #071f285c;
+  backdrop-filter: blur(5px);
+}
+body:has(.gb-sheet[open]) {
+  overflow: hidden;
+}
+.gb-sheet section {
+  padding: 16px 20px max(20px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 92dvh;
+}
+.gb-sheet header,
+.gb-row,
+.gb-sub,
+.gb-strip > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gb-sheet header {
+  justify-content: space-between;
+}
+.gb-sheet h2,
+.gb-sheet h3 {
+  font-size: 1.16rem;
+  line-height: 1.4;
+  margin: 0;
+  font-weight: 700;
+}
+.gb-sheet button,
+.gb-join,
+.gb-strip button,
+.group-sheet .gb-tools button:not(.btn) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 0;
+  background: var(--lh-accent-soft);
+  color: var(--lh-accent);
+  min-height: 44px;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  border-radius: 14px;
+  padding: 8px;
+}
+.gb-sheet header button {
+  width: 44px;
+  border-radius: 50%;
+  background: var(--lh-bg);
+}
+.gb-body,
+.gb-preview,
+.gb-link,
+.gb-request {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.gb-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.gb-body > * {
+  flex-shrink: 0;
+}
+.gb-sheet :is(input, textarea) {
+  background: var(--lh-bg);
+  color: var(--lh-ink);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.55;
+  border: 1px solid var(--lh-border);
+  border-radius: 14px;
+  width: 100%;
+  padding: 12px;
+  resize: vertical;
+}
+.gb-sheet p,
+.gb-sub,
+.gb-sheet small {
+  margin: 0;
+  color: var(--lh-ink-muted);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+.gb-sheet .ui-icon,
+.gb-tools .ui-icon,
+.gb-strip .ui-icon,
+.gb-join .ui-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  margin: 0;
+}
+.gb-sheet .gb-primary,
+.gb-sheet button[aria-pressed="true"] {
+  background: var(--lh-accent);
+  color: var(--lh-on-accent);
+}
+.gb-row button {
+  flex: 1;
+  font-size: 0.94rem;
+}
+.gb-sheet .gb-danger,
+.gb-sheet [role="alert"] {
+  color: var(--lh-danger);
+  background: transparent;
+}
+[data-theme="night"] .gb-sheet {
+  --lh-danger: #ff9990;
+}
+.gb-sheet button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.gb-sheet button:focus-visible,
+.gb-strip button:focus-visible {
+  outline: 2px solid var(--lh-accent);
+  outline-offset: -3px;
+}
+.gb-link,
+.gb-request,
+.gb-text {
+  background: var(--lh-bg);
+  padding: 15px;
+  border-radius: 18px;
+}
+.gb-link input {
+  font-size: 0.89rem;
+  background: var(--lh-bg-elevated);
+}
+.gb-text {
+  white-space: pre-wrap;
+  line-height: 1.8;
+}
+.gb-preview {
+  text-align: center;
+}
+.gb-mark {
+  display: grid;
+  place-content: center;
+  border-radius: 50%;
+  width: 76px;
+  height: 76px;
+  background: linear-gradient(140deg, #439d83, #11443e);
+  color: white;
+  margin: 3px auto;
+}
+.gb-mark .ui-icon {
+  width: 36px;
+  height: 36px;
+}
+.gb-join {
+  margin: 6px auto;
+  background: transparent;
+  font-size: 0.91rem;
+}
+.gb-count {
+  color: var(--lh-accent);
+}
+.gb-tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.group-sheet .gb-tools button:not(.btn) {
+  flex-direction: column;
+  font-size: 0.83rem;
+  padding: 10px 3px;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.gb-strip {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 1px;
+  background: var(--lh-border);
+  border-bottom: 1px solid var(--lh-border);
+  max-height: 25dvh;
+  overflow: auto;
+}
+.gb-strip > div,
+.gb-strip button {
+  background: var(--lh-bg-elevated);
+}
+.gb-strip button {
+  width: 100%;
+  min-width: 0;
+  border-radius: 0;
+  font-size: 0.87rem;
+  font-weight: 400;
+  padding: 6px 14px;
+  justify-content: flex-start;
+}
+.gb-strip b {
+  white-space: nowrap;
+}
+.gb-strip span {
+  text-align: start;
+  color: var(--lh-ink-muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.gb-strip .gb-unpin {
+  width: 44px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+}
+@media (max-width: 560px) {
+  .gb-sheet {
+    margin: auto auto 0;
+    border-radius: 24px 24px 0 0;
+  }
+}

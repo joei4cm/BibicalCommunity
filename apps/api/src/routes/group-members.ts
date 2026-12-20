@@ -90,7 +90,12 @@ groupRoutes.post("/:id/members", async (c) => {
       .prepare("UPDATE conversation_members SET muted_until=? WHERE " + scope)
       .bind(hours ? now + hours * 3600000 : null, ...args);
   };
-  const [result] = await sql.batch([claim, update()]);
+  const batch = [claim, update()];
+  if (action === "add") {
+    batch.push(sql.prepare("UPDATE group_requests SET status='approved' WHERE conversation_id=? AND user_id=? AND " + won)
+      .bind(groupId, userId, groupId, next));
+  }
+  const [result] = await sql.batch(batch);
   if (!result?.meta.changes) return c.json({ error: "group_changed" }, 409);
   if (action === "remove" || action === "leave") {
     // Scope revocation to this membership, including all devices and unused tickets.

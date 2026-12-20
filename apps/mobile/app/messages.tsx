@@ -1,3 +1,4 @@
+import { JoinGroup, GroupTools, useMobileBoard } from "../src/GroupBoard";
 import InCallManager from "react-native-incall-manager";
 import { toggleCallPush } from "../src/call-alerts";
 import { GroupMembers } from "../src/GroupMembers";
@@ -250,12 +251,55 @@ export default function MessagesScreen() {
     setNote(null);
   }, [showArchived]);
 
+  const board = useMobileBoard(
+    selected?.group ? selected.id : undefined,
+    selected?.membership.role,
+    refresh,
+  );
+  const scroll = useRef<ScrollView>(null);
+  const threadOffset = useRef(0);
+  const pinOffset = useRef<{ id: string; y: number } | null>(null);
+  async function locatePin(id: string, at: number) {
+    if (!selectedId || !selfUserId) return;
+    if (pinOffset.current?.id === id && messages.some((m) => m.id === id)) {
+      scroll.current?.scrollTo({ y: threadOffset.current + pinOffset.current.y - 16 });
+      return;
+    }
+    try {
+      const page = await api<{ messages: ChatMessage[] }>(
+        `/v1/chat/conversations/${selectedId}/messages?before=${at + 1}&limit=50`,
+      );
+      const message = page.messages.find((m) => m.id === id);
+      if (!message) throw new Error("missing");
+      const plain =
+        plaintexts[id] ||
+        (await decryptGroupFanout({
+          conversationId: selectedId,
+          selfUserId,
+          ratchetHeader: message.ratchetHeader,
+          ciphertext: message.ciphertext,
+        }));
+      const payload = parseChatPayload(plain);
+      if (activeId.current !== selectedId) return;
+      Alert.alert(
+        t(locale, "board.pinned"),
+        payload?.kind === "media"
+          ? payload.name
+          : payload?.kind === "text"
+            ? payload.text
+            : t(locale, "chat.locked"),
+      );
+    } catch {
+      if (activeId.current === selectedId) Alert.alert(t(locale, "chat.replyMissing"));
+    }
+  }
   const loadMessages = useCallback(
     async (conversationId: string, mode: "full" | "incremental" = "full") => {
       const known = mode === "incremental" ? messagesRef.current : [];
       const after = known.length > 0 ? known.reduce((max, m) => Math.max(max, m.createdAt), 0) : 0;
       const qs = after > 0 ? `?after=${after}&limit=100` : mode === "full" ? "?limit=50" : "?limit=100";
       const res = await api<{
+        boardRevision?: string;
         groupRevision?: string;
         messages: ChatMessage[];
         peerLastReadAt?: number | null;
@@ -268,6 +312,8 @@ export default function MessagesScreen() {
         throw e;
       });
       if (activeId.current !== conversationId) return;
+      if (res.boardRevision !== undefined)
+        board.signalChange(conversationId + ":" + res.boardRevision + ":" + res.groupRevision);
       if (res.groupRevision !== undefined && res.groupRevision !== groupRevision.current)
         void refresh().catch(() => {});
       setConversations(prev => {
@@ -335,7 +381,7 @@ export default function MessagesScreen() {
         return after > 0 ? { ...prev, ...decoded } : decoded;
       });
     },
-    [peer, selfUserId, refresh, selected?.membership.id],
+    [peer, selfUserId, refresh, selected?.membership.id, board.signalChange],
   );
 
   useEffect(() => {
@@ -904,7 +950,7 @@ export default function MessagesScreen() {
   }, [callSessionActive]);
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={styles.content}>
+    <ScrollView ref={scroll} style={styles.root} contentContainerStyle={styles.content}>
       <Pressable onPress={() => router.back()} style={styles.back}>
         <Text style={styles.backText}>← {t(locale, "nav.home")}</Text>
       </Pressable>
@@ -952,7 +998,7 @@ export default function MessagesScreen() {
       }}>
         <Text style={styles.btnText}>{t(locale, compose ? "landing.close" : "comms.newChat")}</Text>
       </Pressable>
-      {compose && <View style={styles.thread}>
+      {compose && <View style={styles.thread} onLayout={e => { threadOffset.current = e.nativeEvent.layout.y; }}>
         <View style={styles.ttlRow}>
           {(["dm", "group", "channel"] as const).map(mode => (
             <Pressable key={mode} accessibilityRole="button" accessibilityState={{ selected: kind === mode }}
@@ -970,6 +1016,16 @@ export default function MessagesScreen() {
             </Pressable>
           ))}
         </View>
+        {kind === "group" && (
+          <JoinGroup
+            open={async (id) => {
+              setCompose(false);
+              setShowArchived(false);
+              await refresh().catch(() => setNote("request_failed"));
+              setSelectedId(id);
+            }}
+          />
+        )}
         {kind === "channel" && <Pressable style={styles.btnGhost} onPress={() => setJoining(!joining)}>
           <Text style={styles.btnGhostText}>{t(locale, joining ? "channel.create" : "channel.join")}</Text>
         </Pressable>}
@@ -1027,6 +1083,7 @@ export default function MessagesScreen() {
           </Text>
           <Text style={styles.muted}>
             {t(locale, c.kind === "channel" ? "chat.channel" : c.kind === "dm" ? "chat.dm" : "chat.group")}
+            {!!c.group?.pendingCount && ` · ${t(locale,"board.requests")} ${c.group.pendingCount}`}
             {c.disappearingTtlSec ? ` · TTL ${c.disappearingTtlSec}s` : ""}
             {c.membership.archived ? ` · ${t(locale, "chat.archived")}` : ""}
             {selectedId === c.id ? ` · ${t(locale, "chat.selected")}` : ""}
@@ -1035,7 +1092,7 @@ export default function MessagesScreen() {
       ))}
 
       {selectedId && selected && (
-        <View style={styles.thread}>
+        <View style={styles.thread} onLayout={e => { threadOffset.current = e.nativeEvent.layout.y; }}>
           <Modal visible={callPhase !== "idle"} onRequestClose={hangup} animationType="fade">
             <View style={styles.callSurface} testID="mobile-call">
               {video && remoteStreamUrl && (
@@ -1155,6 +1212,7 @@ export default function MessagesScreen() {
               </View>
             </View>
           </Modal>
+          {selected.group && <GroupTools key={"board-" + selected.membership.id} board={board} jump={locatePin} />}
           {selected.group && selfUserId && (
             <GroupMembers key={selected.membership.id} id={selected.id} group={selected.group}
               peers={selected.peers ?? []} self={selfUserId} refresh={refresh}
@@ -1222,7 +1280,10 @@ export default function MessagesScreen() {
             const isRead =
               mine && messageReceiptState(m.createdAt, selected?.peerLastReadAt) === "read";
             return (
-              <View key={m.id} style={[styles.bubble, mine ? styles.bubbleMine : styles.bubblePeer]}>
+              <View key={m.id} onLayout={e => {
+                if (m.id === board.data?.pin?.id) pinOffset.current = {id: m.id, y: e.nativeEvent.layout.y};
+              }} style={[styles.bubble, mine ? styles.bubbleMine : styles.bubblePeer,
+                m.id === board.data?.pin?.id && { borderColor: "#368773", borderWidth: 2 }]}>
                 {payload?.kind === "media" && payload.voice ? (
                   <PlayVoice
                     locale={locale}
@@ -1248,6 +1309,11 @@ export default function MessagesScreen() {
                     {new Date(m.createdAt).toLocaleString()}
                     {m.expiresAt ? ` · exp ${new Date(m.expiresAt).toLocaleString()}` : ""}
                   </Text>
+                  {selected.group && board.manager && board.data && !m.id.startsWith("temp_") && (
+                    <Pressable accessibilityRole="button" disabled={board.busy} hitSlop={8} onPress={() => board.pin(m.id)}>
+                      <Text style={styles.btnGhostText}>{t(locale, board.data.pin?.id === m.id ? "board.unpin" : "board.pin")}</Text>
+                    </Pressable>
+                  )}
                   {mine ? (
                     <Text
                       style={[styles.receipt, isRead && styles.receiptRead]}

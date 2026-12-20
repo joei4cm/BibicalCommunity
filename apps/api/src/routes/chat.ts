@@ -1,3 +1,4 @@
+import { boardRoutes } from "./group-board";
 import { groupRoutes, matchesGroupAudience } from "./group-members";
 import { Hono } from "hono";
 import { drizzle } from "drizzle-orm/d1";
@@ -15,6 +16,7 @@ import { channelRoutes, notifyConversation, subscriberEnvelope, subscriptionId }
 
 export const chatRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 chatRoutes.use("*", requireAuth);
+chatRoutes.route("/", boardRoutes);
 chatRoutes.route("/channels", channelRoutes);
 chatRoutes.route("/conversations", groupRoutes);
 
@@ -174,8 +176,19 @@ chatRoutes.get("/conversations", async (c) => {
 
   const [convos, allMembers] = await Promise.all([
     convoIds.length === 0
-      ? Promise.resolve([] as (typeof schema.conversations.$inferSelect)[])
-      : db.select().from(schema.conversations).where(inArray(schema.conversations.id, convoIds)),
+      ? Promise.resolve([])
+      : db.select({
+          id: schema.conversations.id,
+          kind: schema.conversations.kind,
+          title: schema.conversations.title,
+          createdBy: schema.conversations.createdBy,
+          createdAt: schema.conversations.createdAt,
+          groupRevision: schema.conversations.groupRevision,
+          disappearingTtlSec: schema.conversations.disappearingTtlSec,
+          pendingCount: sql<number>`(SELECT count(*) FROM group_requests q
+            JOIN group_invites i ON i.conversation_id=q.conversation_id
+            WHERE q.conversation_id=conversations.id AND q.status='pending' AND i.expires_at>${Date.now()})`,
+        }).from(schema.conversations).where(inArray(schema.conversations.id, convoIds)),
     convoIds.length === 0
       ? Promise.resolve([] as (typeof schema.conversationMembers.$inferSelect)[])
       : db
@@ -256,6 +269,7 @@ chatRoutes.get("/conversations", async (c) => {
       createdAt: convo.createdAt,
       group: convo.kind === "group" ? {
         revision: convo.groupRevision,
+        pendingCount: m.role === "owner" || m.role === "admin" ? convo.pendingCount : undefined,
         members: members.map(({ userId, role, mutedUntil }) => ({ userId, role, mutedUntil })),
       } : undefined,
       memberIds: members.map((row) => row.userId),
@@ -528,6 +542,7 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
         kind: schema.conversations.kind,
         joinedAt: schema.conversationMembers.joinedAt,
         groupRevision: schema.conversations.groupRevision,
+        boardRevision: schema.conversations.boardRevision,
       })
       .from(schema.conversationMembers)
       .innerJoin(schema.conversations, eq(schema.conversations.id, schema.conversationMembers.conversationId))
@@ -663,6 +678,7 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
   }
 
   return c.json({ messages: live, lastReadAt, peerLastReadAt, subscriberCount, hasMore,
+    boardRevision: member.kind === "group" ? member.boardRevision : undefined,
     groupRevision: member.kind === "group" ? member.groupRevision : undefined });
 });
 
