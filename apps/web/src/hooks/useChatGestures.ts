@@ -30,7 +30,7 @@ export function useChatGestures() {
 
   return function bind(
     mode: "row" | "message",
-    swipe: (left: boolean) => void,
+    swipe: ((left: boolean) => void) | undefined,
     hold: (x: number, y: number) => void,
   ): HTMLAttributes<HTMLElement> {
     const row = mode === "row";
@@ -57,7 +57,7 @@ export function useChatGestures() {
         const dy = e.clientY - g.y;
         if (!g.dragging) {
           if (Math.hypot(dx, dy) < 9) return;
-          if (Math.abs(dx) < Math.abs(dy) * 1.4) return cancel();
+          if (!swipe || Math.abs(dx) < Math.abs(dy) * 1.4) return cancel();
           clearTimeout(g.timer);
           g.dragging = true;
           g.element.setPointerCapture(e.pointerId);
@@ -79,7 +79,7 @@ export function useChatGestures() {
         cancel();
         if (!g?.dragging || g.pointerId !== e.pointerId) return;
         const dx = e.clientX - g.x;
-        if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(e.clientY - g.y) * 1.4) swipe(dx < 0);
+        if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(e.clientY - g.y) * 1.4) swipe?.(dx < 0);
       },
       onPointerCancel: cancel,
       onClickCapture(e) {

@@ -14,7 +14,7 @@ export function MessageActions({
   position: { x: number; y: number; above?: number };
   favorite: boolean;
   close: () => void;
-  reply: () => void;
+  reply?: () => void;
   copy: () => void;
   toggleFavorite: () => void;
 }) {
@@ -53,15 +53,17 @@ export function MessageActions({
         if (e.target === e.currentTarget) close();
       }}
     >
-      <button
-        onClick={() => {
-          close();
-          reply();
-        }}
-      >
-        <Icon name="reply" />
-        {t("chat.reply")}
-      </button>
+      {reply && (
+        <button
+          onClick={() => {
+            close();
+            reply();
+          }}
+        >
+          <Icon name="reply" />
+          {t("chat.reply")}
+        </button>
+      )}
       <button
         onClick={() => {
           close();

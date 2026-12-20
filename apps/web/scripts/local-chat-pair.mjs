@@ -60,5 +60,5 @@ export async function pair(browser, errors, { width = 1120, options = {}, init }
     await id(p, "chat-upload-keys-confirm").click();
     await ok;
   }
-  return { a, b };
+  return { a, b, user };
 }

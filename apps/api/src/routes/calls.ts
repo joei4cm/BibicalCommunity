@@ -338,6 +338,7 @@ callRoutes.get("/:callId/ws", async (c) => {
       .where(eq(schema.conversations.id, conversationId))
       .limit(1)
   )[0];
+  if (convo?.kind === "channel") return c.json({ error: "forbidden" }, 403);
   const maxPeers = convo?.kind === "dm" ? 2 : 16;
 
   const callId = c.req.param("callId");

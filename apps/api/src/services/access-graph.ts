@@ -81,10 +81,12 @@ export async function canFetchPeerKeys(
   if (await shareChurch(db, selfId, targetUserId)) return true;
 
   const rows = await db
-    .select({ conversationId: schema.conversationMembers.conversationId })
+    .select({ conversationId: schema.conversationMembers.conversationId, role: schema.conversationMembers.role })
     .from(schema.conversationMembers)
     .where(eq(schema.conversationMembers.userId, selfId));
-  for (const { conversationId } of rows.slice(0, 80)) {
+  for (const { conversationId, role } of rows.slice(0, 80)) {
+    // Subscribing to the same channel does not establish a peer relationship.
+    if (role === "subscriber") continue;
     if (await isConversationMember(db, conversationId, targetUserId)) return true;
   }
   return false;
@@ -109,12 +111,11 @@ export async function mediaKeyReadableByUser(
   // in that same conversation (prevents "any membership + arbitrary key" bypass).
   if (conversationId) {
     const ownerId = mediaKeyOwnerUserId(objectKey);
-    if (
-      ownerId &&
-      (await isConversationMember(db, conversationId, userId)) &&
-      (await isConversationMember(db, conversationId, ownerId))
-    ) {
-      return true;
+    if (ownerId && await isConversationMember(db, conversationId, userId)) {
+      const cm = schema.conversationMembers;
+      const [publisher] = await db.select({ role: cm.role }).from(cm)
+        .where(and(eq(cm.conversationId, conversationId), eq(cm.userId, ownerId)));
+      if (publisher && publisher.role !== "subscriber") return true;
     }
   }
 

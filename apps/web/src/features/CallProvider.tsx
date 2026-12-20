@@ -27,7 +27,7 @@ import { NotifyHost } from "./NotifyHost";
 
 type ConvoRow = {
   id: string;
-  kind: "dm" | "group" | "seminar";
+  kind: "dm" | "group" | "seminar" | "channel";
   title: string | null;
   peerUserIds?: string[];
   peers?: { userId: string; uid: string; nickname: string | null }[];

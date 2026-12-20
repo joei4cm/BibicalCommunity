@@ -924,3 +924,121 @@ button.im-quote {
 .chat-bubble .im-author {
   display: block;
 }
+
+/* Keep the three ways to start a conversation within thumb reach. */
+.compose-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 4px;
+  background: var(--lh-accent-soft);
+  border-radius: 16px;
+  gap: 3px;
+  margin-block: .7rem;
+}
+.compose-modes button,
+.channel-reading {
+  font: inherit;
+  color: var(--lh-ink);
+  font-size: .9rem;
+  border: none;
+  border-radius: 13px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .38rem;
+  min-height: 46px;
+  min-width: 0;
+}
+.compose-modes button {
+  flex-wrap: wrap;
+  padding: 6px 3px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.compose-modes [aria-pressed=true] {
+  background: var(--lh-bg-elevated);
+  color: var(--lh-accent);
+  font-weight: 650;
+  box-shadow: 0 1px 5px #173a3021;
+}
+.compose-modes svg, .channel-reading svg, .convo-row strong svg {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+.channel-join, .channel-waiting {
+  border-radius: 14px;
+  background: var(--lh-accent-soft);
+  padding: 0 .85rem;
+  margin-bottom: .65rem;
+}
+.channel-join summary {
+  color: var(--lh-accent);
+  font-weight: 600;
+  line-height: 1.5;
+  padding-block: .72rem;
+  cursor: pointer;
+}
+.channel-join form, .channel-invite {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: .6rem;
+  padding-bottom: .7rem;
+  overflow-wrap: anywhere;
+}
+.channel-join input, .channel-invite input, .chat-compose-group .field > input {
+  color: var(--lh-ink);
+  min-width: 0;
+  width: 100%;
+  background: var(--lh-bg);
+  min-height: 44px;
+  padding: .55rem .75rem;
+  font-size: 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--lh-border);
+}
+.channel-invite input { font-family: monospace; }
+.channel-waiting { padding: .8rem; }
+.channel-waiting .channel-invite { padding-top: .4rem; }
+.im-thread[data-kind=channel] .im-more-menu {
+  max-height: min(70dvh, 32rem);
+  overflow-y: auto;
+  width: min(84vw, 290px);
+  white-space: normal;
+}
+.im-thread[data-kind=channel] .im-thread-title .muted { display: block; }
+.im-thread[data-kind=channel] .chat-bubble.is-peer {
+  width: fit-content;
+  max-width: min(94%, 39rem);
+  padding: .8rem .95rem .5rem;
+}
+.im-thread[data-kind=channel] .chat-bubble-text { line-height: 1.62; }
+.channel-reading { color: var(--lh-accent); font-weight: 550; }
+.chat-compose-group .chat-compose-member-row { min-height: 54px; }
+.im-sidebar .convo-row-main strong svg { margin-inline-end: .25rem; }
+@media (max-width: 460px) {
+  .im-sidebar .im-kind-tabs .manage-subtab { padding-inline: .58rem; min-height: 44px; }
+  .im-sidebar .im-kind-tabs { gap: .12rem; }
+}
+.compose-modes .ui-icon, .channel-reading .ui-icon, .channel-invite .ui-icon { margin: 0; }
+.sheet-panel .chat-compose-member-row input[type=checkbox] {
+  width: 21px;
+  height: 21px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--lh-accent);
+}
+.sheet-panel .chat-compose-member-row .convo-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: .2rem;
+  min-width: 0;
+}
+.sheet-panel .chat-compose-member-row :is(strong, .convo-row-preview) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chat-compose-group:has(.channel-join[open]) > :not(.channel-join) { display: none; }
