@@ -1,3 +1,4 @@
+import { groupRoutes, matchesGroupAudience } from "./group-members";
 import { Hono } from "hono";
 import { drizzle } from "drizzle-orm/d1";
 import { and, asc, desc, eq, gt, inArray, lt, lte, or, sql } from "drizzle-orm";
@@ -15,6 +16,7 @@ import { channelRoutes, notifyConversation, subscriberEnvelope, subscriptionId }
 export const chatRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 chatRoutes.use("*", requireAuth);
 chatRoutes.route("/channels", channelRoutes);
+chatRoutes.route("/conversations", groupRoutes);
 
 type MemberRow = { userId: string; lastReadAt: number | null };
 
@@ -252,18 +254,23 @@ chatRoutes.get("/conversations", async (c) => {
       disappearingTtlSec: convo.disappearingTtlSec,
       createdBy: convo.createdBy,
       createdAt: convo.createdAt,
+      group: convo.kind === "group" ? {
+        revision: convo.groupRevision,
+        members: members.map(({ userId, role, mutedUntil }) => ({ userId, role, mutedUntil })),
+      } : undefined,
       memberIds: members.map((row) => row.userId),
       peerUserIds,
       peers: peerUserIds
         .map((id) => peerLabelById.get(id))
         .filter((p): p is { userId: string; uid: string; nickname: string | null } => Boolean(p)),
       unreadCount: unreadByConvo.get(convo.id) ?? 0,
-      lastMessageAt: lastAtByConvo.get(convo.id) ?? convo.createdAt,
+      lastMessageAt: Math.max(m.joinedAt, lastAtByConvo.get(convo.id) ?? convo.createdAt),
       subscriberCount: convo.kind === "channel" ? all.length - 1 : undefined,
       peerLastReadAt: convo.kind === "channel" ? null : peerLastReadFast(members),
       membership: {
         id: m.id,
         role: m.role,
+        joinedAt: m.joinedAt,
         archived: m.archived,
         lastReadAt: m.lastReadAt ?? null,
       },
@@ -330,10 +337,13 @@ chatRoutes.patch("/conversations/:id", async (c) => {
   // TTL is owner-only; archive is per-member (hide from own inbox).
   if (body.disappearingTtlSec !== undefined) {
     if (member.role !== "owner") return c.json({ error: "forbidden" }, 403);
-    await db
+    const changed = await db
       .update(schema.conversations)
       .set({ disappearingTtlSec: body.disappearingTtlSec })
-      .where(eq(schema.conversations.id, conversationId));
+      .where(and(eq(schema.conversations.id, conversationId),
+        sql`EXISTS (SELECT 1 FROM conversation_members WHERE id=${member.id} AND role='owner')`))
+      .returning({ id: schema.conversations.id });
+    if (!changed.length) return c.json({ error: "forbidden" }, 403);
   }
   if (body.archived !== undefined) {
     await db
@@ -375,9 +385,17 @@ chatRoutes.post("/conversations/:id/watch", async (c) => {
   const id = c.req.param("id");
   const rl = await enforceRateLimit(c.env.DB, `chat:watch:${user}`, 60, 60000);
   if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
-  if (!(await isConversationMember(drizzle(c.env.DB), id, user)))
-    return c.json({ error: "forbidden" }, 403);
-  return rooms.get(rooms.idFromName(id)).fetch("https://updates/ticket");
+  const lookup = c.env.DB.prepare(
+    "SELECT id FROM conversation_members WHERE conversation_id=? AND user_id=?",
+  ).bind(id, user);
+  const membership = await lookup.first<string>("id");
+  if (!membership) return c.json({ error: "forbidden" }, 403);
+  const ticket = await rooms.get(rooms.idFromName(id)).fetch("https://updates/ticket", {
+    headers: { "X-Membership": membership },
+  });
+  // A removal may have committed and invalidated tickets during issuance.
+  if (membership !== await lookup.first<string>("id")) return c.json({ error: "forbidden" }, 403);
+  return ticket;
 });
 
 chatRoutes.post("/conversations/:id/messages", async (c) => {
@@ -441,17 +459,44 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
     id = createId("msg");
   }
   const createdAt = Date.now();
-  const inserted = await db.insert(schema.messages).values({
-    id,
-    conversationId,
-    senderDeviceId: c.get("deviceId"),
-    ratchetHeader: body.ratchetHeader,
-    ciphertext: body.ciphertext,
-    contentType: body.contentType,
-    createdAt,
-    expiresAt,
-  }).onConflictDoNothing({ target: schema.messages.id }).returning({ id: schema.messages.id });
-  if (!inserted.length) {
+  let rejection = "group_changed";
+  const insert = async () => {
+    if (convo?.kind === "group") {
+      const roster = await db.select().from(schema.conversationMembers)
+        .where(eq(schema.conversationMembers.conversationId, conversationId));
+      const sender = roster.find(row => row.id === member.id);
+      const peers = roster.filter(row => row.id !== member.id).map(row => row.userId);
+      if (!sender) return 0;
+      if ((sender.mutedUntil ?? 0) > createdAt) {
+        rejection = "group_muted";
+        return 0;
+      }
+      if (!matchesGroupAudience(body, sender.userId, peers)) return 0;
+
+      // Check the revision again at insertion, not just when reading the roster.
+      // A conflicting membership change cannot race a stale recipient list into D1.
+      const result = await c.env.DB.prepare(`INSERT INTO messages
+        (id,conversation_id,sender_device_id,ratchet_header,ciphertext,content_type,created_at,expires_at)
+        SELECT ?,?,?,?,?,?,?,? FROM conversations WHERE id=? AND kind='group' AND group_revision=?
+        ON CONFLICT(id) DO NOTHING`).bind(id, conversationId, c.get("deviceId"), body.ratchetHeader,
+          body.ciphertext, body.contentType, createdAt, expiresAt ?? null, conversationId, convo.groupRevision).run();
+      return result.meta.changes;
+    }
+    const result = await db.insert(schema.messages).values({
+      id,
+      conversationId,
+      senderDeviceId: c.get("deviceId"),
+      ratchetHeader: body.ratchetHeader,
+      ciphertext: body.ciphertext,
+      contentType: body.contentType,
+      createdAt,
+      expiresAt,
+    }).onConflictDoNothing({ target: schema.messages.id }).returning({ id: schema.messages.id });
+    return result.length;
+  };
+  if (!(await insert())) {
+    // A lost acknowledgement can be recovered after a mute or roster change.
+    // This returns the old receipt only. No additional message is published.
     const [original] = await db.select({
       id: schema.messages.id,
       createdAt: schema.messages.createdAt,
@@ -459,6 +504,9 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
     }).from(schema.messages).where(and(
       eq(schema.messages.id, id), eq(schema.messages.conversationId, conversationId),
     )).limit(1);
+    if (!original && convo?.kind === "group") {
+      return c.json({ error: rejection }, rejection === "group_muted" ? 403 : 409);
+    }
     if (!original) return c.json({ error: "message_unavailable" }, 409);
     return c.json(original);
   }
@@ -478,6 +526,8 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
         role: schema.conversationMembers.role,
         lastReadAt: schema.conversationMembers.lastReadAt,
         kind: schema.conversations.kind,
+        joinedAt: schema.conversationMembers.joinedAt,
+        groupRevision: schema.conversations.groupRevision,
       })
       .from(schema.conversationMembers)
       .innerJoin(schema.conversations, eq(schema.conversations.id, schema.conversationMembers.conversationId))
@@ -529,6 +579,10 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
     eq(schema.messages.conversationId, conversationId),
     eq(schema.messages.tombstoned, false),
   ];
+  if (member.kind === "group") {
+    filters.push(gt(schema.messages.createdAt, member.joinedAt));
+    filters.push(sql`EXISTS (SELECT 1 FROM conversation_members WHERE id=${member.id})`);
+  }
   // Timestamp alone is ambiguous for simultaneous messages. Legacy clients
   // can still use a bare timestamp for strictly earlier/later pages.
   const { createdAt, id } = schema.messages;
@@ -608,7 +662,8 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
     peerLastReadAt = await sharedPeerLastReadAt(db, members, c.get("userId"));
   }
 
-  return c.json({ messages: live, lastReadAt, peerLastReadAt, subscriberCount, hasMore });
+  return c.json({ messages: live, lastReadAt, peerLastReadAt, subscriberCount, hasMore,
+    groupRevision: member.kind === "group" ? member.groupRevision : undefined });
 });
 
 const favoriteSchema = z.object({

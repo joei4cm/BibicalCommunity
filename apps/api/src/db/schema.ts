@@ -253,6 +253,7 @@ export const forumPostResponses = sqliteTable("forum_post_responses", {
 });
 
 export const conversations = sqliteTable("conversations", {
+  groupRevision: text("group_revision").notNull().default("0"),
   id: text("id").primaryKey(),
   kind: text("kind").notNull(),
   title: text("title"),
@@ -266,6 +267,8 @@ export const conversations = sqliteTable("conversations", {
 export const conversationMembers = sqliteTable(
   "conversation_members",
   {
+    mutedUntil: integer("muted_until"),
+    joinedAt: integer("joined_at").notNull().default(0),
     id: text("id").primaryKey(),
     conversationId: text("conversation_id")
       .notNull()

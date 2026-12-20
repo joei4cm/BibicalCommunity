@@ -92,6 +92,23 @@ jobs:
           trap 'echo "::error::Failed browser check $BASH_COMMAND"' ERR
           CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-channels.mjs
           CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-draft-backup.mjs
+      - name: Group roles, encrypted delivery and concurrent moderation
+        env:
+          WRANGLER_SEND_METRICS: "false"
+          LOCAL_WEB_PORT: "5187"
+          LOCAL_API_PORT: "8797"
+        run: |
+          store="$RUNNER_TEMP/group-d1"
+          pnpm --filter @logoshome/api exec wrangler d1 migrations apply logoshome --local --persist-to "$store"
+          pnpm --filter @logoshome/api exec wrangler dev --local --port "$LOCAL_API_PORT" --persist-to "$store" > "$RUNNER_TEMP/group-worker.log" 2>&1 &
+          worker=$!
+          pnpm --filter @logoshome/web exec vite --port "$LOCAL_WEB_PORT" --strictPort > "$RUNNER_TEMP/group-web.log" 2>&1 &
+          web=$!
+          trap 'kill "$worker" "$web" || true' EXIT
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "http://localhost:$LOCAL_WEB_PORT/health"
+          trap 'echo "::error::Failed group check $BASH_COMMAND"' ERR
+          node apps/api/scripts/check-group-management.mjs
+          CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-group-management.mjs
       - name: Native call answer and multi-device dismissal with local D1
         env:
           WRANGLER_SEND_METRICS: "false"

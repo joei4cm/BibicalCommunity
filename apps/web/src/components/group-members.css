@@ -1,0 +1,224 @@
+button.im-thread-peer {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  text-align: start;
+  padding: 0;
+  min-height: 44px;
+  cursor: pointer;
+}
+.im-thread[data-kind="group"] .im-thread-title .muted {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.group-sheet {
+  width: min(100%, 450px);
+  max-width: 100%;
+  max-height: 92dvh;
+  border: none;
+  padding: 0;
+  margin: auto;
+  color: var(--lh-ink);
+  background: var(--lh-bg-elevated);
+  border-radius: 24px;
+  box-shadow: 0 20px 90px #0b262c3d;
+}
+.group-sheet::backdrop {
+  background: #071f285c;
+  backdrop-filter: blur(4px);
+}
+body:has(.group-sheet[open]) {
+  overflow: hidden;
+}
+.group-sheet section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 90dvh;
+  padding: 14px 16px max(16px, env(safe-area-inset-bottom));
+}
+.group-sheet button:not(.btn) {
+  flex-shrink: 0;
+  background: none;
+  color: var(--lh-ink);
+  font: inherit;
+  border: none;
+  cursor: pointer;
+  min-height: 44px;
+}
+.group-sheet button:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.group-sheet header {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  text-align: center;
+}
+.group-sheet :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.group-sheet small {
+  color: var(--lh-muted);
+  font-size: 0.8rem;
+  margin-top: 3px;
+}
+.group-sheet .ui-icon {
+  margin: 0;
+  width: 20px;
+  height: 20px;
+  color: var(--lh-accent);
+}
+.group-sheet .gm-icon {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.group-sheet .gm-add.gm-icon {
+  background: var(--lh-accent-soft);
+}
+.gm-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: var(--lh-bg);
+  border: 1px solid var(--lh-border);
+}
+.gm-search input[type="search"] {
+  min-width: 0;
+  flex: 1;
+  height: 44px;
+  margin: 0;
+  border: none;
+  color: inherit;
+  background: none;
+  font-size: 16px;
+  padding: 0;
+}
+.gm-filters,
+.gm-buttons {
+  display: flex;
+  gap: 6px;
+}
+.gm-buttons button {
+  flex: 1;
+  min-height: 44px;
+  white-space: normal;
+}
+.group-sheet .gm-filters button {
+  flex: 1 1 0;
+  border-radius: 13px;
+  font-size: 0.82rem;
+  padding: 4px;
+  color: var(--lh-muted);
+}
+.gm-filters b {
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.group-sheet .gm-filters button[aria-pressed="true"],
+.group-sheet .gm-person[aria-expanded="true"] {
+  color: var(--lh-accent);
+  background: var(--lh-accent-soft);
+}
+.gm-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: min(26dvh, 220px);
+}
+.gm-person {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  text-align: start;
+  padding: 10px 6px;
+  border-radius: 16px;
+  gap: 10px;
+}
+.gm-face {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  flex: none;
+  font-weight: 650;
+  color: white;
+  background: linear-gradient(150deg, #359887, #10564d);
+}
+.gm-face:is([data-tone="1"], [data-tone="5"]) {
+  background: linear-gradient(150deg, #7e86cc, #354d9c);
+}
+.gm-face:is([data-tone="2"], [data-tone="4"]) {
+  background: linear-gradient(150deg, #cc7762, #984648);
+}
+.gm-person > span:nth-child(2) {
+  min-width: 0;
+  flex: 1;
+}
+.gm-person[aria-expanded="true"] .ui-icon:last-child {
+  transform: rotate(180deg);
+}
+.gm-role {
+  color: var(--lh-accent);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.gm-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 6px 0 10px;
+}
+.group-sheet .gm-actions button {
+  border: 1px solid var(--lh-border);
+  border-radius: 12px;
+  font-size: 0.9rem;
+}
+.group-sheet button[data-warning="true"] {
+  color: var(--lh-danger);
+}
+.group-sheet p {
+  font-size: 0.88rem;
+  line-height: 1.65;
+  color: var(--lh-muted);
+  text-align: center;
+  margin: 4px auto;
+}
+.group-sheet [role="status"] {
+  color: var(--lh-accent);
+}
+.group-sheet [role="alert"] {
+  color: var(--lh-danger);
+}
+.gm-confirm {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+  padding-top: 12px;
+  text-align: center;
+}
+.gm-confirm h3 {
+  margin: 0;
+}
+.gm-confirm .gm-face {
+  width: 64px;
+  height: 64px;
+  margin: auto;
+  font-size: 1.6rem;
+}
+@media (max-width: 560px) {
+  .group-sheet {
+    margin: auto auto 0;
+    border-radius: 24px 24px 0 0;
+  }
+}

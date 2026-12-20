@@ -120,6 +120,13 @@ export function createDraftDisk(disk: Disk) {
         return persist();
       },
       confirm,
+      async rejectAudience(requestId: string) {
+        // Only discard a definitively rejected envelope. Keep a concurrent
+        // edit and the selectable pending text if both exist.
+        if (value.pending?.requestId !== requestId || value.text) return;
+        publish({ text: value.pending.text, pending: undefined, revision: disk.uuid() });
+        await persist();
+      },
       begin(retry = false) {
         if (!value.ready || value.sending || retry !== !!value.pending) return;
         const { text, revision, pending } = value;

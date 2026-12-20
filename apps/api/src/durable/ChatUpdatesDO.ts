@@ -3,20 +3,39 @@ import { randomToken } from "../services/crypto";
 // One hibernating room per conversation. Only the Worker can publish, after a
 // successful insert. Never relay client frames, identities, receipts or bodies.
 export class ChatUpdatesDO implements DurableObject {
-  private tickets = new Map<string, number>();
+  private tickets = new Map<string, { expiry: number; membership: string | null }>();
   constructor(private state: DurableObjectState) {}
 
   async fetch(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname;
     const now = Date.now();
+    const membership = req.headers.get("X-Membership");
     if (path === "/ticket") {
       // Single-use, short-lived, deliberately not persisted. If the room
       // restarts before upgrade the client can simply request another.
-      for (const [token, expiry] of this.tickets) if (expiry <= now) this.tickets.delete(token);
+      for (const [token, { expiry }] of this.tickets) if (expiry <= now) this.tickets.delete(token);
       if (this.tickets.size >= 256) return new Response(null, { status: 429 });
       const ticket = randomToken();
-      this.tickets.set(ticket, now + 15000);
+      this.tickets.set(ticket, { expiry: now + 15000, membership });
       return Response.json({ ticket }, { headers: { "Cache-Control": "no-store" } });
+    }
+    if (path === "/revoke" && membership) {
+      for (const [token, entry] of this.tickets) {
+        if (entry.membership === membership) this.tickets.delete(token);
+      }
+      for (const ws of this.state.getWebSockets()) {
+        try {
+          const attached = ws.deserializeAttachment()?.membership;
+          // Signal once so clients re-check access before a slow close handshake.
+          if (!attached || attached === membership) {
+            if (ws.readyState === WebSocket.OPEN) ws.send("changed");
+            ws.close(1000, "membership changed");
+          }
+        } catch {
+          /* already closed */
+        }
+      }
+      return new Response(null, { status: 204 });
     }
     if (path === "/notify") {
       for (const ws of this.state.getWebSockets()) {
@@ -30,11 +49,11 @@ export class ChatUpdatesDO implements DurableObject {
       return new Response(null, { status: 204 });
     }
     const token = req.headers.get("Sec-WebSocket-Protocol") ?? "";
-    const expires = this.tickets.get(token);
+    const entry = this.tickets.get(token);
     if (
       path !== "/watch" ||
-      !expires ||
-      expires <= now ||
+      !entry ||
+      entry.expiry <= now ||
       req.headers.get("Upgrade")?.toLowerCase() !== "websocket"
     ) {
       return new Response(null, { status: 403 });
@@ -42,7 +61,7 @@ export class ChatUpdatesDO implements DurableObject {
     this.tickets.delete(token);
     const { 0: client, 1: server } = new WebSocketPair();
     this.state.acceptWebSocket(server);
-    server.serializeAttachment({ until: now + 600000 });
+    server.serializeAttachment({ until: now + 600000, membership: entry.membership });
     return new Response(null, {
       status: 101,
       webSocket: client,
