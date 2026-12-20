@@ -4,6 +4,10 @@ import {
   STRONGS_ZH,
   STUDY_COMMENTARIES,
   STUDY_SITES,
+  STUDY_GUIDES,
+  guideForVerse,
+  studySections,
+  weDevoteReference,
   bookNumberFromId,
   buildPartnerDeepLink,
   commentaryDisplayName,
@@ -55,12 +59,17 @@ export function StudySheet(props: StudyProps) {
   const { t } = useTranslation();
   const r = copy(lang);
   const [tab, setTab] = useState<(typeof tabs)[number]>("commentary");
+
+  const [guideChoice, setGuideChoice] = useState<{ verse: number; id: string }>();
   const [expanded, setExpanded] = useState(false);
   const [source, setSource] = useState<StudyCommentaryId>("mhcc-zh");
   const dialog = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const current = verses[index];
   const verse = current?.verse ?? 1;
+  const sections = useMemo(() => studySections(book, chapter, verses), [book, chapter, verses]);
+  const section = sections.find((row) => verse >= row.start && verse <= row.end);
+  const relatedGuide = guideForVerse([book, chapter, verse].join("."));
   const location = { book, chapter, verse, lang, onJump: props.onJump };
   const reference = props.title + ":" + formatVerseNumLabel(verse, current?.verseEnd);
   const labels = [
@@ -186,6 +195,53 @@ export function StudySheet(props: StudyProps) {
           <div className="study-pages" ref={body} tabIndex={0}>
             {tab === "commentary" && (
               <>
+                {section && (sections.length > 1 || section.title) && (
+                  <details key={verse} className="study-outline" data-testid="study-outline">
+                    <summary>
+                      <span>{t("reader.study.outline")}</span>
+                      <strong>
+                        {lang === "zh" && section.title} {chapter}:
+                        {formatVerseNumLabel(section.start, section.end)}
+                      </strong>
+                      <Icon name="down" />
+                    </summary>
+                    {sections.map((row) => (
+                      <button
+                        key={row.start}
+                        type="button"
+                        data-testid={"study-section-" + row.start}
+                        aria-current={section === row ? "location" : undefined}
+                        onClick={(event) => {
+                          const details = event.currentTarget.closest("details");
+                          if (details) {
+                            details.open = false;
+                            details.querySelector("summary")?.focus();
+                          }
+                          onSelect(row.index);
+                        }}
+                      >
+                        <span>
+                          {chapter}:{formatVerseNumLabel(row.start, row.end)}
+                        </span>
+                        <span>{(lang === "zh" && row.title) || verses[row.index]?.text}</span>
+                      </button>
+                    ))}
+                  </details>
+                )}
+                {relatedGuide && (
+                  <button
+                    className="study-related"
+                    type="button"
+                    data-testid="study-related"
+                    onClick={() => {
+                      setGuideChoice(undefined);
+                      setTab("library");
+                    }}
+                  >
+                    <Icon name="leaf" />
+                    {t("reader.study.topics")} · {relatedGuide.topic[lang]} <IconChevronRight />
+                  </button>
+                )}
                 <Commentary
                   {...location}
                   key={source}
@@ -223,17 +279,73 @@ export function StudySheet(props: StudyProps) {
                 )}
               </>
             )}
-            {tab === "dict" && <Dictionary {...location} key={verse} />}
-            {tab === "crossrefs" && (
-              <References {...location} key={verse} remote={online && !localOnly} />
-            )}
-            {tab === "library" && (
-              <Library {...location} online={online} reference={reference} key={verse} />
-            )}
+            <StudyExtras
+              key={verse}
+              loc={location}
+              topic={{
+                guide:
+                  (guideChoice?.verse === verse
+                    ? STUDY_GUIDES.find((item) => item.id === guideChoice.id)
+                    : undefined) ??
+                  relatedGuide ??
+                  STUDY_GUIDES[0]!,
+                setGuide: (guide) => setGuideChoice({ verse, id: guide.id }),
+              }}
+              tab={tab}
+              online={online}
+              reference={reference}
+              remote={online && !localOnly}
+            />
           </div>
         </section>
       </div>
     </dialog>
+  );
+}
+
+// Keep a lookup and the selected topic while comparing tabs. A verse change
+// remounts this subtree. Unvisited tools never load their data.
+type TopicChoice = {
+  guide: (typeof STUDY_GUIDES)[number];
+  setGuide: (guide: (typeof STUDY_GUIDES)[number]) => void;
+};
+function StudyExtras({
+  topic,
+  loc,
+  tab,
+  online,
+  reference,
+  remote,
+}: {
+  loc: Location;
+  topic: TopicChoice;
+  tab: (typeof tabs)[number];
+  online: boolean;
+  reference: string;
+  remote: boolean;
+}) {
+  const [visited, setVisited] = useState(() => new Set([tab]));
+  useEffect(() => {
+    if (!visited.has(tab)) setVisited(new Set([...visited, tab]));
+  }, [tab, visited]);
+  return (
+    <>
+      {(tab === "dict" || visited.has("dict")) && (
+        <div hidden={tab !== "dict"}>
+          <Dictionary {...loc} />
+        </div>
+      )}
+      {(tab === "crossrefs" || visited.has("crossrefs")) && (
+        <div hidden={tab !== "crossrefs"}>
+          <References {...loc} remote={remote} />
+        </div>
+      )}
+      {(tab === "library" || visited.has("library")) && (
+        <div hidden={tab !== "library"}>
+          <Library {...loc} topic={topic} online={online} reference={reference} />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -524,7 +636,9 @@ function RefList({ refs, loc, prefix }: { refs: string[]; loc: Location; prefix:
       const p = passage(ref);
       if (!p?.verseStart) return;
       const chapter = await fallbackChapter(p.book, p.chapter);
-      const row = chapter?.verses.find((v) => v.verse === p.verseStart);
+      const row = chapter?.verses.find(
+        (v: Verse) => v.verse <= p.verseStart! && (v.verseEnd ?? v.verse) >= p.verseStart!,
+      );
       if (active && row) setPreviews((prev) => ({ ...prev, [ref]: row.text }));
     });
     void Promise.allSettled(items);
@@ -647,17 +761,85 @@ function References({ remote, ...loc }: Location & { remote: boolean }) {
   );
 }
 
+function TopicShelf({
+  loc,
+  online,
+  guide,
+  setGuide,
+}: { loc: Location; online: boolean } & TopicChoice) {
+  const { t } = useTranslation();
+  const r = copy(loc.lang);
+  return (
+    <section className="study-shelf" aria-label={t("reader.study.topics")}>
+      <div className="study-meta">
+        <strong>
+          <Icon name="leaf" />
+          {t("reader.study.topics")}
+        </strong>
+        <small>{r("offlineSource")}</small>
+      </div>
+      <div className="study-topics">
+        {STUDY_GUIDES.map((item) => (
+          <button
+            type="button"
+            key={item.id}
+            aria-pressed={guide === item}
+            data-testid={"study-topic-" + item.id}
+            onClick={() => setGuide(item)}
+          >
+            {item.topic[loc.lang]}
+          </button>
+        ))}
+      </div>
+      <div aria-live="polite" className="study-topic-body">
+        <p>{guide.question[loc.lang]}</p>
+        <details key={guide.id} data-testid="study-compare">
+          <summary>
+            {t("reader.study.readTogether")} <Icon name="down" />
+          </summary>
+          <RefList loc={loc} refs={guide.refs} prefix="study-guide" />
+        </details>
+      </div>
+      <a
+        className="study-resource study-volume"
+        data-testid="study-volume"
+        href={online ? guide.url : undefined}
+        aria-disabled={!online}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        <span>
+          <Icon name="book" />
+        </span>
+        <div>
+          <small>
+            {t("reader.study.moreReading")} · {r("ed")}
+          </small>
+          <strong>{guide.title}</strong>
+          <small>{guide.author}</small>
+        </div>
+        {online && <Icon name="arrow" />}
+      </a>
+    </section>
+  );
+}
+
 function Library({
+  topic,
   book,
   chapter,
   verse,
   lang,
   reference,
+  onJump,
   online,
-}: Location & { reference: string; online: boolean }) {
+}: Location & { reference: string; online: boolean; topic: TopicChoice }) {
   const { t } = useTranslation();
   const r = copy(lang);
   const [status, setStatus] = useState("");
+  const [input, setInput] = useState("");
+  const ref = weDevoteReference(input);
+  const jump = ref && passage(ref);
   async function copyReference() {
     try {
       await navigator.clipboard.writeText(reference);
@@ -668,6 +850,7 @@ function Library({
   }
   return (
     <section data-testid="study-library">
+      <TopicShelf {...topic} loc={{ book, chapter, verse, lang, onJump }} online={online} />
       <div className="study-meta">
         <strong>{r("externalStudy")}</strong>
         <button type="button" onClick={copyReference} data-testid="study-copy-ref">
@@ -702,6 +885,36 @@ function Library({
           </a>
         );
       })}
+      <label className="study-search study-import">
+        <IconSearch />
+        <input
+          type="url"
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={t("reader.study.pasteLink")}
+          placeholder={t("reader.study.pasteLink")}
+          value={input}
+          data-testid="study-import"
+          onChange={(event) => setInput(event.target.value)}
+        />
+      </label>
+      {input.trim() &&
+        (jump && ref ? (
+          <button
+            className="study-action"
+            type="button"
+            data-testid="study-import-go"
+            onClick={() => onJump(jump.book, jump.chapter, jump.verseStart ?? 1)}
+          >
+            {readingLabel(ref, lang)}
+            <IconChevronRight />
+          </button>
+        ) : (
+          <p role="status" className="study-muted">
+            {t("reader.study.badLink")}
+          </p>
+        ))}
       {online && (
         <>
           <a

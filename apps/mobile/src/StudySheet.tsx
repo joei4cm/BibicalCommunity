@@ -7,9 +7,15 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import {
+  STUDY_GUIDES,
+  guideForVerse,
+  studySections,
+  formatVerseNumLabel,
+  weDevoteReference,
   STRONGS_ZH,
   bookNumberFromId,
   buildPartnerDeepLink,
@@ -66,6 +72,13 @@ export function StudySheet(props: Props) {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const ref = [book, chapter, verse].join(".");
+  const sections = studySections(book, chapter, verses);
+  const section = sections.find((row) => row.start <= verse && row.end >= verse);
+  const [outline, setOutline] = useState(false);
+  const relatedGuide = guideForVerse(ref);
+  const [choice, setChoice] = useState<{ ref: string; index: number }>();
+  const guide =
+    (choice?.ref === ref && STUDY_GUIDES[choice.index]) || relatedGuide || STUDY_GUIDES[0]!;
   useEffect(() => {
     let live = true;
     setFailed(false);
@@ -73,20 +86,22 @@ export function StudySheet(props: Props) {
     async function load(): Promise<Item[]> {
       if (tab === "library") {
         const sources = [
+          { title: t(locale, "reader.external.endao") + " · " + guide.title, url: guide.url },
           ...(["weread", "endao"] as const).map((id) => ({
             title: t(locale, "reader.external." + id),
             url: buildPartnerDeepLink(id, ref),
           })),
           ...listStudyMaterials({ language: lang }),
         ];
-        return sources.map((item) => ({
+        const books = sources.map((item, i) => ({
           label: item.title + " ↗",
-          text: item.url.split("/")[2]!,
+          text: i === 0 ? guide.author : item.url.split("/")[2]!,
           open: () =>
             void Linking.openURL(item.url).catch(() => {
               if (live) setFailed(true);
             }),
         }));
+        return [...(await preview(guide.refs)), ...books];
       }
       if (tab === "studyTabCommentary") {
         const data = await read<CommentaryChapter>(
@@ -123,6 +138,9 @@ export function StudySheet(props: Props) {
       const refs = Array.from(
         new Set([...relatedReadings(book, chapter, verse), ...(targets ?? [])]),
       );
+      return preview(refs);
+    }
+    async function preview(refs: string[]) {
       const previews = await Promise.all(
         refs.map(async (key) => {
           const p = parseRef(key);
@@ -151,7 +169,7 @@ export function StudySheet(props: Props) {
     return () => {
       live = false;
     };
-  }, [tab, book, chapter, verse, ref, lang, locale, retry, onJump]);
+  }, [tab, book, chapter, verse, ref, lang, locale, retry, onJump, guide]);
 
   const nearby = verses.slice(Math.max(index - 2, 0), index + 3);
   const empty =
@@ -207,7 +225,76 @@ export function StudySheet(props: Props) {
             </Pressable>
           ))}
         </View>
-        <ScrollView key={ref + tab} contentContainerStyle={s.content}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          key={ref + tab}
+          contentContainerStyle={s.content}
+        >
+          {tab === "studyTabCommentary" && section && (sections.length > 1 || section.title) && (
+            <>
+              <Pressable
+                style={s.row}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: outline }}
+                onPress={() => setOutline(!outline)}
+              >
+                <Text style={s.emphasis}>
+                  {t(locale, "reader.study.outline")} · {lang === "zh" && section.title} {chapter}:
+                  {formatVerseNumLabel(section.start, section.end)} {outline ? "⌃" : "⌄"}
+                </Text>
+              </Pressable>
+              {outline &&
+                sections.map((row) => (
+                  <Pressable
+                    key={row.start}
+                    style={s.row}
+                    onPress={() => {
+                      setOutline(false);
+                      onVerse(row.start);
+                    }}
+                  >
+                    <Text numberOfLines={1} style={row === section ? s.emphasis : s.body}>
+                      {chapter}:{formatVerseNumLabel(row.start, row.end)}{" "}
+                      {(lang === "zh" && row.title) || verses[row.index]?.text}
+                    </Text>
+                  </Pressable>
+                ))}
+            </>
+          )}
+          {tab === "studyTabCommentary" && relatedGuide && (
+            <Pressable
+              style={s.row}
+              onPress={() => {
+                setChoice(undefined);
+                setTab("library");
+              }}
+            >
+              <Text style={s.emphasis}>
+                {t(locale, "reader.study.topics")} · {relatedGuide.topic[lang]} ›
+              </Text>
+            </Pressable>
+          )}
+          {tab === "library" && (
+            <>
+              <Text style={s.emphasis}>{t(locale, "reader.study.topics")}</Text>
+              <View style={s.topics}>
+                {STUDY_GUIDES.map((item, i) => (
+                  <Pressable
+                    key={item.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: item === guide }}
+                    onPress={() => setChoice({ ref, index: i })}
+                    style={[s.button, s.topic, item === guide && s.selected]}
+                  >
+                    <Text style={[s.emphasis, item === guide && { color: "white" }]}>
+                      {item.topic[lang]}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={s.body}>{guide.question[lang]}</Text>
+            </>
+          )}
           {tab === "library" && <Text style={s.caption}>{t(locale, "reader.outsideStudy")}</Text>}
           {failed ? (
             <Pressable style={s.button} onPress={() => setRetry((n) => n + 1)}>
@@ -229,6 +316,7 @@ export function StudySheet(props: Props) {
               </Pressable>
             ))
           )}
+          {tab === "library" && <LinkImport onJump={onJump} />}
           {tab === "studyTabCrossrefs" && (
             <Text style={s.caption}>CUVS · OpenBible.info · CC BY · 2016</Text>
           )}
@@ -250,7 +338,66 @@ export function StudySheet(props: Props) {
   );
 }
 
+function LinkImport({ onJump }: Pick<Props, "onJump">) {
+  const { locale } = useLocale();
+  const lang = locale === "zh-CN" ? "zh" : locale;
+  const [input, setInput] = useState("");
+  const ref = weDevoteReference(input);
+  const [valid, setValid] = useState<string | null>();
+  useEffect(() => {
+    let active = true;
+    setValid(undefined);
+    if (!ref) return;
+    const p = parseRef(ref)!;
+    void bundledChapter(p.book, p.chapter)
+      .then((data) => {
+        if (active)
+          setValid(!p.verseStart || data.verses.some((v) => v.verse === p.verseStart) ? ref : null);
+      })
+      .catch(() => {
+        if (active) setValid(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [ref]);
+  const target = valid && valid === ref ? parseRef(valid) : null;
+  return (
+    <View style={s.context}>
+      <Text style={s.caption}>{t(locale, "reader.study.pasteLink")}</Text>
+      <TextInput
+        value={input}
+        onChangeText={setInput}
+        style={[s.body, s.row]}
+        keyboardType="url"
+        autoCapitalize="none"
+        autoCorrect={false}
+        accessibilityLabel={t(locale, "reader.study.pasteLink")}
+        placeholder="https://wd.bible/…"
+        placeholderTextColor="#596965"
+      />
+      {target && (
+        <Pressable
+          style={s.button}
+          onPress={() => onJump(target.book, target.chapter, target.verseStart ?? 1)}
+        >
+          <Text style={s.emphasis}>
+            {getBook(target.book)?.name[lang]} {target.chapter}
+            {target.verseStart ? ":" + target.verseStart : ""} ›
+          </Text>
+        </Pressable>
+      )}
+      {!!input.trim() && (!ref || valid === null) && (
+        <Text style={s.caption}>{t(locale, "reader.study.badLink")}</Text>
+      )}
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
+  topics: { flexDirection: "row", flexWrap: "wrap", gap: 5, marginVertical: 10 },
+  topic: { borderRadius: 10, paddingHorizontal: 7, backgroundColor: "#eaf2ef", flexGrow: 1 },
+  selected: { backgroundColor: "#12685e" },
   root: { flex: 1, backgroundColor: "#fffdf8" },
   header: {
     flexDirection: "row",

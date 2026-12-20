@@ -73,3 +73,17 @@ export function buildPartnerAuthUrl(partner: PartnerId, opts: PartnerAuthOptions
 export function isPartnerId(id: string): id is PartnerId {
   return id === "endao" || id === "weread";
 }
+
+/** Interpret a pasted WeDevote passage locally. Never follow or store its URL. */
+export function weDevoteReference(input: string): string | null {
+  const match =
+    /^https:\/\/wd\.bible\/(?:bible\/)?(?:verse\/)?([1-3a-z][a-z0-9]{2})\.([1-9]\d{0,2})(?:\.([1-9]\d{0,2}))?\.[a-z0-9_-]{1,32}\/?(?:[?#].*)?$/i.exec(
+      input.trim(),
+    );
+  if (!match) return null;
+  const book = BOOK_LIST[USFM.indexOf(match[1]!.toLowerCase())];
+  const chapter = Number(match[2]);
+  const verse = match[3];
+  if (!book || chapter > book.chapters || (verse && Number(verse) > 176)) return null;
+  return book.id + "." + chapter + (verse ? "." + verse : "");
+}
