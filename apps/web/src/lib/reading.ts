@@ -8,6 +8,10 @@ import {
   sanitizeCorpusVerses,
 } from "@logoshome/bible";
 
+export function verseCount(book: string, chapter: number) {
+  return counts[BOOK_LIST.findIndex((b) => b.id === book)]?.[chapter - 1] ?? 0;
+}
+
 export function passage(raw: string) {
   const input = raw
     .trim()
@@ -23,7 +27,7 @@ export function passage(raw: string) {
   const id = resolveBookId(parsed.book);
   const book = id && getBook(id);
   if (!book || parsed.chapter < 1 || parsed.chapter > book.chapters) return null;
-  const max = counts[BOOK_LIST.findIndex((b) => b.id === book.id)]?.[parsed.chapter - 1] ?? 0;
+  const max = verseCount(book.id, parsed.chapter);
   const { verseStart: start, verseEnd: end } = parsed;
   if (start != null && (start < 1 || start > max || (end != null && (end < start || end > max))))
     return null;

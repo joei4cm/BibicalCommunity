@@ -1,3 +1,4 @@
+import { useDrafts } from "../lib/drafts";
 import { useOnline } from "../hooks/useOnline";
 import { rowAction, useChatGestures } from "../hooks/useChatGestures";
 import { useThreadViewport } from "../hooks/useThreadViewport";
@@ -131,21 +132,14 @@ export function ChatPanel({
   const [kind, setKind] = useState<ConversationKind>("dm");
   const [title, setTitle] = useState("");
   const [groupPick, setGroupPick] = useState<string[]>([]);
-  // Keep unsent text in memory only, keyed by conversation.
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const draft = selectedId ? (drafts[selectedId] ?? "") : "";
+  const [selfUserId, setSelfUserId] = useState(() => localStorage.getItem("lh.userId"));
+  const drafts = useDrafts("chat", selfUserId);
+  const entry = selectedId ? drafts.entries[selectedId] : undefined;
+  const draft = entry?.text ?? "";
+  const replyId = entry?.replyId;
   function setDraft(value: string | ((prev: string) => string)) {
-    if (!selectedId) return;
-    setDrafts((prev) => {
-      const next = { ...prev };
-      const text = typeof value === "function" ? value(prev[selectedId] ?? "") : value;
-      if (text) next[selectedId] = text;
-      else delete next[selectedId];
-      return next;
-    });
+    if (selectedId) drafts.edit(selectedId, { text: typeof value === "function" ? value(draft) : value });
   }
-  const [replies, setReplies] = useState<Record<string, string | undefined>>({});
-  const replyId = selectedId ? replies[selectedId] : undefined;
   const [actions, setActions] = useState<{ id: string; x: number; y: number; above?: number } | null>(
     null,
   );
@@ -160,7 +154,6 @@ export function ChatPanel({
     { id: string; messageId: string; preview?: string; createdAt?: number }[]
   >([]);
   const [favoriteBusyId, setFavoriteBusyId] = useState<string | null>(null);
-  const [selfUserId, setSelfUserId] = useState(() => localStorage.getItem("lh.userId"));
   const pinsKey = "lh.chat.pins." + selfUserId;
   const [pins, setPins] = useState<string[]>(() => {
     try {
@@ -1316,10 +1309,6 @@ export function ChatPanel({
         ratchetHeader,
         ciphertext,
       );
-      if (replyId)
-        setReplies((prev) =>
-          prev[conversationId] === replyId ? { ...prev, [conversationId]: undefined } : prev,
-        );
       if (selectedIdRef.current !== conversationId) return;
       // Degraded still decrypts peer-to-peer after v2 seed fix; tip depends on who still needs keys.
       if (mode === "degraded") {
@@ -1341,13 +1330,15 @@ export function ChatPanel({
     }
     setBusy(true);
     const text = draft.trim();
-    setDraft("");
+    const finish = drafts.beginSend(selectedId);
+    if (!finish) { setBusy(false); return; }
     setEmojiOpen(false);
     stickToBottomRef.current = true;
     try {
       await sendEncryptedPayload({ v: 1, kind: "text", text });
+      finish(true);
     } catch (e) {
-      setDraft((cur) => (cur ? text + "\n" + cur : text));
+      finish(false);
       if (selectedIdRef.current === selectedId) {
         const code = normalizeErrorCode(e);
         setNote(isLoadFailureNote(code) ? "send_failed_draft" : code);
@@ -1361,7 +1352,7 @@ export function ChatPanel({
     if (!selectedId || !getToken() || busy || dmPeerBlocked) return false;
     setBusy(true);
     let caption = "";
-    let clearedDraft = false;
+
     try {
       const minted = await api<{ key: string; putUrl: string }>("/v1/media/upload-url", {
         method: "POST",
@@ -1379,8 +1370,7 @@ export function ChatPanel({
       });
       if (!putRes.ok) throw new Error("media_upload_failed");
       caption = voice ? "" : draft.trim();
-      setDraft((cur) => (cur === draft ? "" : cur));
-      clearedDraft = true;
+
       if (selectedIdRef.current === selectedId) {
         setEmojiOpen(false);
         stickToBottomRef.current = true;
@@ -1395,13 +1385,14 @@ export function ChatPanel({
         voice,
         enc: contentKey,
       });
+      // Voice notes carry the reply reference but never send the typed caption.
+      if (entry) drafts.clearIfUnchanged(selectedId, entry.revision, !!voice);
       requestAnimationFrame(() => {
         if (selectedIdRef.current === selectedId) scrollMessagesToBottom(true);
       });
       return true;
     } catch (e) {
       if (voice) return false;
-      if (clearedDraft && caption) setDraft((cur) => (cur ? caption + "\n" + cur : caption));
       if (selectedIdRef.current === selectedId) setNote(e instanceof Error ? e.message : "error");
       return false;
     } finally {
@@ -1594,7 +1585,7 @@ export function ChatPanel({
   }, []);
   function reply(id: string) {
     if (!selectedId) return;
-    setReplies((prev) => ({ ...prev, [selectedId]: id }));
+    drafts.edit(selectedId, { replyId: id });
     requestAnimationFrame(() => composerRef.current?.focus());
   }
   function quote(id: string) {
@@ -1635,7 +1626,7 @@ export function ChatPanel({
         if (menu?.open) menu.open = false;
         else if (searchOpen) setSearchOpen(false);
         else if (emojiOpen) setEmojiOpen(false);
-        else if (replyId && selectedId) setReplies((prev) => ({ ...prev, [selectedId]: undefined }));
+        else if (replyId && selectedId) drafts.edit(selectedId, { replyId: undefined });
         else setSelectedId(null);
       }
     }
@@ -1820,6 +1811,7 @@ export function ChatPanel({
               ) : null}
               {mine && m.contentType !== "control" && (
                 <span
+                  role="img"
                   className={`im-receipt${isRead ? " is-read" : ""}`}
                   data-testid={
                     m.id.startsWith("temp_")
@@ -2103,6 +2095,7 @@ export function ChatPanel({
                 {t(flash)}
               </span>
             )}
+            {drafts.failed && <p role="alert" className="im-banner">{t("draft.warning")}</p>}
             {replyId && (
               <div className="im-reply-draft" data-testid="reply-draft">
                 <Icon name="reply" />
@@ -2110,7 +2103,7 @@ export function ChatPanel({
                 <button
                   type="button"
                   aria-label={t("chat.replyCancel")}
-                  onClick={() => setReplies((prev) => ({ ...prev, [selected.id]: undefined }))}
+                  onClick={() => drafts.edit(selected.id, { replyId: undefined })}
                 >
                   <Icon name="close" />
                 </button>
@@ -2156,6 +2149,8 @@ export function ChatPanel({
                   type="file"
                   className="sr-only"
                   accept="image/*,audio/*,video/*,.pdf,.txt,.doc,.docx"
+                  aria-label={t("chat.attach")}
+                  tabIndex={-1}
                   data-testid="chat-attach-input"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
@@ -2170,7 +2165,7 @@ export function ChatPanel({
                 value={draft}
                 aria-label={t("chat.message")}
                 placeholder={t("chat.message")}
-                disabled={dmPeerBlocked}
+                disabled={dmPeerBlocked || !drafts.ready}
                 data-testid="chat-composer"
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -2357,7 +2352,7 @@ export function ChatPanel({
                   {visibleConversations.map((c) => {
                     const label = convoLabel(c);
                     const unread = c.unreadCount ?? 0;
-                    const draftText = drafts[c.id]?.trim();
+                    const draftText = drafts.entries[c.id]?.text.trim();
                     const latest = previews[c.id];
                     const preview = latest && latest.at >= (c.lastMessageAt ?? 0) ? latest.text : null;
                     const expanded = openRow === c.id;

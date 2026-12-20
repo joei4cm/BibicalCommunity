@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useDrafts } from "../lib/drafts";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Icon, IconChevronRight, IconCheck } from "../components/icons";
@@ -9,20 +10,31 @@ import { bookSlug } from "@logoshome/bible";
 import { passage, readingPath } from "../lib/reading";
 import { copy, dailyReading, guidedPlans, type ReadingLang } from "./reading-copy";
 
-export function Journal({ reference, lang }: { reference: string; lang: ReadingLang }) {
-  const { t } = useTranslation();
-  const r = copy(lang);
-  const [draft, setDraft] = useState("");
+type JournalProps = { reference: string; lang: ReadingLang; draftId: string };
+
+function useJournal(id: string, reference: string, localOnly = false) {
+  const account = localOnly ? null : localStorage.getItem("lh.userId");
+  const drafts = useDrafts("journal", account);
+  const row = drafts.entries[id];
+  const text = row?.text ?? "";
   const [status, setStatus] = useState<"idle" | "saving" | "failed" | "saved">("idle");
+  const sending = useRef(false);
+  const edit = (text: string) => {
+    setStatus("idle");
+    drafts.edit(id, { text });
+  };
   async function save() {
     const p = passage(reference);
-    if (!p || !draft.trim() || status === "saving") return;
+    if (!p || !account || !row || !text.trim() || sending.current) return false;
+    sending.current = true;
     setStatus("saving");
     try {
-      const encrypted = await encryptJson({ text: draft.trim() }, "note");
-      await api("/v1/annotations", {
+      const encrypted = await encryptJson({ text: text.trim() }, "note");
+      if (localStorage.getItem("lh.userId") !== account) return false;
+      const result = await api<{id: string}>("/v1/annotations", {
         method: "POST",
         body: JSON.stringify({
+          requestId: row.revision,
           translationId: "cuvs",
           kind: "note",
           ref: {
@@ -34,42 +46,59 @@ export function Journal({ reference, lang }: { reference: string; lang: ReadingL
           ...encrypted,
         }),
       });
-      setDraft("");
+      if (!result?.id) throw new Error("Missing annotation");
+      if (!drafts.clearIfUnchanged(id, row.revision)) return false;
       setStatus("saved");
+      return true;
     } catch {
       setStatus("failed");
+      return false;
+    } finally {
+      sending.current = false;
     }
   }
+  return { text, edit, save, status, busy: !drafts.ready || status === "saving", failed: drafts.failed };
+}
+
+function JournalEditor({ journal, lang }: { journal: ReturnType<typeof useJournal>; lang: ReadingLang }) {
+  const { t } = useTranslation();
+  const r = copy(lang);
+  const { text, edit, save, status, busy } = journal;
+  const editor = useRef<HTMLDetailsElement>(null);
+  const hasText = !!text;
+  useEffect(() => {
+    if (editor.current && (hasText || status === "failed")) editor.current.open = true;
+  }, [hasText, status]);
   return (
-    <details className="reading-journal">
-      <summary>
-        <Icon name="compose" />
-        {r("journal")}
-      </summary>
-      <textarea
-        aria-label={r("journal")}
-        placeholder={r("journalHint")}
-        rows={3}
-        value={draft}
-        disabled={status === "saving"}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          setStatus("idle");
-        }}
-      />
-      <button
-        type="button"
-        className="btn ghost"
-        data-testid="journal-save"
-        onClick={() => void save()}
-        disabled={!draft.trim() || status === "saving"}
-      >
-        {t("reader.saveNote")}
-      </button>
-      {status === "saved" && <p role="status">{r("saved")}</p>}
-      {status === "failed" && <p role="alert">{r("retry")}</p>}
-    </details>
+    <>
+      <details className="reading-journal" ref={editor}>
+        <summary>
+          <Icon name="compose" />
+          {r("journal")}
+        </summary>
+        <textarea
+          aria-label={r("journal")}
+          placeholder={r("journalHint")}
+          rows={3}
+          value={text}
+          disabled={busy}
+          onChange={(e) => edit(e.target.value)}
+        />
+        <button type="button" className="btn ghost" data-testid="journal-save"
+          onClick={() => void save()} disabled={!text.trim() || busy}>
+          {t("reader.saveNote")}
+        </button>
+        {status === "saved" && <p role="status">{r("saved")}</p>}
+      </details>
+      {status === "failed" && <p role="alert">{t("draft.retryNote")}</p>}
+      {journal.failed && <p role="alert">{t("draft.warning")}</p>}
+    </>
   );
+}
+
+export function Journal({ reference, lang, draftId }: JournalProps) {
+  const journal = useJournal(draftId, reference);
+  return <JournalEditor lang={lang} journal={journal} />;
 }
 
 export function DailyCard({ lang, resume, localOnly = false }: { lang: ReadingLang; resume: string | null; localOnly?: boolean }) {
@@ -84,6 +113,7 @@ export function DailyCard({ lang, resume, localOnly = false }: { lang: ReadingLa
     };
   }, []);
   const r = copy(lang);
+  const { t } = useTranslation();
   const daily = dailyReading(now, lang);
   const ref = passage(daily.ref)!;
   const path = localOnly
@@ -95,6 +125,14 @@ export function DailyCard({ lang, resume, localOnly = false }: { lang: ReadingLa
   const [expanded, setExpanded] = useState(resume);
   const done = completed === daily.key;
   const open = expanded === daily.key;
+  const journal = useJournal("daily." + daily.key, daily.ref, localOnly);
+  const hasDraft = !!journal.text.trim();
+  async function finish() {
+    if (hasDraft && !(await journal.save())) return;
+    localStorage.setItem(storage, daily.key);
+    setCompleted(daily.key);
+    setExpanded(null);
+  }
   return (
     <section className="daily-card" data-testid="daily-card">
       <div className="daily-art">
@@ -119,7 +157,7 @@ export function DailyCard({ lang, resume, localOnly = false }: { lang: ReadingLa
             </>
           ) : (
             <>
-              {r("meditate")}
+              {open ? r("collapse") : hasDraft ? t("draft.resume") : r("meditate")}
               <Icon name={open ? "up" : "arrow"} />
             </>
           )}
@@ -133,20 +171,24 @@ export function DailyCard({ lang, resume, localOnly = false }: { lang: ReadingLa
             <IconChevronRight />
           </Link>
           <p>{daily.note}</p>
-          {!localOnly && <Journal key={daily.key} reference={daily.ref} lang={lang} />}
+          <small>{r("weekly")}</small>
+          {!localOnly && <JournalEditor key={daily.key} journal={journal} lang={lang} />}
           <p>{r("response")}</p>
           {!done && (
             <button
               type="button"
               className="btn"
               data-testid="daily-finish"
-              onClick={() => {
-                localStorage.setItem(storage, daily.key);
-                setCompleted(daily.key);
-                setExpanded(null);
-              }}
+              disabled={!localOnly && journal.busy}
+              onClick={() => void finish()}
             >
-              {r("completeDaily")}
+              {hasDraft ? t("draft.saveAndFinish") : r("completeDaily")}
+            </button>
+          )}
+          {!done && hasDraft && !journal.failed && (
+            <button type="button" className="btn ghost" data-testid="journal-keep"
+              disabled={journal.busy} onClick={() => setExpanded(null)}>
+              {t("draft.keep")}
             </button>
           )}
         </div>

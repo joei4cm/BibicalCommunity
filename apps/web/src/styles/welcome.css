@@ -638,3 +638,27 @@
   width: 1.2rem;
   height: 1.2rem;
 }
+
+.login-resume {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+  padding: .85rem;
+  border-radius: .85rem;
+  background: var(--lh-accent-soft);
+  color: var(--lh-accent);
+  line-height: 1.55;
+  cursor: pointer;
+}
+.login-resume input {
+  flex: none;
+  width: 1.2rem;
+  height: 1.2rem;
+  margin: .16rem 0;
+  accent-color: var(--lh-accent);
+}
+.login-resume small {
+  display: block;
+  margin-top: .2rem;
+  color: var(--lh-ink-muted);
+}

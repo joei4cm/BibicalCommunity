@@ -62,6 +62,7 @@ const labels = {
   ],
   title: ["读经计划", "Reading plans", "読書プラン"],
   daily: ["每日灵修", "Daily reflection", "今日の黙想"],
+  weekly: ["每周循环 · 七日默想", "Weekly cycle · Seven reflections", "毎週繰り返す7日間の黙想"],
   meditate: ["开始灵修", "Reflect", "黙想する"],
   picks: ["精选计划", "Guided plans", "おすすめ"],
   preview: ["阅读安排", "Readings", "日程"],

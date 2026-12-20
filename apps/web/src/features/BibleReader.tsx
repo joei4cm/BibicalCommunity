@@ -1,3 +1,4 @@
+import { PassagePicker } from "./PassagePicker";
 import { useReaderPosition } from "../lib/use-reader-position";
 import { ReaderLibrary } from "../components/OfflineLibrary";
 import { VerseTap } from "@logoshome/shared";
@@ -31,7 +32,7 @@ import {
   rangeForHighlightAt,
   type VerseRange,
 } from "../lib/reader-selection";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   adjacentChapter,
@@ -41,7 +42,6 @@ import {
   weDevoteReference,
   getBook,
   isPartnerId,
-  bookAbbr,
   listBooks,
   listDownloadableCorpusCatalog,
   listTranslations,
@@ -771,13 +771,8 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
   const [readerHistory, setReaderHistory] = useState<ReaderHistoryEntry[]>(() => localOnly ? [] : loadReaderHistory());
   const [corpusHint, setCorpusHint] = useState<string | null>(null);
   const [showCatalog, setShowCatalog] = useState(false);
-  const [passagePickerOpen, setPassagePickerOpen] = useState(false);
-  const [pickerStep, setPickerStep] = useState<"book" | "chapter" | "verse">("book");
-  const [pickerTestament, setPickerTestament] = useState<"ot" | "nt">(
-    () => getBook(routeBookId)?.testament ?? "nt",
-  );
-  const [pickerBookId, setPickerBookId] = useState(routeBookId);
-  const [pickerChapter, setPickerChapter] = useState(routeChapter);
+  const location = useLocation();
+  const passagePickerOpen = location.state?.passagePicker === true;
   const folioRef = useRef<HTMLDivElement | null>(null);
   const [layoutOpen, setLayoutOpen] = useState(false);
   function closeLayout() {
@@ -795,10 +790,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
   const bookNameLocale = bookLocaleKey(i18n.language || "zh-CN");
   const currentBook = getBook(bookId) ?? books[0];
   const ref = `${bookId}.${chapterNum}`;
-  const chapterOptions = useMemo(
-    () => Array.from({ length: currentBook?.chapters ?? 1 }, (_, i) => i + 1),
-    [currentBook?.chapters],
-  );
   const corpusCatalog = useMemo(() => listDownloadableCorpusCatalog(), []);
   const fontSize = fontSizePtToRem(fontSizePt);
   const activeFontGroup = fontGroupForLanguage(getTranslation(translationId)?.language);
@@ -1405,18 +1396,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
     setFocusVerse(null);
   }, [focusVerse, chapter, bookId, chapterNum]);
 
-  const pickerChapterOptions = useMemo(() => {
-    const book = getBook(pickerBookId);
-    return Array.from({ length: book?.chapters ?? 1 }, (_, i) => i + 1);
-  }, [pickerBookId]);
-
-  const pickerVerseOptions = useMemo(() => {
-    if (pickerBookId === bookId && pickerChapter === chapterNum && chapter && "verses" in chapter) {
-      return chapter.verses.map((v) => v.verse);
-    }
-    return Array.from({ length: 50 }, (_, i) => i + 1);
-  }, [pickerBookId, pickerChapter, bookId, chapterNum, chapter]);
-
   async function removeBookmark(id: string) {
     if (!getToken()) return;
     try {
@@ -1660,7 +1639,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
             setTranslationId(translationId);
             setBookId(prevCursor.bookId);
             setChapterNum(prevCursor.chapter);
-            setPassagePickerOpen(false);
             setTidPickerOpen(false);
           }}
         >
@@ -1687,7 +1665,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
             setTranslationId(translationId);
             setBookId(nextCursor.bookId);
             setChapterNum(nextCursor.chapter);
-            setPassagePickerOpen(false);
             setTidPickerOpen(false);
           }}
         >
@@ -1733,11 +1710,9 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
   }
 
   function openPassagePicker() {
-    setPickerBookId(bookId);
-    setPickerChapter(chapterNum);
-    setPickerTestament(getBook(bookId)?.testament ?? "nt");
-    setPickerStep("book");
-    setPassagePickerOpen(true);
+    // Give the native Back gesture one history entry to dismiss. Picking
+    // replaces that entry so Back never reopens a completed selection.
+    navigate(location.pathname + location.search, { state: { passagePicker: true } });
     setLayoutOpen(false);
     setTidPickerOpen(false);
     setSettingsOpen(false);
@@ -1758,19 +1733,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
       }))
       .filter((g) => g.items.length > 0);
   }, [translations, t]);
-
-  const pickerBooks = useMemo(() => {
-    if (bookPickerMode === "abbr") return listBooks();
-    return listBooks({ testament: pickerTestament });
-  }, [bookPickerMode, pickerTestament]);
-
-  const pickerBookSections = useMemo(() => {
-    if (bookPickerMode !== "abbr") return null;
-    return [
-      { key: "ot" as const, label: t("reader.testamentOt"), books: listBooks({ testament: "ot" }) },
-      { key: "nt" as const, label: t("reader.testamentNt"), books: listBooks({ testament: "nt" }) },
-    ];
-  }, [bookPickerMode, t]);
 
   function pickBookPickerMode(mode: BookPickerMode) {
     setBookPickerMode(mode);
@@ -1834,6 +1796,8 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
             type="button"
             className="bible-passage-trigger"
             data-testid="reader-passage-title"
+            aria-haspopup="dialog"
+            aria-expanded={passagePickerOpen}
             onClick={openPassagePicker}
             aria-label={`${t("reader.book")} ${t("reader.chapter")} · ${passageTitle}:${position.verse}`}
           >
@@ -1884,7 +1848,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
             onClick={() => {
               setDockCollapsed((c) => !c);
               setTidPickerOpen(false);
-              setPassagePickerOpen(false);
               setLayoutOpen(false);
               setSettingsOpen(false);
             }}
@@ -1899,7 +1862,6 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
             aria-expanded={tidPickerOpen}
             onClick={() => {
               setTidPickerOpen((v) => !v);
-              setPassagePickerOpen(false);
               setLayoutOpen(false);
               setSettingsOpen(false);
             }}
@@ -1981,147 +1943,11 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
       )}
 
       {passagePickerOpen && (
-        <div className="bible-modal-backdrop" role="presentation" onClick={() => setPassagePickerOpen(false)}>
-        <div
-          className="bible-picker bible-modal-sheet"
-          data-testid="reader-passage-picker"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="bible-picker-steps">
-            {(["book", "chapter", "verse"] as const).map((step) => (
-              <button
-                key={step}
-                type="button"
-                className={`bible-text-btn${pickerStep === step ? " is-on" : ""}`}
-                onClick={() => setPickerStep(step)}
-              >
-                {step === "book" ? t("reader.book") : step === "chapter" ? t("reader.chapter") : t("reader.verse")}
-              </button>
-            ))}
-            <button type="button" className="bible-text-btn" onClick={() => setPassagePickerOpen(false)}>
-              ✕
-            </button>
-          </div>
-          {pickerStep === "book" && (
-            <>
-              {bookPickerMode === "full" && (
-                <div className="bible-picker-testament" role="tablist" data-testid="reader-picker-testament">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={pickerTestament === "ot"}
-                    className={`bible-text-btn${pickerTestament === "ot" ? " is-on" : ""}`}
-                    onClick={() => setPickerTestament("ot")}
-                  >
-                    {t("reader.testamentOt")}
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={pickerTestament === "nt"}
-                    className={`bible-text-btn${pickerTestament === "nt" ? " is-on" : ""}`}
-                    onClick={() => setPickerTestament("nt")}
-                  >
-                    {t("reader.testamentNt")}
-                  </button>
-                </div>
-              )}
-              {bookPickerMode === "abbr" && pickerBookSections ? (
-                <div className="bible-picker-grouped" data-testid="reader-picker-books">
-                  {pickerBookSections.map((section) => (
-                    <div key={section.key} className="bible-picker-group">
-                      <p className="bible-picker-group-label">{section.label}</p>
-                      <ul className="bible-picker-grid bible-picker-books">
-                        {section.books.map((b) => (
-                          <li key={b.id}>
-                            <button
-                              type="button"
-                              className={`bible-picker-item${pickerBookId === b.id ? " is-on" : ""}`}
-                              title={b.name[bookNameLocale]}
-                              aria-label={b.name[bookNameLocale]}
-                              data-testid={`reader-picker-book-${b.id}`}
-                              onClick={() => {
-                                setPickerBookId(b.id);
-                                setPickerChapter(1);
-                                setPickerStep("chapter");
-                              }}
-                            >
-                              {bookAbbr(b.id, bookNameLocale)}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <ul
-                  className="bible-picker-list bible-picker-books-full"
-                  data-testid="reader-picker-books"
-                >
-                  {pickerBooks.map((b) => (
-                    <li key={b.id}>
-                      <button
-                        type="button"
-                        className={`bible-picker-item${pickerBookId === b.id ? " is-on" : ""}`}
-                        data-testid={`reader-picker-book-${b.id}`}
-                        onClick={() => {
-                          setPickerBookId(b.id);
-                          setPickerChapter(1);
-                          setPickerStep("chapter");
-                        }}
-                      >
-                        {b.name[bookNameLocale]}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
-          )}
-          {pickerStep === "chapter" && (
-            <ul className="bible-picker-grid" data-testid="reader-picker-chapters">
-              {pickerChapterOptions.map((n) => (
-                <li key={n}>
-                  <button
-                    type="button"
-                    className={`bible-picker-item${pickerChapter === n ? " is-on" : ""}`}
-                    onClick={() => {
-                      // Jump immediately from v1; optional 节 tab for verse targeting.
-                      setPickerChapter(n);
-                      setPassagePickerOpen(false);
-                      goToPassage(translationId, pickerBookId, n, { verse: 1 });
-                    }}
-                  >
-                    {n}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {pickerStep === "verse" && (
-            <ul className="bible-picker-grid" data-testid="reader-picker-verses">
-              {pickerVerseOptions.map((n) => (
-                <li key={n}>
-                  <button
-                    type="button"
-                    className="bible-picker-item"
-                    data-testid={`reader-picker-verse-${n}`}
-                    onClick={() => {
-                      setPassagePickerOpen(false);
-                      goToPassage(translationId, pickerBookId, pickerChapter, { verse: n });
-                    }}
-                  >
-                    {n}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        </div>
+        <PassagePicker book={bookId} chapter={chapterNum} verse={position.verse}
+          currentVerses={studyVerses} locale={bookNameLocale} mode={bookPickerMode}
+          onMode={pickBookPickerMode} onClose={() => navigate(-1)}
+          onPick={(book, chapter, verse) => goToPassage(translationId, book, chapter, { verse, replace: true })}
+        />
       )}
 
       {(layoutOpen || dockPanel === "settings") && (

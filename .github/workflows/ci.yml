@@ -71,6 +71,8 @@ jobs:
           curl -fsS --retry 20 --retry-delay 2 --retry-all-errors http://localhost:5173/health
           CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-reading-local.mjs
           CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-navigation-local.mjs
+          CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-reader-picker-abbr.mjs
+          CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-draft-continuity.mjs
       - name: Native call answer and multi-device dismissal with local D1
         env:
           WRANGLER_SEND_METRICS: "false"

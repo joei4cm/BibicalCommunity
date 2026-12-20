@@ -769,6 +769,7 @@ export function PlansPage() {
                     {todayDay && (
                       <Journal
                         key={activeSub.planId + "." + activeSub.progressDay}
+                        draftId={"plan." + activeSub.planId + "." + activeSub.progressDay}
                         reference={todayDay.ref}
                         lang={lang}
                       />

@@ -86,3 +86,33 @@ export function localReaderPath(place?: ReaderPlace | null): string {
 export function saveLocalReaderPlace(place: ReaderPlace): void {
   localStorage.setItem(LOCAL_PLACE_KEY, JSON.stringify(place));
 }
+
+/** Only the current guest chapter and today's completion are eligible for
+ * an explicit, one-time transfer on account creation. Never import history. */
+export function guestProgress(now = new Date()) {
+  const place = parseReaderPlace(localStorage.getItem(LOCAL_PLACE_KEY));
+  const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].join("-");
+  const daily = localStorage.getItem("lh.localReading.daily") === today ? today : null;
+  const chapter = place?.tid === "cuvs" ? place : null;
+  if (!daily && !chapter) return null;
+  return { chapter, daily };
+}
+
+export function continueGuestReading(progress: NonNullable<ReturnType<typeof guestProgress>>) {
+  if (!localStorage.getItem("lh.userId")) return;
+  const {chapter, daily} = progress;
+  if (daily) localStorage.setItem("lh.dailyDone." + localStorage.getItem("lh.userId"), daily);
+  if (!chapter) return;
+  saveReaderPlace(chapter);
+  try {
+    const position = JSON.parse(localStorage.getItem("lh.localReading.position") ?? "null");
+    if (position?.passage?.toLowerCase() === `cuvs.${chapter.bookSlug}.${chapter.chapter}` &&
+        Number.isSafeInteger(position.verse) && position.verse > 0 && position.verse <= 176 &&
+        Number.isFinite(position.offset) && position.offset >= -1 && position.offset <= 128) {
+      const {passage, verse, offset} = position;
+      localStorage.setItem(readerStorageKey("position"), JSON.stringify({passage, verse, offset}));
+    }
+  } catch {
+    // Older installations only have a chapter.
+  }
+}

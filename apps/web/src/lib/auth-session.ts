@@ -10,6 +10,7 @@ export function clearAuthSession(): void {
     for (const key of SESSION_KEYS) {
       localStorage.removeItem(key);
     }
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("lh:forget-drafts"));
   } catch {
     /* ignore */
   }
