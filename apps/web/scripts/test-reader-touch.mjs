@@ -58,10 +58,16 @@ try {
   async function boundary() {
     return page.evaluate(() => {
       const at = (x, y) => document.elementFromPoint(x, y)?.closest("[data-verse]")?.dataset.verse;
-      for (let y = 470; y < 630; y += 2)
-        for (let x = 220; x < 320; x += 4) {
-          if (at(x, y) && at(x, y - 12) && at(x, y) !== at(x, y - 12)) return { x, y };
+      // Adjacent lines can have more than 12px of leading with fallback fonts.
+      // Use actual inline fragments and cross a same-line verse boundary instead.
+      for (const verse of document.querySelectorAll(".verse-inline")) {
+        for (const rect of verse.getClientRects()) {
+          const x = Math.ceil(rect.left) + 5;
+          const y = Math.round(rect.top + rect.height / 2);
+          if (x < 155 || y < 260 || y > innerHeight - 220) continue;
+          if (at(x, y) && at(x - 12, y) && at(x, y) !== at(x - 12, y)) return { x, y };
         }
+      }
       throw Error("No verse boundary");
     });
   }
@@ -85,7 +91,7 @@ try {
     [
       "move and return",
       [
-        [0, -12],
+        [-12, 0],
         [0, 0],
       ],
     ],
@@ -94,7 +100,7 @@ try {
     [
       "chapter swipe",
       [
-        [0, -12],
+        [-12, 0],
         [-42, -14],
         [-86, -14],
         [-137, -12],
@@ -127,7 +133,7 @@ try {
   assert.ok(bar.height < 60, "offline toolbar should occupy a single row");
   const { x, y } = await boundary();
   await touch("touchStart", { x, y });
-  await touch("touchMove", { x, y: y - 12 });
+  await touch("touchMove", { x: x - 12, y });
   await touch("touchMove", { x, y });
   await touch("touchEnd");
   assert.deepEqual(await selected(), [1, 2, 3]);
@@ -139,11 +145,14 @@ try {
   // Physical mouse drags still select across verse boundaries.
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x, y - 12, { steps: 4 });
+  await page.mouse.move(x - 12, y, { steps: 4 });
   await page.mouse.up();
   assert.ok((await selected()).length >= 2);
   assert.deepEqual(failures, []);
   console.log("Reader scroll, cancellation, swipe, tap, range and keyboard passed");
+} catch (error) {
+  if (process.env.GITHUB_ACTIONS) console.error("::error::" + error.message.replaceAll("\n", " "));
+  throw error;
 } finally {
   await browser.close();
   server.httpServer.close();
