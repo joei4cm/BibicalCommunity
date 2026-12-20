@@ -96,7 +96,6 @@ export default function BibleScreen() {
   const [revision, setRevision] = useState(0);
   const scroll = useRef<ScrollView>(null);
   const tap = useRef(new VerseTap()).current;
-  const lastScroll = useRef(-Infinity);
   const notesY = useRef(0);
   function goTo(book: string, chapter: number, verse: number | null = null) {
     tap.cancel();
@@ -800,10 +799,7 @@ export default function BibleScreen() {
         onScrollBeginDrag={() => tap.cancel()}
         onMomentumScrollBegin={() => tap.cancel()}
         scrollEventThrottle={32}
-        onScroll={() => {
-          lastScroll.current = Date.now();
-          tap.cancel();
-        }}
+        onScroll={() => tap.scroll(Date.now())}
       >
         {loading && <ActivityIndicator color="#0f6b5c" />}
         {error && (
@@ -826,8 +822,7 @@ export default function BibleScreen() {
             style={[styles.proseBlock, { backgroundColor: skinPalette.readerBg }]}
             testID="reader-prose"
             onTouchStart={({ nativeEvent: e }) => {
-              if (e.touches.length === 1 && Date.now() - lastScroll.current >= 90)
-                tap.start(e.pageX, e.pageY);
+              if (e.touches.length === 1) tap.start(e.pageX, e.pageY, Date.now());
               else tap.cancel();
             }}
             onTouchMove={({ nativeEvent: e }) =>

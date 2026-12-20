@@ -23,3 +23,18 @@ test("a drag, return to origin or cancellation cannot become a tap", () => {
   tap.start(20, 20);
   assert.equal(tap.finish(20, 20), true);
 });
+
+test("distinguish an instant jump from stopping continuous scroll", () => {
+  const tap = new VerseTap();
+  tap.scroll(100);
+  tap.start(10, 10, 115);
+  assert.equal(tap.finish(10, 10), true);
+  tap.start(20, 20, 240);
+  tap.scroll(250);
+  assert.equal(tap.finish(20, 20), false);
+  tap.scroll(270);
+  tap.start(20, 20, 285);
+  assert.equal(tap.finish(20, 20), false);
+  tap.start(20, 20, 500);
+  assert.equal(tap.finish(20, 20), true);
+});
