@@ -8,7 +8,9 @@ import { Icon, IconSearch, IconMore, IconChevronLeft } from "../components/icons
 import { PaperLayer, ReaderPaper, useReaderPattern } from "./ReaderPaper";
 import { StudySheet } from "./StudySheet";
 import { copy } from "./reading-copy";
-import { fallbackChapter, findVerses, localText, passage, readingLabel, type ScriptureHit } from "../lib/reading";
+import { SearchSheet } from "./StudyLookup";
+import { StudyTray } from "./StudyCompare";
+import { fallbackChapter } from "../lib/reading";
 import {
   useCallback,
   useEffect,
@@ -40,7 +42,6 @@ import {
   bookIdFromSlug,
   bookSlug,
   buildPartnerDeepLink,
-  weDevoteReference,
   getBook,
   isPartnerId,
   listBooks,
@@ -842,45 +843,17 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
       );
     });
   }, [chapter, dualPane, routeVerse, routeEnd]);
-  const [allBooks, setAllBooks] = useState(true);
-  const [results, setResults] = useState<ScriptureHit[]>([]);
-  const [searchState, setSearchState] = useState<"idle" | "loading" | "failed">("idle");
-  const searchAll = allBooks && translationId === "cuvs";
-  const jumpRef = weDevoteReference(searchQuery) ?? searchQuery;
-  const jump = passage(jumpRef);
-  useEffect(() => {
-    if (dockPanel !== "search" || !searchAll || !searchQuery.trim() || /^https?:/i.test(searchQuery.trim())) {
-      setSearchState("idle");
-      setResults([]);
-      return;
-    }
-    let current = true;
-    setSearchState("loading");
-    setResults([]);
-    const timer = setTimeout(async () => {
-      try {
-        const corpus = await localText();
-        if (!current) return;
-        setResults(findVerses(corpus, searchQuery));
-        setSearchState("idle");
-      } catch {
-        if (current) setSearchState("failed");
-      }
-    }, 160);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [dockPanel, searchAll, searchQuery]);
-  const searchHits = useMemo(() => {
-    if (searchAll) return results;
-    if (!chapter || "external" in chapter) return [];
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    return chapter.verses
-      .filter((v) => displayVerseText(v.text).toLowerCase().includes(q))
-      .map((v) => ({ ...v, book: bookId, chapter: chapterNum }));
-  }, [chapter, searchQuery, searchAll, results, bookId, chapterNum]);
+  const studyLocation = {
+    book: bookId,
+    chapter: chapterNum,
+    verse: studyVerses[studyIndex]?.verse ?? 1,
+    lang: bookNameLocale,
+    onJump(book: string, chapter: number, verse?: number, end?: number) {
+      goToPassage(translationId, book, chapter, { verse, end });
+      setDockPanel(null);
+    },
+  };
+  const trayKey = "lh.study.compare." + (localStorage.getItem("lh.userId") || "guest");
 
   const refreshInstalledCorpus = useCallback(async () => {
     try {
@@ -2342,7 +2315,9 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
         />
       )}
 
-      {dockPanel === "study" && (
+      {(dockPanel === "study" || dockPanel === "search") && (
+        <StudyTray key={trayKey} storageKey={trayKey} loc={studyLocation}>
+        {dockPanel === "study" ? (
         <StudySheet
           key={bookId + "." + chapterNum}
           book={bookId}
@@ -2358,67 +2333,14 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
           onSelect={selectStudy}
           onClose={() => setDockPanel(null)}
           onWrite={openNote}
-          onJump={(book, chapter, verse) => {
-            goToPassage(translationId, book, chapter, { verse });
-            setDockPanel(null);
-          }}
+          onJump={studyLocation.onJump}
         />
-      )}
-
-      {dockPanel === "search" && (
-        <div className="bible-modal-backdrop" role="presentation" onClick={() => setDockPanel(null)}>
-        <div
-          className="bible-dock-panel bible-dock-panel--modal"
-          data-testid="reader-search-panel"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="bible-modal-close-row">
-            <button type="button" className="bible-text-btn" onClick={() => setDockPanel(null)}>✕</button>
-          </div>
-          <h2>{t("reader.search")}</h2>
-          {translationId==="cuvs" && <div className="bible-study-tabs">
-            {[true,false].map(all=><button key={String(all)} type="button" className={"bible-study-tab"+(searchAll===all?" is-on":"")} aria-pressed={searchAll===all} onClick={()=>setAllBooks(all)}>{r(all?"all":"here")}</button>)}
-          </div>}
-          <div className="field">
-            <input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={r("search")} aria-label={t("reader.search")}
-              data-testid="reader-search-input"
-              autoFocus
-            />
-          </div>
-          <ul className="bible-dock-list">
-            {jump && <li><button type="button" className="linkish" data-testid="reader-jump" onClick={()=>{
-              goToPassage(translationId,jump.book,jump.chapter,{verse:jump.verseStart ?? 1,end:jump.verseEnd});
-              setDockPanel(null);
-            }}>{readingLabel(jumpRef,bookNameLocale)} →</button></li>}
-            {searchState==="loading" && <li>{t("common.loading")}</li>}
-            {searchState==="failed" && <li>{t("reader.chapterLoadFailed")}</li>}
-            {!jump && searchQuery.trim() && searchState==="idle" && searchHits.length === 0 && (
-              <li className="muted">{t("reader.searchEmpty")}</li>
-            )}
-            {searchAll && searchHits.length===60 && <li className="muted">{r("limit")}</li>}
-            {searchHits.map((v) => (
-              <li key={v.book+"."+v.chapter+"."+v.verse}>
-                <button
-                  type="button"
-                  className="linkish"
-                  onClick={() => {
-                    goToPassage(translationId,v.book,v.chapter,{verse:v.verse});
-                    setDockPanel(null);
-                  }}
-                >
-                  <strong>{getBook(v.book)?.name[bookNameLocale]} {v.chapter}:{v.verse}</strong>
-                  <span className="muted"> {displayVerseText(v.text)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-        </div>
+        ) : (
+          <SearchSheet loc={studyLocation} onClose={() => setDockPanel(null)}
+            query={searchQuery} onQuery={setSearchQuery} edition={activeAbbr}
+            chapter={translationId === "cuvs" ? undefined : studyVerses.map(v => ({ verse: v.verse, text: displayVerseText(v.text) }))} />
+        )}
+        </StudyTray>
       )}
 
       {dockPanel === "speak" && (

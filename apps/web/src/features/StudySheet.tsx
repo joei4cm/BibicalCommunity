@@ -2,8 +2,9 @@ import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   artForVerse,
+  pathsForVerse,
+  type StudyPath,
   type StudyScene,
-  STRONGS_ZH,
   STUDY_COMMENTARIES,
   STUDY_SITES,
   STUDY_GUIDES,
@@ -20,21 +21,16 @@ import {
   fetchCrossRefs,
   formatVerseNumLabel,
   listStudyMaterials,
-  loadEastonDictionary,
   loadLocalMhccZh,
-  loadStrongsDictionary,
-  loadVerseStrongs,
   relatedReadings,
-  searchEaston,
-  searchStrongs,
-  strongsForVerse,
   type CommentaryChapter,
   type CrossRefHit,
-  type EastonHit,
   type StudyCommentaryId,
 } from "@logoshome/bible";
 import { Icon, IconSearch, IconChevronLeft, IconChevronRight } from "../components/icons";
-import { fallbackChapter, offlineReferences, passage, readingLabel } from "../lib/reading";
+import { RefList, TrayButton } from "./StudyCompare";
+import { StudyLookup } from "./StudyLookup";
+import { offlineReferences, passage, readingLabel } from "../lib/reading";
 import { copy, type ReadingLang } from "./reading-copy";
 import { StudyArt, illustration } from "./StudyArt";
 import "../styles/study.css";
@@ -51,7 +47,7 @@ type StudyProps = {
   online: boolean;
   localOnly: boolean;
   notes: { id: string; label: string; text: string }[];
-  onJump: (book: string, chapter: number, verse?: number) => void;
+  onJump: (book: string, chapter: number, verse?: number, end?: number) => void;
   onSelect: (index: number) => void;
   onWrite: () => void;
   onClose: () => void;
@@ -82,6 +78,8 @@ export function StudySheet(props: StudyProps) {
   const relatedArt = artForVerse(book, chapter, verse, current?.verseEnd);
   const [art, setArt] = useState<{ verse: number; scene: StudyScene | null }>();
   const scene = art?.verse === verse ? art.scene : (relatedArt ?? null);
+  const suggested = pathsForVerse([book, chapter, verse].join("."), current?.text ?? "", lang);
+  const [lookup, setLookup] = useState<{ path: StudyPath; verse: number }>();
   const positions = useRef<Partial<Record<typeof tab, number>>>({});
   function changeTab(next: typeof tab) {
     if (next === tab) return;
@@ -102,10 +100,10 @@ export function StudySheet(props: StudyProps) {
         : 0;
     }
   }, [expanded, verse]);
-  const shortLabels = [t("reader.artComment"), t("reader.artWords"), t("reader.artRefs")];
+  const shortLabels = [t("reader.artComment"), r("lookup"), t("reader.artRefs")];
   const labels = [
     t("reader.studyTabCommentary"),
-    t("reader.studyTabDict"),
+    r("lookup"),
     t("reader.studyTabCrossrefs"),
     t("reader.studyArt"),
     r("resources"),
@@ -119,6 +117,7 @@ export function StudySheet(props: StudyProps) {
   useLayoutEffect(() => {
     positions.current = {};
     setArt(undefined);
+    setLookup(undefined);
   }, [verse]);
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = positions.current[tab] ?? 0;
@@ -139,7 +138,15 @@ export function StudySheet(props: StudyProps) {
       }}
     >
       <div className="study-frame">
-        <header>
+        <header
+          className="study-cover"
+          style={{
+            backgroundImage:
+              "linear-gradient(90deg, #052425f7 0%, #072b30cf 52%, #051e2591), url(/atlas/" +
+              (relatedArt?.id ?? suggested[0]?.art ?? "lamp") +
+              ".jpg)",
+          }}
+        >
           <div className="study-heading">
             <div>
               <span>
@@ -150,6 +157,7 @@ export function StudySheet(props: StudyProps) {
                 {reference}
               </h2>
             </div>
+            <TrayButton />
             {!localOnly && (
               <button
                 type="button"
@@ -247,6 +255,25 @@ export function StudySheet(props: StudyProps) {
           </nav>
           <div className="study-pages" ref={body} tabIndex={0}>
             <div hidden={tab !== "commentary"}>
+              {suggested.length > 0 && (
+                <div className="path-clues">
+                  <small>{r("quick")}</small>
+                  {suggested.map((path) => (
+                    <button
+                      type="button"
+                      key={path.title.en}
+                      data-testid={"clue-" + path.title.en}
+                      onClick={() => {
+                        setLookup({ path, verse });
+                        positions.current.dict = 0;
+                        changeTab("dict");
+                      }}
+                    >
+                      {path.title[lang]} <IconChevronRight />
+                    </button>
+                  ))}
+                </div>
+              )}
               {section && (sections.length > 1 || section.title) && (
                 <details key={verse} className="study-outline" data-testid="study-outline">
                   <summary>
@@ -367,6 +394,7 @@ export function StudySheet(props: StudyProps) {
             </div>
             <StudyExtras
               key={verse}
+              initial={lookup?.verse === verse ? lookup : undefined}
               scene={scene}
               chooseArt={chooseArt}
               loc={location}
@@ -398,6 +426,7 @@ type TopicChoice = {
   setGuide: (guide: (typeof STUDY_GUIDES)[number]) => void;
 };
 function StudyExtras({
+  initial,
   scene,
   chooseArt,
   topic,
@@ -408,6 +437,7 @@ function StudyExtras({
   remote,
 }: {
   loc: Location;
+  initial?: { path: StudyPath; verse: number };
   scene: StudyScene | null;
   chooseArt: (scene: StudyScene | null) => void;
   topic: TopicChoice;
@@ -424,7 +454,7 @@ function StudyExtras({
     <>
       {(tab === "dict" || visited.has("dict")) && (
         <div hidden={tab !== "dict"}>
-          <Dictionary {...loc} />
+          <StudyLookup loc={loc} initial={initial} />
         </div>
       )}
       {(tab === "crossrefs" || visited.has("crossrefs")) && (
@@ -567,206 +597,6 @@ function Commentary({
         })
       )}
     </section>
-  );
-}
-
-async function loadWords() {
-  const [strongs, map, easton] = await Promise.all([
-    loadStrongsDictionary(),
-    loadVerseStrongs(),
-    loadEastonDictionary(),
-  ]);
-  return { strongs, map, easton };
-}
-
-function Dictionary(loc: Location) {
-  const { t } = useTranslation();
-  const r = copy(loc.lang);
-  const [query, setQuery] = useState("");
-  const [data, setData] = useState<Awaited<ReturnType<typeof loadWords>>>();
-  const [focus, setFocus] = useState<string | EastonHit | null>(null);
-  const root = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (focus && root.current) {
-      root.current.closest(".study-pages")?.scrollTo(0, 0);
-      root.current
-        .querySelector<HTMLButtonElement>(".study-definition button")
-        ?.focus({ preventScroll: true });
-    }
-  }, [focus]);
-  useEffect(() => {
-    let active = true;
-    void loadWords().then((words) => {
-      if (active) setData(words);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-  const term = query.trim();
-  const results = useMemo(() => {
-    if (!data) return [];
-    if (term) return searchStrongs(term, data.strongs, 20);
-    const ids = strongsForVerse(data.map, loc.book, loc.chapter, loc.verse);
-    return Array.from(new Set(ids)).flatMap((id) => {
-      const entry = data.strongs[id];
-      return entry ? [{ id, entry }] : [];
-    });
-  }, [term, data, loc.book, loc.chapter, loc.verse]);
-  const easton = useMemo(
-    () => (term && data ? searchEaston(term, data.easton, 12) : []),
-    [term, data],
-  );
-  const others = useMemo(() => {
-    if (!data || typeof focus !== "string") return [];
-    const here = [loc.book, loc.chapter, loc.verse].join(".");
-    const hits: string[] = [];
-    for (const ref in data.map) {
-      if (ref !== here && data.map[ref]?.includes(focus)) hits.push(ref);
-      if (hits.length === 4) break;
-    }
-    return hits;
-  }, [data, focus, loc.book, loc.chapter, loc.verse]);
-  const entry = typeof focus === "string" ? data?.strongs[focus] : null;
-  return (
-    <section ref={root} data-testid="reader-study-dict">
-      <label className="study-search">
-        <IconSearch />
-        <input
-          type="search"
-          value={query}
-          data-testid="reader-study-dict-input"
-          aria-label={t("reader.studyDictSearch")}
-          placeholder={r("dictHint")}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setFocus(null);
-          }}
-        />
-      </label>
-      {focus && (
-        <article className="study-definition">
-          <button type="button" aria-label={r("close")} onClick={() => setFocus(null)}>
-            <Icon name="close" />
-          </button>
-          {entry && typeof focus === "string" && (
-            <div data-testid="reader-study-dict-focus">
-              <small>Strong’s · {focus}</small>
-              <h3>
-                <bdi>{entry.lemma}</bdi> <small>{entry.translit}</small>
-              </h3>
-              {loc.lang === "zh" && STRONGS_ZH[focus] && (
-                <p>
-                  <b>常见义 · {STRONGS_ZH[focus]}</b>
-                </p>
-              )}
-              <p>{entry.gloss}</p>
-              {entry.kjv && <p className="study-muted">KJV · {entry.kjv}</p>}
-              {!!others.length && (
-                <>
-                  <h4>{r("seeAlso")}</h4>
-                  <RefList refs={others} loc={loc} prefix="study-word" />
-                </>
-              )}
-            </div>
-          )}
-          {typeof focus !== "string" && (
-            <div data-testid="reader-study-easton-focus">
-              <small>{t("reader.studyEaston")}</small>
-              <h3>{focus.headword}</h3>
-              {focus.definitions.map((d, i) => (
-                <p key={i}>{d}</p>
-              ))}
-            </div>
-          )}
-        </article>
-      )}
-      {!data ? (
-        <p role="status">{t("reader.studyLoading")}</p>
-      ) : (
-        !focus && (
-          <>
-            <h4>{term ? t("reader.studyDictResults") : t("reader.studyDictVerse")}</h4>
-            {!results.length && !easton.length && (
-              <p className="study-muted">{term ? r("noWordsFound") : r("noWords")}</p>
-            )}
-            {results.map(({ id, entry }) => (
-              <button
-                key={id}
-                type="button"
-                className="study-result"
-                data-testid={(term ? "reader-dictionary-result-" : "reader-study-strongs-") + id}
-                onClick={() => setFocus(id)}
-              >
-                <span>
-                  <bdi>{entry.lemma}</bdi>{" "}
-                  <small>
-                    {id} · {entry.translit}
-                  </small>
-                </span>
-                <span>{loc.lang === "zh" && STRONGS_ZH[id] ? STRONGS_ZH[id] : entry.gloss}</span>
-                <IconChevronRight />
-              </button>
-            ))}
-            {!!easton.length && <h4>{t("reader.studyEastonResults")}</h4>}
-            {easton.map((hit) => (
-              <button
-                key={hit.headword}
-                type="button"
-                className="study-result"
-                data-testid={"reader-study-easton-" + hit.headword}
-                onClick={() => setFocus(hit)}
-              >
-                <span>{hit.headword}</span>
-                <span>{hit.definitions[0]}</span>
-                <IconChevronRight />
-              </button>
-            ))}
-          </>
-        )
-      )}
-    </section>
-  );
-}
-
-function RefList({ refs, loc, prefix }: { refs: string[]; loc: Location; prefix: string }) {
-  const [previews, setPreviews] = useState<Record<string, string>>({});
-  const key = refs.join(",");
-  useEffect(() => {
-    let active = true;
-    const items = key.split(",").map(async (ref) => {
-      const p = passage(ref);
-      if (!p?.verseStart) return;
-      const chapter = await fallbackChapter(p.book, p.chapter);
-      const row = chapter?.verses.find(
-        (v: Verse) => v.verse <= p.verseStart! && (v.verseEnd ?? v.verse) >= p.verseStart!,
-      );
-      if (active && row) setPreviews((prev) => ({ ...prev, [ref]: row.text }));
-    });
-    void Promise.allSettled(items);
-    return () => {
-      active = false;
-    };
-  }, [key]);
-  return (
-    <>
-      {refs.map((ref, i) => {
-        const p = passage(ref);
-        return p ? (
-          <button
-            key={ref}
-            type="button"
-            data-testid={prefix + "-" + i}
-            className="study-result study-ref"
-            onClick={() => loc.onJump(p.book, p.chapter, p.verseStart)}
-          >
-            <span>{readingLabel(ref, loc.lang)}</span>
-            <span data-testid={prefix + "-preview-" + i}>{previews[ref]}</span>
-            <IconChevronRight />
-          </button>
-        ) : null;
-      })}
-    </>
   );
 }
 

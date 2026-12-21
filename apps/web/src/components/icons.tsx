@@ -181,6 +181,8 @@ export function IconCheckRead(props: IconProps) {
 }
 
 const paths = {
+  compare: "M3 4h7v16H3z M14 4h7v16h-7z",
+  add: "M5 12h14 M12 5v14",
   grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   enlarge: "M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6",
   link: "M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2m3 6a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2",

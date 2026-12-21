@@ -36,3 +36,4 @@ export * from "./study-guides.js";
 export * from "./chapter-guides.js";
 export * from "./reader-pattern.js";
 export * from "./study-art.js";
+export * from "./study-paths.js";

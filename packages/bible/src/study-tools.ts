@@ -620,8 +620,8 @@ export async function loadStrongsDictionary(
       strongsCache = { ...STRONGS_SEED, ...data };
       return strongsCache;
     } catch {
-      strongsCache = { ...STRONGS_SEED };
-      return strongsCache;
+      // Do not cache a fallback as a complete dictionary after a transient read failure.
+      return { ...STRONGS_SEED };
     } finally {
       strongsLoading = null;
     }
@@ -722,8 +722,9 @@ export async function loadVerseStrongs(
       loadNtVerseStrongs(ntUrl),
       loadOtVerseStrongs(otUrl),
     ]);
-    verseStrongsCache = { ...nt, ...ot };
-    return verseStrongsCache;
+    const index = { ...nt, ...ot };
+    if (Object.keys(nt).length && Object.keys(ot).length) verseStrongsCache = index;
+    return index;
   })().finally(() => {
     verseStrongsLoading = null;
   });
@@ -756,8 +757,7 @@ export async function loadEastonDictionary(
       eastonCache = data && typeof data === "object" ? data : {};
       return eastonCache;
     } catch {
-      eastonCache = {};
-      return eastonCache;
+      return {};
     } finally {
       eastonLoading = null;
     }
