@@ -37,3 +37,7 @@ export * from "./chapter-guides.js";
 export * from "./reader-pattern.js";
 export * from "./study-art.js";
 export * from "./study-paths.js";
+export * from "./study-notes-zh.js";
+export * from "./study-citations.js";
+export * from "./aquifer.js";
+export * from "./classics/index.js";

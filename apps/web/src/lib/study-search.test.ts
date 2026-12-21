@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { BOOK_LIST, STUDY_PATHS, pathsForVerse } from "@logoshome/bible";
+import { BOOK_LIST, STUDY_PATHS, studyNote, STRONGS_ZH, pathsForVerse } from "@logoshome/bible";
 import { matchEaston, makeLexicon, canonicalRef, searchText } from "./study-search.ts";
 import { passage } from "./reading.ts";
 const resource = (file: string) => readFileSync(new URL("../../public/" + file, import.meta.url));
@@ -15,6 +15,8 @@ test("reading paths have offline pictures, real dictionary headwords, distinct v
   for (const path of STUDY_PATHS) {
     assert.ok(!names.has(path.title.en));
     names.add(path.title.en);
+    const note = studyNote(path.title.en);
+    assert.ok(note && note.summary.length > 40 && note.aliases.length > 0, path.title.en);
     assert.ok(resource("atlas/" + path.art + ".jpg").length);
     assert.ok(easton[path.title.en].length);
     assert.equal(matchEaston(path.title.zh, easton)[0], path.title.en);
@@ -54,6 +56,9 @@ test("lexical lookup ranks the actual lemma ahead of gloss mentions and tolerate
   assert.equal(find("agape")[0], "G26");
   assert.equal(find("爱心")[0], "G26");
   assert.equal(find("加利利")[0], "G1056");
+  assert.equal(find("提比哩亚海")[0], "G1056");
+  assert.equal(matchEaston("提比哩亚海", easton)[0], "Galilee");
+  for (const id of Object.keys(STRONGS_ZH)) assert.ok(strongs[id], id);
   assert.deepEqual(
     matchEaston("constructor", easton).filter((x) => x === "constructor"),
     [],

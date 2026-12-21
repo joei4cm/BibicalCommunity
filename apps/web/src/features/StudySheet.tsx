@@ -1,9 +1,9 @@
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  classicsForVerse,
   artForVerse,
   pathsForVerse,
-  type StudyPath,
   type StudyScene,
   STUDY_COMMENTARIES,
   STUDY_SITES,
@@ -29,7 +29,8 @@ import {
 } from "@logoshome/bible";
 import { Icon, IconSearch, IconChevronLeft, IconChevronRight } from "../components/icons";
 import { RefList, TrayButton } from "./StudyCompare";
-import { StudyLookup } from "./StudyLookup";
+import { VerseNotes } from "./Aquifer";
+import { StudyLookup, type StudySelection } from "./StudyLookup";
 import { offlineReferences, passage, readingLabel } from "../lib/reading";
 import { copy, type ReadingLang } from "./reading-copy";
 import { StudyArt, illustration } from "./StudyArt";
@@ -79,7 +80,8 @@ export function StudySheet(props: StudyProps) {
   const [art, setArt] = useState<{ verse: number; scene: StudyScene | null }>();
   const scene = art?.verse === verse ? art.scene : (relatedArt ?? null);
   const suggested = pathsForVerse([book, chapter, verse].join("."), current?.text ?? "", lang);
-  const [lookup, setLookup] = useState<{ path: StudyPath; verse: number }>();
+  const classics = lang === "zh" ? classicsForVerse([book, chapter, verse].join(".")) : [];
+  const [lookup, setLookup] = useState<StudySelection>();
   const positions = useRef<Partial<Record<typeof tab, number>>>({});
   function changeTab(next: typeof tab) {
     if (next === tab) return;
@@ -307,6 +309,29 @@ export function StudySheet(props: StudyProps) {
                   ))}
                 </details>
               )}
+              {lang === "zh" && (
+                <VerseNotes key={reference} loc={location} end={verses[index]?.verseEnd} />
+              )}
+              {classics.length > 0 && (
+                <div className="path-clues">
+                  <small>经典共读</small>
+                  {classics.map((classic) => (
+                    <button
+                      type="button"
+                      key={classic.id}
+                      data-testid={"related-" + classic.id}
+                      onClick={() => {
+                        setLookup({ classic, verse });
+                        positions.current.dict = 0;
+                        changeTab("dict");
+                      }}
+                    >
+                      {classic.title}
+                      <IconChevronRight />
+                    </button>
+                  ))}
+                </div>
+              )}
               {relatedGuide && (
                 <button
                   className="study-related"
@@ -437,7 +462,7 @@ function StudyExtras({
   remote,
 }: {
   loc: Location;
-  initial?: { path: StudyPath; verse: number };
+  initial?: StudySelection;
   scene: StudyScene | null;
   chooseArt: (scene: StudyScene | null) => void;
   topic: TopicChoice;

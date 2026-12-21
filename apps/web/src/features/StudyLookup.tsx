@@ -1,6 +1,14 @@
 import { useState, useRef, useEffect, useMemo, useLayoutEffect, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  searchClassics,
+  type Classic,
+  aquiferKinds,
+  aquiferMatches,
+  type AquiferItem,
+  studyNote,
+  studyCitations,
+  COMPARISON_LIMIT,
   BOOK_LIST,
   STUDY_ART,
   STUDY_GUIDES,
@@ -26,11 +34,13 @@ import {
 } from "../lib/study-search";
 import { copy } from "./reading-copy";
 import { CompareGroup, Pin, RefList, TrayButton, type StudyLocation } from "./StudyCompare";
+import { Classics, ClassicResult, ClassicReader } from "./Classics";
+import { shelf, ShelfArticle, ShelfResult } from "./Aquifer";
 import { useOnline } from "../hooks/useOnline";
 import "../styles/lookup.css";
 
 const groups = ["place", "person", "theme"] as const;
-const kinds = ["texts", "trails", "lexicon", "entries"] as const;
+const kinds = ["texts", "aquifer", "classics", "trails", "lexicon", "entries"] as const;
 type Kind = (typeof kinds)[number];
 type Trail = {
   title: StudyPath["title"];
@@ -41,7 +51,12 @@ type Trail = {
   book?: StudyGuide;
   words: string[];
 };
-type Detail = { path: Trail } | { word: string } | { headword: string };
+type Detail =
+  | { classic: Classic }
+  | { item: AquiferItem }
+  | { path: Trail }
+  | { word: string }
+  | { headword: string };
 const paths: Trail[] = STUDY_PATHS.map((x) => ({ ...x, source: x.title.en }));
 const routes: Trail[] = [
   ...paths,
@@ -74,9 +89,10 @@ async function dictionary() {
   return { words, map, easton, find: makeLexicon(words) };
 }
 let resources: ReturnType<typeof dictionary> | undefined;
+export type StudySelection = ({ path: StudyPath } | { classic: Classic }) & { verse: number };
 type Props = {
   loc: StudyLocation;
-  initial?: { path: StudyPath; verse: number };
+  initial?: StudySelection;
   query?: string;
   onQuery?: (s: string) => void;
   chapter?: { verse: number; text: string }[];
@@ -167,6 +183,7 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
   const [nWords, setNWords] = useState(8);
   const [limit, setLimit] = useState(12);
   const [data, setData] = useState<Awaited<ReturnType<typeof dictionary>>>();
+  const [catalog, setCatalog] = useState<AquiferItem[]>([]);
   const [corpus, setCorpus] = useState<string[][][]>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -221,7 +238,11 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
   }, [detail]);
   useEffect(() => {
     if (initial) {
-      setStack([{ path: { ...initial.path, source: initial.path.title.en } }]);
+      setStack([
+        "classic" in initial
+          ? { classic: initial.classic }
+          : { path: { ...initial.path, source: initial.path.title.en } },
+      ]);
       history.current = [];
     }
   }, [initial]);
@@ -236,6 +257,13 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
     const fail = () => {
       if (live) setFailed(true);
     };
+    if (lang === "zh")
+      void shelf
+        .catalog()
+        .then((items) => {
+          if (live) setCatalog(items);
+        })
+        .catch(fail);
     (resources ??= dictionary())
       .then((result) => {
         if (live) {
@@ -258,11 +286,12 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
     return () => {
       live = false;
     };
-  }, [attempt, !!chapter]);
-  const ref = weDevoteReference(term) ?? term;
+  }, [attempt, !!chapter, lang]);
+  const citations = studyCitations(term);
+  const ref = citations[0] ?? weDevoteReference(term) ?? term;
   const jump = passage(ref);
   const key = jump ? canonicalRef(ref) : null;
-  const search = jump || /^https?:/i.test(term) ? "" : term.toLowerCase();
+  const search = citations.length || jump || /^https?:/i.test(term) ? "" : term.toLowerCase();
   const terms = useMemo(() => search.split(/\s+/).filter(Boolean), [search]);
   const scoped = useMemo(() => {
     if (!terms.length) return [];
@@ -288,6 +317,8 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
             [
               ...Object.values(item.title),
               ...Object.values(item.question),
+              ...(studyNote(item.source)?.aliases ?? []),
+              studyNote(item.source)?.summary ?? "",
               ...item.words,
               item.book?.title ?? "",
               item.book?.author ?? "",
@@ -297,7 +328,9 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
     [search],
   );
   const featured = matched.find((item) =>
-    Object.values(item.title).some((txt) => txt.toLowerCase() === search),
+    [...Object.values(item.title), ...(studyNote(item.source)?.aliases ?? [])].some(
+      (txt) => txt.toLowerCase() === search,
+    ),
   );
   const ids = useMemo(() => {
     if (!data) return [];
@@ -313,7 +346,14 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
     const here = [loc.book, loc.chapter, loc.verse].join(".");
     return Object.keys(data.map).filter((id) => id !== here && data.map[id]?.includes(detail.word));
   }, [data, detail, loc.book, loc.chapter, loc.verse]);
+  const matches = useMemo(
+    () => (lang === "zh" ? aquiferMatches(catalog, search) : []),
+    [catalog, search, lang],
+  );
+  const classicHits = useMemo(() => (lang === "zh" ? searchClassics(search) : []), [lang, search]);
   const count = {
+    classics: classicHits.length,
+    aquifer: matches.length,
     texts: hits.length,
     trails: matched.length,
     lexicon: ids.length,
@@ -529,21 +569,25 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
             >
               <Icon name="grid" />
             </button>
-            {kinds.map((kind) => (
-              <button
-                key={kind}
-                type="button"
-                aria-pressed={filter === kind}
-                data-testid={"filter-" + kind}
-                onClick={() => {
-                  setFilter(kind);
-                  setLimit(12);
-                  page()?.scrollTo(0, 0);
-                }}
-              >
-                {r(kind)}
-              </button>
-            ))}
+            {kinds
+              .filter((k) =>
+                k === "classics" ? classicHits.length > 0 : lang === "zh" || k !== "aquifer",
+              )
+              .map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  aria-pressed={filter === kind}
+                  data-testid={"filter-" + kind}
+                  onClick={() => {
+                    setFilter(kind);
+                    setLimit(12);
+                    page()?.scrollTo(0, 0);
+                  }}
+                >
+                  {r(kind)}
+                </button>
+              ))}
           </div>
         )}
       </div>
@@ -553,6 +597,15 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
             <IconChevronLeft />
             {r("backList")}
           </button>
+          {"classic" in detail && (
+            <ClassicReader
+              key={detail.classic.id}
+              loc={loc}
+              item={detail.classic}
+              choose={(classic) => setStack((prev) => [...prev.slice(0, -1), { classic }])}
+            />
+          )}
+          {"item" in detail && <ShelfArticle key={detail.item.id} item={detail.item} loc={loc} />}
           {"path" in detail && (
             <article>
               <div
@@ -568,6 +621,12 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
                 <h3>{detail.path.title[lang]}</h3>
               </div>
               <p>{detail.path.question[lang]}</p>
+              {lang === "zh" && studyNote(detail.path.source) && (
+                <aside className="study-question" data-testid="path-background">
+                  <strong>经文背景 · 加利利</strong>
+                  <p>{studyNote(detail.path.source)?.summary}</p>
+                </aside>
+              )}
               <div className="study-meta">
                 <small>{t("reader.study.readTogether")} · 和合本</small>
                 <CompareGroup items={detail.path.refs} />
@@ -643,6 +702,20 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
       <div hidden={!!detail}>
         {waiting ? (
           <p role="status">{t("reader.studyLoading")}</p>
+        ) : citations.length > COMPARISON_LIMIT ? (
+          <p role="status">{t("reader.compareFull")}</p>
+        ) : citations.some((item) => canonicalRef(item) !== item) ? (
+          <p role="status">{t("reader.compareInvalid")}</p>
+        ) : citations.length > 1 ? (
+          <div data-testid="paired-refs">
+            <div className="study-meta">
+              <small>
+                {r("texts")} × {citations.length} · 和合本
+              </small>
+              <CompareGroup items={citations} />
+            </div>
+            <RefList loc={loc} refs={citations} prefix="pair-ref" />
+          </div>
         ) : jump && key ? (
           <>
             <small>{r("openText")} · 和合本</small>
@@ -668,6 +741,22 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
                 </span>
                 <IconChevronRight />
               </button>
+            )}
+            {section(
+              "aquifer",
+              matches
+                .slice(0, size)
+                .map((item) => (
+                  <ShelfResult key={item.id} item={item} open={() => open({ item })} />
+                )),
+            )}
+            {section(
+              "classics",
+              classicHits
+                .slice(0, size)
+                .map((classic) => (
+                  <ClassicResult key={classic.id} item={classic} open={() => open({ classic })} />
+                )),
             )}
             {section(
               "texts",
@@ -713,8 +802,8 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
             {!inline && (
               <div className="desk-samples">
                 {(lang === "zh"
-                  ? ["约 3:16", "信心", "G26", "Galilee"]
-                  : ["John 3:16", "Faith", "G26", "Galilee"]
+                  ? ["约3:16–17；罗5:8", "信心", "G26", "加利利"]
+                  : ["John 3:16–17; Rom 5:8", "Faith", "G26", "Galilee"]
                 ).map((s) => (
                   <button type="button" key={s} onClick={() => change(s)}>
                     {s}
@@ -722,6 +811,16 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
                 ))}
               </div>
             )}
+            {lang === "zh" && (
+              <div className="desk-samples" data-testid="aq-shelf">
+                {Object.values(aquiferKinds).map((label) => (
+                  <button key={label} type="button" onClick={() => change(label)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {lang === "zh" && <Classics open={(classic) => open({ classic })} />}
             <div className="study-meta">
               <strong>{r("trails")}</strong>
               <div className="desk-chips">
@@ -755,7 +854,11 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
                 <Icon name={expanded ? "up" : "down"} />
               </button>
             )}
-            {!inline && <small>{r("eachWord")}</small>}
+            {!inline && (
+              <small>
+                {r("eachWord")} · {t("reader.compareHint")}
+              </small>
+            )}
             {inline && (
               <>
                 <h4>

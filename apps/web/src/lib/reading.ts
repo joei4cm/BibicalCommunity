@@ -66,7 +66,7 @@ export function readingPath(
   return "/app/bible/" + tid + "/" + bookSlug(p.book) + "/" + p.chapter + (q.size ? "?" + q : "");
 }
 
-async function readPack<T>(path: string): Promise<T> {
+export async function readPack<T>(path: string): Promise<T> {
   const response = await fetch(path);
   if (!response.ok) throw new Error("missing_corpus");
   if (response.body && typeof DecompressionStream !== "undefined") {

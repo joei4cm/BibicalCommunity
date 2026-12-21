@@ -9,6 +9,7 @@ import {
   Switch,
   Alert,
 } from "react-native";
+import { rememberStudyOwner } from "../../src/study-owner";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { t, type LocaleCode, type PrivacySettings } from "@logoshome/shared";
 import {
@@ -199,6 +200,7 @@ export default function MeScreen() {
         },
       );
       await setToken(res.token);
+      await rememberStudyOwner(res.token, res.userId).catch(() => undefined);
       if (res.deviceId) await AsyncStorage.setItem("lh.deviceId", res.deviceId);
       setProfile({
         id: res.userId ?? "",
@@ -230,6 +232,7 @@ export default function MeScreen() {
         },
       );
       await setToken(res.token);
+      await rememberStudyOwner(res.token, res.userId).catch(() => undefined);
       if (res.deviceId) await AsyncStorage.setItem("lh.deviceId", res.deviceId);
       setProfile({
         id: res.userId ?? "",

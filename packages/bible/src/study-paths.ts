@@ -1,3 +1,4 @@
+import { studyNote } from "./study-notes-zh.js";
 import type { StudyScene } from "./study-art.js";
 
 // Editorial prompts and selected passages. Easton is a separate, historical
@@ -352,6 +353,90 @@ export const STUDY_PATHS = [
     ],
     ["G1680"],
   ),
+  path(
+    "theme",
+    "river",
+    "立约",
+    "Covenant",
+    "契約",
+    ["Gen.9.13", "Jer.31.33", "Luke.22.20"],
+    [
+      "虹、心版和杯各自让人记起什么？",
+      "What do the rainbow, heart and cup recall?",
+      "虹、心、杯は何を思い起こさせますか。",
+    ],
+    ["H1285", "G1242"],
+  ),
+  path(
+    "theme",
+    "pasture",
+    "安息日",
+    "Sabbath",
+    "安息日",
+    ["Exod.20.11", "Deut.5.15", "Mark.2.27"],
+    [
+      "两次重述诫命，各自提醒人记得什么？",
+      "What does each telling of the command recall?",
+      "二つの戒めは何を覚えるように語りますか。",
+    ],
+    ["H7676", "G4521"],
+  ),
+  path(
+    "theme",
+    "dawn",
+    "复活",
+    "Resurrection of Christ",
+    "復活",
+    ["Luke.24.6", "John.20.27", "1Cor.15.20"],
+    [
+      "从坟墓旁的宣告到初熟的果子，听众有什么不同？",
+      "Who hears each word about resurrection?",
+      "復活の言葉をそれぞれ誰が聞きますか。",
+    ],
+    ["G386"],
+  ),
+  path(
+    "theme",
+    "desert",
+    "福音",
+    "Gospel",
+    "福音",
+    ["Isa.52.7", "Mark.1.15", "Rom.1.16"],
+    [
+      "谁在报信？这消息与听见的人有什么关系？",
+      "Who brings the news and what does it mean for the hearers?",
+      "知らせるのは誰で、聞く人にはどんな意味がありますか。",
+    ],
+    ["G2098"],
+  ),
+  path(
+    "theme",
+    "bread",
+    "教会",
+    "Church",
+    "教会",
+    ["Acts.2.42", "1Cor.12.27", "Eph.2.19"],
+    [
+      "若要向人描述教会，你会选哪幅生活画面？",
+      "Which everyday image would you choose to describe the church?",
+      "教会をどんな日常の光景で描きますか。",
+    ],
+    ["G1577"],
+  ),
+  path(
+    "theme",
+    "well",
+    "悔改",
+    "Repentance",
+    "悔い改め",
+    ["Ezek.18.30", "Luke.15.18", "Acts.3.19"],
+    [
+      "从决定到行动，转回的人离开什么，走向谁？",
+      "What do those turning back leave, and whom do they approach?",
+      "立ち帰る人は何を離れ、誰に向かいますか。",
+    ],
+    ["G3341"],
+  ),
 ];
 
 export type StudyPath = (typeof STUDY_PATHS)[number];
@@ -361,6 +446,7 @@ export function pathsForVerse(ref: string, text: string, lang: keyof StudyPath["
     (item) =>
       !direct.includes(item) &&
       (text.includes(item.title.zh) ||
+        studyNote(item.title.en)?.aliases.some((alias) => text.includes(alias)) ||
         (lang === "ja" && text.includes(item.title.ja)) ||
         new RegExp("\\b" + item.title.en + "\\b", "i").test(text)),
   );
