@@ -12,7 +12,7 @@
 #   TURN_CF_API_TOKEN      — Cloudflare Calls TURN API token
 #   PLATFORM_ADMIN_BOOTSTRAP_SECRET
 #
-# Manual: Actions → Deploy Cloudflare → Run workflow
+# Manual: main deploys production. Other branches publish only a Pages preview.
 # Auto: push to main (after secrets are configured)
 
 name: Deploy Cloudflare
@@ -57,13 +57,16 @@ jobs:
       - run: pnpm --filter @logoshome/shared --filter @logoshome/bible --filter @logoshome/crypto --filter @logoshome/ui build
 
       - name: Prepare production wrangler config (D1 + R2)
+        if: github.ref == 'refs/heads/main'
         run: bash scripts/cf-prepare-prod-config.sh
 
       - name: Apply D1 migrations (remote)
+        if: github.ref == 'refs/heads/main'
         working-directory: apps/api
         run: pnpm exec wrangler d1 migrations apply logoshome --remote -c wrangler.production.ci.toml
 
       - name: Deploy API Worker
+        if: github.ref == 'refs/heads/main'
         id: deploy_api
         working-directory: apps/api
         run: |
@@ -101,6 +104,7 @@ jobs:
           echo "LIVE_API_BASE=$BASE"
 
       - name: Sync optional Worker secrets
+        if: github.ref == 'refs/heads/main'
         working-directory: apps/api
         env:
           HANDLE_PEPPER: ${{ secrets.HANDLE_PEPPER }}
@@ -142,6 +146,7 @@ jobs:
           sync_secret PLATFORM_ADMIN_BOOTSTRAP_SECRET "$PLATFORM_ADMIN_BOOTSTRAP_SECRET"
 
       - name: Health check API
+        if: github.ref == 'refs/heads/main'
         run: |
           BASE="${{ steps.deploy_api.outputs.api_base }}"
           echo "GET $BASE/health"
@@ -158,11 +163,22 @@ jobs:
 
       - name: Build web (VITE_API_BASE → Worker)
         env:
-          VITE_API_BASE: ${{ steps.deploy_api.outputs.api_base }}
+          VITE_API_BASE: ${{ steps.deploy_api.outputs.api_base || vars.VITE_API_BASE || 'https://logoshome-api.joei4cm.workers.dev' }}
           VITE_TESTFLIGHT_URL: ${{ vars.VITE_TESTFLIGHT_URL }}
         run: pnpm --filter @logoshome/web build
 
+      - name: Cache public installer metadata for visitors without GitHub API access
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '
+            [.[] | select(.draft==false and .prerelease==false) |
+              {tag_name, body:(.body // "" | split("\n") | map(select(startswith("<!-- logoshome-android:"))) | join("\n")),
+               assets:[.assets[] | {name,browser_download_url,size}]}]' > apps/web/dist/installers.json
+          jq -e 'length > 0' apps/web/dist/installers.json
+
       - name: Deploy web to Cloudflare Pages
+        if: github.ref == 'refs/heads/main'
         # wrangler lives on @logoshome/api; deploy the web build from apps/web/dist.
         working-directory: apps/api
         run: |
@@ -171,24 +187,39 @@ jobs:
             || echo "INFO: pages project may already exist"
           pnpm exec wrangler pages deploy ../web/dist --project-name=logoshome-web --commit-dirty=true
 
+      - name: Deploy isolated Pages preview without changing the Worker or database
+        if: github.ref != 'refs/heads/main'
+        working-directory: apps/api
+        run: |
+          set -euo pipefail
+          pnpm exec wrangler pages deploy ../web/dist --project-name=logoshome-web \
+            --branch="preview-$GITHUB_RUN_ID" --commit-dirty=true | tee "$RUNNER_TEMP/pages.log"
+          host=$(grep -Eo '[a-f0-9]{8}\.logoshome-web(-[a-z0-9]+)?\.pages\.dev' "$RUNNER_TEMP/pages.log" | head -1)
+          echo "PREVIEW_SITE=$host" >> "$GITHUB_ENV"
+
       - name: Verify public PWA installation resources and launch route
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome
         run: |
-          site=$(curl -fsS --retry 3 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/logoshome-web" | jq -er .result.subdomain)
+          site=${PREVIEW_SITE:-}
+          if [[ -z "$site" ]]; then
+            site=$(curl -fsS --retry 3 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/logoshome-web" | jq -er .result.subdomain)
+          fi
           unset CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
           for attempt in {1..3}; do
-            if node apps/web/scripts/check-deployed-pwa.mjs "https://$site/"; then
-              echo "::notice::Verified public PWA at https://$site/"
+            if node apps/web/scripts/check-deployed-pwa.mjs "https://$site/" &&
+               node apps/web/scripts/check-android-download.mjs "https://$site/"; then
+              echo "::notice::Verified public PWA and Android APK at https://$site/"
               exit 0
             fi
             sleep 8
           done
-          echo "::error::PWA check failed at https://$site/"
+          echo "::error::PWA or Android download check failed at https://$site/"
           exit 1
 
       - name: Summary
+        if: github.ref == 'refs/heads/main'
         run: |
           echo "## Cloudflare deploy" >> "$GITHUB_STEP_SUMMARY"
           echo "- API: \`${{ steps.deploy_api.outputs.api_base }}\`" >> "$GITHUB_STEP_SUMMARY"

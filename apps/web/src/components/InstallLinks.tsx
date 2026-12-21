@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  fetchLatestGithubRelease,
+  fetchInstallers,
   isPackagedNativeShell,
-  installers,
-  pickInstaller,
   testFlightInvite,
   releasePage,
-  type GithubRelease,
+  type Installer,
 } from "../lib/github-release-update";
 import { useOfflineReader } from "../lib/use-offline-reader";
 import { OfflineLibrary } from "./OfflineLibrary";
@@ -44,7 +42,7 @@ export function InstallLinks() {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const [showPackages, setShowPackages] = useState(false);
-  const [release, setRelease] = useState<GithubRelease>();
+  const [files, setFiles] = useState<Installer[]>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const prompt = useSyncExternalStore(subscribe, () => pending);
@@ -58,24 +56,18 @@ export function InstallLinks() {
   const installed =
     window.matchMedia("(display-mode: standalone)").matches ||
     ("standalone" in navigator && navigator.standalone);
-  const files = release
-    ? installers.flatMap(([platform, format, suffix]) => {
-        const file = pickInstaller(release.assets, release.tag_name, suffix);
-        return file ? [{ platform, format, file }] : [];
-      })
-    : [];
-  const apk = files.find(({ platform }) => platform === "Android");
-  const packages = files.filter(({ platform }) => !android || platform !== "Android");
+  const apk = files?.find(({ platform }) => platform === "Android");
+  const packages = (files ?? []).filter(({ platform }) => !android || platform !== "Android");
   const [attempt, setAttempt] = useState(0);
   const shouldLoad = open && online && (!ios || showPackages);
   useEffect(() => {
-    if (!shouldLoad || release) return;
+    if (!shouldLoad || files) return;
     let active = true;
     setLoading(true);
     setFailed(false);
-    void fetchLatestGithubRelease()
+    void fetchInstallers(undefined, true)
       .then((value) => {
-        if (active) setRelease(value);
+        if (active) setFiles(value);
       })
       .catch(() => {
         if (active) setFailed(true);
@@ -86,20 +78,23 @@ export function InstallLinks() {
     return () => {
       active = false;
     };
-  }, [shouldLoad, release, attempt]);
+  }, [shouldLoad, files, attempt]);
 
   if (packaged) return null;
 
-  function download({ platform, format, file }: (typeof files)[number]) {
+  function download({ platform, format, file, tag }: Installer) {
     return (
       <a
         key={platform}
         className="install-file"
+        data-testid={"installer-" + platform}
         href={file.browser_download_url}
         rel="noreferrer"
         target="_blank"
       >
-        <strong>{platform}</strong>
+        <strong>
+          {platform} <span>{tag}</span>
+        </strong>
         <small>
           {format} · {Math.ceil(file.size / 1e6)} MB
         </small>
@@ -150,6 +145,31 @@ export function InstallLinks() {
               <Icon name="close" />
             </button>
           </header>
+          {online && android && (
+            <div className="android-offer">
+              {apk ? (
+                <>
+                  <a
+                    className="btn"
+                    data-testid="installer-Android"
+                    href={apk.file.browser_download_url}
+                    rel="noreferrer"
+                  >
+                    <Icon name="download" />
+                    {t("me.apkDownload")}
+                  </a>
+                  <small>
+                    Android · {apk.tag} · {Math.ceil(apk.file.size / 1e6)} MB
+                  </small>
+                  <p>{t(apk.identity ? "landing.installNotes" : "landing.freshOnly")}</p>
+                </>
+              ) : files ? (
+                <p data-testid="install-no-apk">{t("me.apkUnavailable")}</p>
+              ) : (
+                loading && <p role="status">{t("common.loading")}</p>
+              )}
+            </div>
+          )}
           <div className="install-guide">
             <img src="/icons/icon-192.png" alt="" width="48" height="48" />
             <div>
@@ -188,21 +208,6 @@ export function InstallLinks() {
               <Icon name="arrow" />
             </a>
           )}
-          {online && android && release && (
-            <>
-              <h3>
-                Android <small>{release.tag_name}</small>
-              </h3>
-              {apk ? (
-                <>
-                  {download(apk)}
-                  <p>{t("landing.installNotes")}</p>
-                </>
-              ) : (
-                <p data-testid="install-no-apk">{t("me.apkUnavailable")}</p>
-              )}
-            </>
-          )}
           {online && (ios || android) && (
             <button
               type="button"
@@ -215,7 +220,7 @@ export function InstallLinks() {
               <Icon name={showPackages ? "up" : "down"} />
             </button>
           )}
-          {shouldLoad && loading && <p role="status">{t("common.loading")}</p>}
+          {shouldLoad && !android && loading && <p role="status">{t("common.loading")}</p>}
           {failed && shouldLoad && (
             <p role="status">
               {t("landing.downloadFailed")}{" "}
@@ -229,15 +234,13 @@ export function InstallLinks() {
             </p>
           )}
           {!online && <p>{t("library.offline")}</p>}
-          {online && release && ((!ios && !android) || showPackages) && (
+          {online && files && ((!ios && !android) || showPackages) && (
             <>
-              {!android && (
-                <h3>
-                  {t("landing.packages")} <small>{release.tag_name}</small>
-                </h3>
-              )}
+              {!android && <h3>{t("landing.packages")}</h3>}
               {packages.map(download)}
-              {!android && apk && <p>{t("landing.installNotes")}</p>}
+              {!android && apk && (
+                <p>{t(apk.identity ? "landing.installNotes" : "landing.freshOnly")}</p>
+              )}
               {packages.some(({ platform }) => platform !== "Android") && (
                 <p>{t("landing.desktopNotes")}</p>
               )}
@@ -246,7 +249,7 @@ export function InstallLinks() {
           {online && (
             <a
               className="install-release"
-              href={releasePage + "/latest"}
+              href={android && apk ? releasePage + "/tag/" + apk.tag : releasePage}
               target="_blank"
               rel="noreferrer"
             >

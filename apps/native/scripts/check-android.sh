@@ -55,21 +55,42 @@ wake_avd() {
 wake_avd
 component=app.logoshome.shell/.MainActivity
 fixture="$RUNNER_TEMP/upgrade/baseline.apk"
+check_storage() {
+  local result
+  result=$(timeout 100s adb shell am instrument -w -e phase "$1" app.logoshome.upgrade/.UpgradeTest)
+  echo "$result"
+  if ! grep -Fq "upgrade=$2" <<< "$result"; then
+    echo "::error::Storage $1 failed: $(tr -d '\r' <<< "$result" | head -c 1000 | tr '\n' ' ')"
+    adb logcat -b crash -d -t 30 || true
+    exit 1
+  fi
+  echo "::notice::Android 15 storage $1 passed ($2)"
+}
+if [[ ${GITHUB_EVENT_NAME:-} == pull_request && $NATIVE_BUILD_NUMBER -gt 1 ]]; then
+  test -s "$fixture"
+fi
 if [[ -f "$fixture" ]]; then
   adb install --no-streaming "$fixture"
-  adb shell am start -W -n "$component"
+  adb install --no-streaming "$RUNNER_TEMP/upgrade/test.apk"
+  check_storage seed seeded
   # A clean install would lose this per-app permission on the fresh AVD.
   adb shell pm grant app.logoshome.shell android.permission.POST_NOTIFICATIONS
   adb shell am force-stop app.logoshome.shell
   adb shell svc wifi disable
   adb shell svc data disable
+  # A separate cold start with the old APK proves the writes reached disk.
+  # Do not reinstall or reseed if the source data was lost before the upgrade.
+  check_storage baseline retained
+  adb shell am force-stop app.logoshome.shell
 fi
 adb install --no-streaming -r release/*.apk
 if [[ -f "$fixture" ]]; then
   state=$(adb shell dumpsys package app.logoshome.shell)
   grep -F "versionCode=$NATIVE_BUILD_NUMBER " <<< "$state"
   grep -F "android.permission.POST_NOTIFICATIONS: granted=true" <<< "$state"
-  echo "Same-key replacement preserved the notification grant. Launching offline."
+  check_storage verify retained
+  echo "::notice::Android 15 offline upgrade preserved reading place, encrypted chat and journal drafts, draft key, and notification grant."
+  adb shell am force-stop app.logoshome.shell
 fi
 wake_avd
 adb shell am start -W -n "$component"

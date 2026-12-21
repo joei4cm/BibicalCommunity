@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   isRemoteNewer,
+  selectInstallers,
+  apkUpdate,
   parseSemverParts,
   pickAndroidApkAsset,
   pickInstaller,
@@ -69,4 +71,57 @@ test("show only public Apple TestFlight invitations", () => {
     "https://example.com/join/AbCd1234",
   ])
     assert.equal(testFlightInvite(url), null);
+});
+
+const signer = "a".repeat(64);
+function build(version: string, suffix = "android.apk") {
+  const name = "LogosHome-" + version + "-" + suffix;
+  return {
+    tag_name: "v" + version,
+    body: "<!-- logoshome-android:250:" + signer + " -->",
+    assets: [
+      { name, size: 321, browser_download_url: releasePage + "/download/v" + version + "/" + name },
+    ],
+  };
+}
+
+test("desktop-only and Android-only releases do not mask each other", () => {
+  const list = selectInstallers([
+    build("0.1.26", "win-x64-setup.exe"),
+    build("0.1.25"),
+    { ...build("0.1.30"), draft: true },
+    { ...build("0.1.29"), prerelease: true },
+    build("0.1.27"),
+    build("0.1.28", "android-debug.apk"),
+    build("0.1.31-rc1"),
+    build("0.1.9"),
+  ]);
+  assert.deepEqual(
+    list.map((i) => [i.platform, i.tag]),
+    [
+      ["Android", "v0.1.27"],
+      ["Windows", "v0.1.26"],
+    ],
+  );
+});
+
+test("only newer same-key APKs with a higher Android code are upgrade candidates", () => {
+  const current = { version: "0.1.26", code: 249, signer };
+  const [apk] = selectInstallers([build("0.1.27")]);
+  assert.equal(apkUpdate(apk!, { ...current, version: "0.1.27" }), null);
+  assert.equal(apkUpdate(apk!, { ...current, code: 250 }), "incompatible");
+  assert.equal(apkUpdate(apk!, { ...current, code: 255 }), "incompatible");
+  assert.equal(apkUpdate(apk!, { ...current, signer: "b".repeat(64) }), "incompatible");
+  for (const body of [
+    null,
+    "",
+    "<!-- logoshome-android:250:wrong -->",
+    "<!-- logoshome-android:2147483648:" + signer + " -->",
+  ]) {
+    const [legacy] = selectInstallers([{ ...build("0.1.27"), body }]);
+    assert.equal(apkUpdate(legacy!, current), "incompatible");
+  }
+  const result = apkUpdate(apk!, current);
+  assert.ok(result && typeof result !== "string");
+  assert.equal(result.apkUrl, build("0.1.27").assets[0]!.browser_download_url);
 });

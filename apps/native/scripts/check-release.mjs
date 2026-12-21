@@ -10,7 +10,18 @@ export function checkRelease(env, version) {
   const sign = env.VERIFY_IOS === "true";
   const upload = env.UPLOAD_IOS === "true";
   const desktop = env.DESKTOP_ONLY === "true";
+  const android = env.ANDROID_ONLY === "true";
   const errors = [];
+  if (
+    android &&
+    (env.GITHUB_REF !== "refs/heads/main" ||
+      env.RELEASE_TAG !== tag ||
+      full ||
+      desktop ||
+      sign ||
+      upload)
+  )
+    errors.push("Publish Android separately on main with the exact tag " + tag);
   if (desktop && (full || !env.RELEASE_TAG || env.GITHUB_REF.startsWith("refs/tags/")))
     errors.push("Choose desktop only on a branch with a new version tag.");
   if (
@@ -27,13 +38,18 @@ export function checkRelease(env, version) {
   const groups = [
     [
       "Android APK",
-      full,
+      full || android,
       [
         "ANDROID_KEYSTORE_BASE64",
         "ANDROID_KEY_ALIAS",
         "ANDROID_STORE_PASSWORD",
-        "FCM_ANDROID_CONFIG",
+        "ANDROID_CERT_SHA256",
       ],
+    ],
+    [
+      "Android background calls",
+      full || (android && env.REQUIRE_CALL_PUSH === "true"),
+      ["FCM_ANDROID_CONFIG"],
     ],
     [
       "iPhone signing",

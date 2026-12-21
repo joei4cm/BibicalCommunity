@@ -43,6 +43,7 @@ export async function installBridge(page, platform) {
     window.Capacitor = {
       getPlatform: () => platform,
       PluginHeaders: [
+        header("AppIdentity", ["installed"]),
         header("CallAudio", [
           "prepareCalls",
           "disableCalls",
@@ -67,6 +68,7 @@ export async function installBridge(page, platform) {
         return nextId;
       },
       async nativePromise(_, method, options) {
+        if (method === "installed") return { code: 12, version: "1.0.0", signer: "a".repeat(64) };
         if (method === "callSettings") state.target = options.target;
         if (method === "prepareCalls" && state.noMic) return {};
         if (method === "prepareCalls")

@@ -433,3 +433,47 @@
     sans-serif;
   cursor: pointer;
 }
+
+.install-file strong span {
+  font-size: 0.77rem;
+  font-weight: 450;
+  color: var(--lh-ink-muted);
+}
+.android-offer:not(:empty) {
+  margin: 0 0 1rem;
+}
+.android-offer .btn {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 50px;
+}
+.android-offer small {
+  display: block;
+  text-align: center;
+  margin-top: 0.35rem;
+}
+
+/* The update row must not take the reader's flexible track. */
+.app-shell:has(> .apk-update-banner) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.app-shell > .apk-update-banner {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  background: var(--lh-accent-soft);
+  color: var(--lh-ink);
+}
+.app-shell > .apk-update-banner .btn {
+  min-height: 44px;
+}
+.app-shell > .apk-update-banner + .app-main {
+  grid-row: 2;
+}
+@media (min-width: 900px) {
+  .app-shell:has(> .apk-update-banner) .tab-bar[data-tabs] {
+    grid-row: 2;
+  }
+}

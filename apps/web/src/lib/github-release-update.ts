@@ -2,7 +2,6 @@
  * Capacitor / packaged Android shell: check GitHub Releases for a newer APK.
  * Web/PWA keeps using service-worker updates (`pwa-update.ts`).
  */
-import { APP_VERSION } from "./app-version";
 
 function resolveGithubRepo(): string {
   try {
@@ -29,9 +28,12 @@ export type GithubReleaseAsset = {
 
 export type GithubRelease = {
   tag_name: string;
-  name: string | null;
-  html_url: string;
-  published_at: string | null;
+  name?: string | null;
+  draft?: boolean;
+  prerelease?: boolean;
+  body?: string | null;
+  html_url?: string;
+  published_at?: string | null;
   assets: GithubReleaseAsset[];
 };
 
@@ -114,6 +116,7 @@ export function pickInstaller(
     assets.find(
       (asset) =>
         asset?.name === name &&
+        Number.isSafeInteger(asset.size) &&
         asset.size > 0 &&
         asset.browser_download_url === `${page}/download/${tag}/${name}`,
     ) ?? null
@@ -131,45 +134,105 @@ export function testFlightInvite(url: unknown) {
     : null;
 }
 
-export async function fetchLatestGithubRelease(repo = resolveGithubRepo()): Promise<GithubRelease> {
-  const url = `https://api.github.com/repos/${repo}/releases/latest`;
-  const res = await fetch(url, {
-    signal: AbortSignal.timeout?.(8000),
-    headers: {
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`github_release_http_${res.status}`);
-  }
-  const json = (await res.json()) as GithubRelease;
-  if (!json?.tag_name || !Array.isArray(json.assets)) throw new Error("github_release_invalid");
-  return json;
+export type InstalledApk = { code: number; signer: string; version: string };
+export type Installer = {
+  platform: string;
+  format: string;
+  file: GithubReleaseAsset;
+  tag: string;
+  identity?: InstalledApk;
+};
+
+// Release automation derives this marker from the verified signed APK.
+// A missing marker is fine for historical downloads but never for an update.
+function androidIdentity(release: GithubRelease): InstalledApk | undefined {
+  const match = /^<!-- logoshome-android:([1-9]\d{0,9}):([a-f0-9]{64}) -->$/m.exec(
+    release.body ?? "",
+  );
+  if (!match || Number(match[1]) > 2100000000) return;
+  return { code: Number(match[1]), signer: match[2]!, version: release.tag_name.slice(1) };
 }
 
-export async function checkApkUpdateFromGithub(opts?: {
-  repo?: string;
-  currentVersion?: string;
-}): Promise<ApkUpdateInfo | "no-apk" | null> {
-  const current = opts?.currentVersion ?? APP_VERSION;
-  const repo = opts?.repo ?? resolveGithubRepo();
-  const release = await fetchLatestGithubRelease(repo);
-  const asset = pickAndroidApkAsset(
-    release.assets ?? [],
-    release.tag_name,
-    `https://github.com/${repo}/releases`,
+export function selectInstallers(releases: GithubRelease[], page = releasePage): Installer[] {
+  const stable = releases.filter(
+    (r) =>
+      r &&
+      !r.draft &&
+      !r.prerelease &&
+      /^v\d+\.\d+\.\d+$/.test(r.tag_name) &&
+      Array.isArray(r.assets),
   );
-  if (!asset) return "no-apk";
-  if (!isRemoteNewer(release.tag_name, current)) return null;
+  stable.sort((a, b) =>
+    isRemoteNewer(a.tag_name, b.tag_name) ? -1 : isRemoteNewer(b.tag_name, a.tag_name) ? 1 : 0,
+  );
+  return installers.flatMap(([platform, format, suffix]) => {
+    for (const release of stable) {
+      const tag = release.tag_name;
+      const file = pickInstaller(release.assets, tag, suffix, page);
+      if (file)
+        return [
+          {
+            platform,
+            format,
+            tag,
+            file,
+            identity: platform === "Android" ? androidIdentity(release) : undefined,
+          },
+        ];
+    }
+    return [];
+  });
+}
+
+async function catalog(url: string, page: string, timeout: number) {
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout?.(timeout),
+    cache: "no-store",
+    headers: { Accept: "application/json" },
+  });
+  if (!res.ok) throw new Error("release_http_" + res.status);
+  const list: GithubRelease[] = await res.json();
+  if (!Array.isArray(list)) throw new Error("release_invalid");
+  return selectInstallers(list, page);
+}
+
+export async function fetchInstallers(repo = resolveGithubRepo(), allowSnapshot = false) {
+  const page = "https://github.com/" + repo + "/releases";
+  const url = "https://api.github.com/repos/" + repo + "/releases?per_page=30";
+  try {
+    return await catalog(url, page, allowSnapshot ? 3500 : 8000);
+  } catch (error) {
+    // Only the website may display the last known good downloads. An old
+    // snapshot must not make a manual check report "up to date".
+    if (!allowSnapshot) throw error;
+    return catalog("/installers.json", page, 3500);
+  }
+}
+
+export function apkUpdate(apk: Installer, current: InstalledApk, page = releasePage) {
+  const remote = apk.identity;
+  if (!remote || !current.signer || current.signer !== remote.signer)
+    return "incompatible" as const;
+  if (!isRemoteNewer(apk.tag, current.version)) return null;
+  if (!Number.isSafeInteger(current.code) || current.code < 1 || remote.code <= current.code)
+    return "incompatible" as const;
   return {
-    tag: release.tag_name,
-    version: release.tag_name.replace(/^v/i, ""),
-    releaseUrl: `https://github.com/${repo}/releases/tag/${release.tag_name}`,
-    apkUrl: asset.browser_download_url,
-    apkName: asset.name,
-    currentVersion: current,
+    tag: apk.tag,
+    version: remote.version,
+    releaseUrl: page + "/tag/" + apk.tag,
+    apkUrl: apk.file.browser_download_url,
+    apkName: apk.file.name,
+    currentVersion: current.version,
   };
+}
+
+let identity: { installed(): Promise<InstalledApk> } | undefined;
+export async function checkApkUpdateFromGithub() {
+  const apk = (await fetchInstallers()).find((item) => item.platform === "Android");
+  if (!apk) return "no-apk" as const;
+  const { registerPlugin } = await import("@capacitor/core");
+  identity ??= registerPlugin<{ installed(): Promise<InstalledApk> }>("AppIdentity");
+  return apkUpdate(apk, await identity.installed());
 }
 
 export function shouldAutoCheckApkUpdate(now = Date.now()): boolean {
@@ -178,7 +241,7 @@ export function shouldAutoCheckApkUpdate(now = Date.now()): boolean {
     const raw = localStorage.getItem(CHECK_KEY);
     const last = raw ? Number(raw) : 0;
     if (!Number.isFinite(last) || last <= 0) return true;
-    return now - last >= AUTO_CHECK_MS;
+    return now < last || now - last >= AUTO_CHECK_MS;
   } catch {
     return true;
   }

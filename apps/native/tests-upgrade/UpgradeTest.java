@@ -1,0 +1,81 @@
+package app.logoshome.upgrade;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.os.Bundle;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.WebView;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+// Test-only instrumentation, always signed with the disposable PR key.
+// It is never compiled into the application or distributed with it.
+public final class UpgradeTest extends Instrumentation {
+    private boolean seed;
+    private Activity activity;
+
+    @Override public void onCreate(Bundle args) {
+        seed = "seed".equals(args.getString("phase"));
+        start();
+    }
+
+    private WebView webView(View view) {
+        if (view instanceof WebView) return (WebView) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup parent = (ViewGroup) view;
+            for (int i = 0; i < parent.getChildCount(); i++) {
+                WebView found = webView(parent.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private String evaluate(String script) throws Exception {
+        ArrayBlockingQueue<String> result = new ArrayBlockingQueue<>(1);
+        runOnMainSync(() -> {
+            WebView web = webView(activity.getWindow().getDecorView());
+            if (web == null) result.offer("loading");
+            else web.evaluateJavascript(script, value -> result.offer(String.valueOf(value)));
+        });
+        return result.poll(5, TimeUnit.SECONDS);
+    }
+
+    @Override public void onStart() {
+        Bundle result = new Bundle();
+        try {
+            String target = getTargetContext().getPackageName();
+            activity = startActivitySync(new Intent().setClassName(target, target + ".MainActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            String script;
+            try (java.io.InputStream stream = getContext().getAssets().open("storage.js")) {
+                script = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            }
+            String state = "";
+            for (int i = 0; i < 100; i++) {
+                Thread.sleep(500);
+                state = evaluate("window.upgradeResult || (document.readyState === 'complete' && " +
+                    "location.origin === 'https://localhost' && document.querySelector('#root') ? 'ready' : location.origin + ' ' + document.readyState)");
+                if ("\"ready\"".equals(state)) {
+                    evaluate("window.upgradeResult='running';window.seedUpgrade=" + seed + ";" + script);
+                } else if ("\"pass\"".equals(state)) {
+                    if (seed) {
+                        // finish() kills the instrumented process. Give WebView's
+                        // deferred DOM storage writes time to commit while alive.
+                        runOnMainSync(() -> activity.moveTaskToBack(true));
+                        Thread.sleep(8000);
+                    }
+                    result.putString("upgrade", seed ? "seeded" : "retained");
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                } else if (state != null && state.contains("fail:")) throw new AssertionError(state);
+            }
+            throw new AssertionError("WebView did not complete upgrade test, last state " + state);
+        } catch (Throwable e) {
+            result.putString("failure", android.util.Log.getStackTraceString(e));
+            finish(Activity.RESULT_CANCELED, result);
+        }
+    }
+}
