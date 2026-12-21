@@ -83,11 +83,17 @@ if [[ -f "$fixture" ]]; then
   check_storage baseline retained
   adb shell am force-stop app.logoshome.shell
 fi
+if [[ -n ${ANDROID_UPGRADE_FROM:-} ]]; then
+  adb install --no-streaming "$ANDROID_UPGRADE_FROM"
+  adb shell pm grant app.logoshome.shell android.permission.POST_NOTIFICATIONS
+fi
 adb install --no-streaming -r release/*.apk
-if [[ -f "$fixture" ]]; then
+if [[ -f "$fixture" || -n ${ANDROID_UPGRADE_FROM:-} ]]; then
   state=$(adb shell dumpsys package app.logoshome.shell)
   grep -F "versionCode=$NATIVE_BUILD_NUMBER " <<< "$state"
   grep -F "android.permission.POST_NOTIFICATIONS: granted=true" <<< "$state"
+fi
+if [[ -f "$fixture" ]]; then
   check_storage verify retained
   echo "::notice::Android 15 offline upgrade preserved reading place, encrypted chat and journal drafts, draft key, and notification grant."
   adb shell am force-stop app.logoshome.shell

@@ -10,9 +10,13 @@ on:
         required: true
         type: string
       tag:
-        description: "New tag matching main, for example v0.1.27"
+        description: "New tag matching main, for example v0.1.28"
         required: true
         type: string
+      desktop_run:
+        description: "Optional successful Package run ID from the same main commit (include all desktop installers)"
+        type: string
+        required: false
 
 concurrency:
   group: offline-android-release
@@ -61,10 +65,17 @@ jobs:
         env:
           REQUIRE_CALL_PUSH: ${{ vars.REQUIRE_CALL_PUSH }}
         run: bash scripts/verify-offline-apk.sh
-      - name: Install and launch the exact signed APK on Android 15
+      - name: Fetch the first production-signed Android release as an upgrade baseline
+        run: |
+          curl -fsSL --retry 4 --retry-all-errors \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.27/LogosHome-0.1.27-android.apk" \
+            -o "$RUNNER_TEMP/production.apk"
+          echo "4cfb34e9e6d11e4f0f840887990d7cc23a0685e7316911f4b331e08cab947229  $RUNNER_TEMP/production.apk" | sha256sum -c -
+      - name: Upgrade and launch the exact signed APK on Android 15
         timeout-minutes: 10
         working-directory: apps/native
         env:
+          ANDROID_UPGRADE_FROM: ${{ runner.temp }}/production.apk
           NATIVE_BUILD_NUMBER: ${{ steps.check.outputs.code }}
         run: bash scripts/check-android.sh
       - uses: actions/upload-artifact@v4
@@ -83,17 +94,31 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: verified-android
-      - name: Create release and check the public APK
+      - name: Collect tested desktop packages from the same commit
+        if: inputs.desktop_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.desktop_run }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg sha "$GITHUB_SHA" '
+            .path == ".github/workflows/package.yml" and .event == "push" and
+            .head_branch == "main" and .head_sha == $sha and .conclusion == "success"'
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'desktop-*' --dir desktop
+      - name: Create release and check public downloads
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           DIGEST: ${{ inputs.sha256 }}
           CODE: ${{ needs.verify.outputs.code }}
           SIGNER: ${{ needs.verify.outputs.signer }}
+          DESKTOP_RUN: ${{ inputs.desktop_run }}
           HAS_PUSH: ${{ needs.verify.outputs.push }}
         run: |
           set -euo pipefail
@@ -103,22 +128,50 @@ jobs:
           sha256sum -c SHA256SUMS
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           web="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          files=("$file")
+          title="加利利 Galilee $TAG · Android"
+          if [[ -n "$DESKTOP_RUN" ]]; then
+            title="加利利 Galilee $TAG"
+            for suffix in win-x64-setup.exe win-x64-portable.exe mac-arm64.dmg mac-arm64.zip linux-amd64.deb linux-x86_64.AppImage; do
+              installer="LogosHome-${TAG#v}-$suffix"
+              platform=${suffix%%-*}
+              if [[ "$platform" == win ]]; then platform=windows; fi
+              src="desktop/desktop-$platform/$installer"
+              test -s "$src" && test -f "$src" && test ! -L "$src" || exit 1
+              mv "$src" "$installer"
+              files+=("$installer")
+            done
+            sha256sum "${files[@]}" > SHA256SUMS
+          fi
           {
-            echo "## 加利利 Android ${TAG}"
+            echo "## $title"
+            echo
+            echo "圣言家已更名为加利利。为兼容旧版更新，下载文件名仍以 LogosHome 开头。"
+            if [[ -n "$DESKTOP_RUN" ]]; then
+              echo
+              echo "[Windows x64]($web/LogosHome-${TAG#v}-win-x64-setup.exe) · [macOS Apple 芯片]($web/LogosHome-${TAG#v}-mac-arm64.dmg) · [Linux x64]($web/LogosHome-${TAG#v}-linux-amd64.deb)"
+              echo
+              echo "桌面安装包无商业代码签名，macOS 尚未公证。iPhone 可用 Safari 打开[网页](https://logoshome-web.pages.dev/)并添加到主屏幕。"
+            fi
             echo
             echo "[直接下载 APK]($web/$file) · [SHA256SUMS]($web/SHA256SUMS) · [其他平台](https://logoshome-web.pages.dev/)"
             echo
             echo "Android 6.0 及以上。安装包内置经文和研经资料。可在「我 → 系统」手动检查更新。"
             echo
-            echo "**请保留旧版**。历史临时签名与本次长期签名不兼容，无法直接覆盖。卸载会清除本地数据，请先确认备份可恢复。"
+            echo "官方 Android v0.1.27 支持直接覆盖升级，无需卸载。更早的临时签名版无法覆盖，请先备份并确认可恢复。"
             if [[ "$HAS_PUSH" != true ]]; then echo "本版未启用 Firebase 后台来电提醒。"; fi
             echo
-            echo "已通过 Android 15 模拟器安装和启动验证。签名证书 SHA-256 为 \`$SIGNER\`。"
+            echo "已通过 Android 15 模拟器从 v0.1.27 覆盖升级和启动验证。签名证书 SHA-256 为 \`$SIGNER\`。"
             echo
             echo "<!-- logoshome-android:$CODE:$SIGNER -->"
           } > notes.md
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "加利利 Galilee $TAG · Android" --notes-file notes.md "$file" SHA256SUMS
+            --title "$title" --notes-file notes.md "${files[@]}" SHA256SUMS
           unset GH_TOKEN
-          curl -fsSL --retry 5 --retry-all-errors "$web/$file" -o public.apk
-          echo "$DIGEST  public.apk" | sha256sum -c -
+          mkdir public
+          cd public
+          for asset in SHA256SUMS "${files[@]}"; do
+            curl -fsSL --retry 5 --retry-all-errors "$web/$asset" -o "$asset"
+          done
+          cmp ../SHA256SUMS SHA256SUMS
+          sha256sum -c SHA256SUMS

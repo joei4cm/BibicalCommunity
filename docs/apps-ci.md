@@ -58,7 +58,7 @@ PR 的 Android 15 测试额外安装一个仅供验证的测试程序。它会�
 
 当密钥由发布者离线保管时，在干净的主分支版本上构建，按上面的签名流程在本机使用 `apps/native/scripts/sign-apk.sh`。确认 `SHA256SUMS` 与包名后，把**仅含已签名 APK** 的独立临时分支推送到 `android-delivery/vX.Y.Z`，根目录文件名为 `LogosHome-X.Y.Z-android.apk`。该分支对外公开，禁止放入凭据、密钥、源码或测试包，不要合并此分支。
 
-从 main 手动运行 **Publish offline-signed Android**，输入新标签和独立核对过的 APK SHA-256。任务仅读取指定文件，校验内容摘要、证书指纹、版本、正式构建和内置经文，在 Android 15 上安装启动成功后，单独的发布任务才会创建 GitHub Release 并回读校验。确认公开下载后移除临时分支，重新运行 Deploy Cloudflare 刷新首页索引。非 main 的手动部署只生成预览站，不修改生产数据库或 Worker。
+从 main 手动运行 **Publish offline-signed Android**，输入新标签和独立核对过的 APK SHA-256。任务仅读取指定文件，校验内容摘要、证书指纹、版本、正式构建和内置经文，在 Android 15 上从首个长期签名版本 v0.1.27 覆盖安装并启动成功后，单独的发布任务才会创建 GitHub Release 并回读校验。如要同时发布桌面包，填写同一 main 提交上因 push 触发且已成功的 Package 运行 ID（desktop_run）。默认只发布 Android。确认公开下载后移除临时分支，重新运行 Deploy Cloudflare 刷新首页索引。非 main 的手动部署只生成预览站，不修改生产数据库或 Worker。
 
 ## 提交 iPhone 真机版本
 
