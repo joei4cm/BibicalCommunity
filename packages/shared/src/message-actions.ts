@@ -40,3 +40,23 @@ export function writableThread(
     );
   return c.kind === "dm";
 }
+
+export type ChannelPreview = {
+  title: string;
+  subscriberCount: number;
+  expiresAt: number;
+  id?: string;
+};
+export const channelInvitePath = "/v1/chat/channels/invitation";
+
+// Never navigate to a pasted origin. Submit only the token to the configured API.
+export function channelInviteToken(input: string) {
+  return (
+    /^(?:https?:\/\/[^/?#\s]+\/app\/chat#channel=|#channel=)?([a-f0-9]{48})$/.exec(
+      input.trim(),
+    )?.[1] ?? ""
+  );
+}
+export function channelInviteLink(token: string, origin = "https://logoshome-web.pages.dev") {
+  return origin + "/app/chat#channel=" + token;
+}

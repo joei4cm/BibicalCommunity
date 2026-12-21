@@ -67,6 +67,7 @@ export function TeamDialog({
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [removing, setRemoving] = useState("");
   const path = "/v1/chat/channels/" + id + "/team";
   useEffect(() => {
     let live = true;
@@ -79,7 +80,7 @@ export function TeamDialog({
       live = false;
     };
   }, [path]);
-  async function change(userId: string, role: ChannelRole) {
+  async function change(userId: string, role: ChannelRole | "remove") {
     if (!team || busy) return;
     setError("");
     setBusy(true);
@@ -88,6 +89,7 @@ export function TeamDialog({
         method: "PATCH",
         body: JSON.stringify({ role, userId, revision: team.revision }),
       });
+      setRemoving("");
       refresh();
       setTeam(await api<ChannelTeam>(path));
     } catch {
@@ -104,7 +106,7 @@ export function TeamDialog({
         <>
           <input
             type="search"
-            placeholder={t("chat.search")}
+            placeholder={t("channel.teamSearch")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -118,29 +120,55 @@ export function TeamDialog({
                   <strong>{r.nickname || r.uid}</strong>
                   <small>{r.uid}</small>
                 </div>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={r.role !== "subscriber"}
-                    disabled={busy}
-                    onChange={(e) =>
-                      void change(r.userId, e.target.checked ? "admin" : "subscriber")
-                    }
-                  />
-                  {t("msg.admin")}
-                </label>
-                {r.role !== "subscriber" && (
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={r.role === "publisher"}
+                {removing === r.userId ? (
+                  <div className="channel-confirm">
+                    <p>{t("channel.removeHint")}</p>
+                    <button disabled={busy} onClick={() => setRemoving("")}>
+                      {t("msg.cancel")}
+                    </button>
+                    <button
                       disabled={busy}
-                      onChange={(e) =>
-                        void change(r.userId, e.target.checked ? "publisher" : "admin")
-                      }
-                    />
-                    {t("msg.grant")}
-                  </label>
+                      data-testid="channel-remove-confirm"
+                      onClick={() => void change(r.userId, "remove")}
+                    >
+                      {t("channel.remove")}
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={r.role !== "subscriber"}
+                        disabled={busy}
+                        onChange={(e) =>
+                          void change(r.userId, e.target.checked ? "admin" : "subscriber")
+                        }
+                      />
+                      {t("msg.admin")}
+                    </label>
+                    {r.role !== "subscriber" && (
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={r.role === "publisher"}
+                          disabled={busy}
+                          onChange={(e) =>
+                            void change(r.userId, e.target.checked ? "publisher" : "admin")
+                          }
+                        />
+                        {t("msg.grant")}
+                      </label>
+                    )}
+                    <button
+                      disabled={busy}
+                      data-testid="channel-remove"
+                      aria-label={t("channel.remove") + " " + (r.nickname || r.uid)}
+                      onClick={() => setRemoving(r.userId)}
+                    >
+                      <Icon name="trash" />
+                    </button>
+                  </>
                 )}
               </div>
             ))}

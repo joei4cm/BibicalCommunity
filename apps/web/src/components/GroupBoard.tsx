@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   groupInviteToken,
   groupInviteLink,
+  channelInviteLink,
   type GroupBoard,
   type GroupPreview,
   type BoardEdit,
@@ -239,6 +240,7 @@ export function useGroupBoard(id: string | undefined, role: string | undefined, 
 }
 
 export function BoardDialog({
+  channel = false,
   id,
   title,
   tab,
@@ -251,6 +253,7 @@ export function BoardDialog({
 }: {
   id: string;
   title: string;
+  channel?: boolean;
   tab: BoardTab;
   manager: boolean;
   board?: GroupBoard;
@@ -266,7 +269,10 @@ export function BoardDialog({
   const [draft, setDraft] = useState<{ original: string; text: string }>();
   const invite = manager ? board?.invite : null;
   const link = invite
-    ? groupInviteLink(invite.token, isPackagedShell() ? undefined : window.location.origin)
+    ? (channel ? channelInviteLink : groupInviteLink)(
+        invite.token,
+        isPackagedShell() ? undefined : window.location.origin,
+      )
     : "";
   const requests = manager ? (board?.requests ?? []) : [];
   function back() {
@@ -284,7 +290,7 @@ export function BoardDialog({
       });
       setDraft(undefined);
       await Promise.all([reload(), refresh()]);
-      setFeedback("group.done");
+      setFeedback(channel ? "channel.done" : "group.done");
     } catch (e) {
       setFeedback(
         e instanceof Error && e.message === "group_changed" ? "board.changed" : "group.failed",
@@ -297,14 +303,14 @@ export function BoardDialog({
   const revision = board?.revision ?? "";
   const format = (time: number) => date(time, i18n.language);
   return (
-    <Sheet title={t("board." + tab)} close={back}>
+    <Sheet title={t(channel && tab === "notice" ? "channel.notice" : "board." + tab)} close={back}>
       <div className="gb-sub">
-        <Icon name="people" />
+        <Icon name={channel ? "channel" : "people"} />
         {title}
       </div>
       {board && tab === "invite" && manager && (
         <>
-          <p>{t("board.inviteHint")}</p>
+          <p>{t(channel ? "channel.inviteHint" : "board.inviteHint")}</p>
           {link && invite && (
             <div className="gb-link">
               <small>
@@ -357,7 +363,7 @@ export function BoardDialog({
               disabled={busy}
               data-testid="invite-create"
               onClick={() => {
-                if (!link || confirm(t("board.confirmRevoke")))
+                if (!link || confirm(t(channel ? "channel.confirmRevoke" : "board.confirmRevoke")))
                   void save({ revision, action: "invite", hours });
               }}
             >
@@ -369,7 +375,8 @@ export function BoardDialog({
                 disabled={busy}
                 data-testid="invite-revoke"
                 onClick={() => {
-                  if (confirm(t("board.confirmRevoke"))) void save({ revision, action: "revoke" });
+                  if (confirm(t(channel ? "channel.confirmRevoke" : "board.confirmRevoke")))
+                    void save({ revision, action: "revoke" });
                 }}
               >
                 {t("board.revoke")}
@@ -416,7 +423,7 @@ export function BoardDialog({
         <>
           {manager && (draft || !board.notice) ? (
             <>
-              <p>{t("board.noticeHint")}</p>
+              <p>{t(channel ? "channel.noticeHint" : "board.noticeHint")}</p>
               {draft && draft.original !== board.notice && (
                 <div role="alert">
                   {t("board.changed")}
@@ -427,9 +434,9 @@ export function BoardDialog({
                 rows={6}
                 maxLength={1000}
                 disabled={busy}
-                placeholder={t("board.placeholder")}
+                placeholder={t(channel ? "channel.placeholder" : "board.placeholder")}
                 data-testid="notice-input"
-                aria-label={t("board.notice")}
+                aria-label={t(channel ? "channel.notice" : "board.notice")}
                 value={draft?.text ?? ""}
                 onChange={(e) =>
                   setDraft({ original: draft?.original ?? board.notice, text: e.target.value })
@@ -455,7 +462,7 @@ export function BoardDialog({
           ) : (
             <>
               <div className="gb-text" data-testid="notice-body">
-                {board.notice || t("board.empty")}
+                {board.notice || t(channel ? "channel.emptyNotice" : "board.empty")}
               </div>
               {manager && (
                 <div className="gb-row">
@@ -464,7 +471,7 @@ export function BoardDialog({
                     disabled={busy}
                     data-testid="notice-remove"
                     onClick={() => {
-                      if (confirm(t("board.confirmRemove")))
+                      if (confirm(t(channel ? "channel.confirmRemove" : "board.confirmRemove")))
                         void save({ revision, action: "notice", text: "" });
                     }}
                   >

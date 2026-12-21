@@ -1,5 +1,5 @@
 import { useMessageTools } from "../src/MessageTools";
-import { canPublish,type MessageActivity } from "@logoshome/shared";
+import { canPublish, channelInvitePath, channelInviteToken, type ChannelPreview, type MessageActivity } from "@logoshome/shared";
 import { JoinGroup, GroupTools, useMobileBoard } from "../src/GroupBoard";
 import InCallManager from "react-native-incall-manager";
 import { toggleCallPush } from "../src/call-alerts";
@@ -9,7 +9,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppState,
   Alert,
-  Share,
   DeviceEventEmitter,
   Platform,
   Modal,
@@ -198,6 +197,8 @@ export default function MessagesScreen() {
   }
 
   const selected = conversations.find((c) => c.id === selectedId) ?? null;
+  const channelRevision = useRef(selected?.channelRevision);
+  channelRevision.current = selected?.channelRevision;
   const groupRevision = useRef(selected?.group?.revision);
   groupRevision.current = selected?.group?.revision;
   const mutedUntil = selected?.group?.members.find(m => m.userId === selfUserId)?.mutedUntil ?? 0;
@@ -246,7 +247,7 @@ export default function MessagesScreen() {
       return;
     }
     const res = await api<{ conversations: Conversation[] }>("/v1/chat/conversations");
-    if (groupRevision.current && !res.conversations.some(c => c.id === activeId.current))
+    if ((groupRevision.current || channelRevision.current) && !res.conversations.some(c => c.id === activeId.current))
       setSelectedId(null);
     setConversations(
       res.conversations.filter((c) => (showArchived ? c.membership.archived : !c.membership.archived)),
@@ -255,9 +256,10 @@ export default function MessagesScreen() {
   }, [showArchived]);
 
   const board = useMobileBoard(
-    selected?.group ? selected.id : undefined,
+    selected?.group || isChannel ? selected.id : undefined,
     selected?.membership.role,
     refresh,
+    isChannel,
   );
   const scroll = useRef<ScrollView>(null);
   const threadOffset = useRef(0);
@@ -298,8 +300,6 @@ export default function MessagesScreen() {
   }
   const changes = useRef<number | undefined>(undefined);
   const request = useRef(0);
-  const channelRevision = useRef(selected?.channelRevision);
-  channelRevision.current = selected?.channelRevision;
   const tools = useMessageTools({
     locale,selected,threads:conversations,self:selfUserId,messages,plaintexts,muted,refresh,
     reload: async id => { await loadMessages(id,"incremental"); },open:setSelectedId
@@ -463,34 +463,61 @@ export default function MessagesScreen() {
     };
   }, []);
 
-  async function subscription(id: string, join: boolean) {
+  function invitationError(e: unknown) {
+    Alert.alert(t(locale, e instanceof Error && e.message === "invite_invalid"
+      ? "channel.invalid" : "channel.failed"));
+  }
+
+  async function subscription(action: { token: string } | { leave: string }) {
     setBusy(true);
     try {
-      await api("/v1/chat/channels/" + id + "/subscribe", { method: join ? "POST" : "DELETE" });
+      let id: string | null = null;
+      if ("token" in action) {
+        const result = await api<{ id: string }>(channelInvitePath, {
+          method: "POST",
+          body: JSON.stringify({ token: action.token, apply: true }),
+        });
+        id = result.id;
+      } else {
+        await api("/v1/chat/channels/" + action.leave + "/subscribe", { method: "DELETE" });
+      }
       await refresh();
-      setSelectedId(join ? id : null);
+      setSelectedId(id);
       setShowArchived(false);
       setCode("");
+      setJoining(false);
       setCompose(false);
-    } catch {
-      Alert.alert(t(locale, "channel.failed"));
+    } catch (e) {
+      invitationError(e);
     } finally {
       setBusy(false);
     }
   }
 
   async function previewChannel() {
-    const id = code.trim();
+    const token = channelInviteToken(code);
+    if (!token) return Alert.alert(t(locale, "channel.invalid"));
     setBusy(true);
     try {
-      if (!/^convo_[A-Z0-9]{26}$/.test(id)) throw new Error("invalid_code");
-      const preview = await api<{ title: string }>("/v1/chat/channels/" + id);
-      Alert.alert(preview.title, t(locale, "channel.subscribe"), [
+      const preview = await api<ChannelPreview>(channelInvitePath, {
+        method: "POST",
+        body: JSON.stringify({ token }),
+      });
+      const count = t(locale, "channel.subscribers").replace("{{count}}", String(preview.subscriberCount));
+      const description = [
+        t(locale, "channel.private") + " · " + count,
+        t(locale, "board.expires") + " " + new Date(preview.expiresAt).toLocaleString(locale),
+        t(locale, preview.id ? "channel.subscribed" : "channel.hint"),
+      ].join("\n");
+      Alert.alert(preview.title, description, [
         { text: t(locale, "landing.close"), style: "cancel" },
-        { text: t(locale, "channel.subscribe"), onPress: () => void subscription(id, true) },
+        {
+          text: t(locale, preview.id ? "channel.open" : "channel.subscribe"),
+          onPress: () => void subscription({ token }),
+        },
       ]);
-    } catch {
-      Alert.alert(t(locale, "channel.invalid"));
+    } catch (e) {
+      invitationError(e);
     } finally {
       setBusy(false);
     }
@@ -1238,7 +1265,7 @@ export default function MessagesScreen() {
               </View>
             </View>
           </Modal>
-          {selected.group && <GroupTools key={"board-" + selected.membership.id} board={board} jump={locatePin} />}
+          {(selected.group || isChannel) && <GroupTools key={"board-" + selected.membership.id} board={board} jump={locatePin} />}
           {selected.group && selfUserId && (
             <GroupMembers key={selected.membership.id} id={selected.id} group={selected.group}
               peers={selected.peers ?? []} self={selfUserId} refresh={refresh}
@@ -1275,17 +1302,13 @@ export default function MessagesScreen() {
           {isChannel && selected.membership.role!=="owner" && (
             <Pressable style={styles.btnGhost} onPress={() => Alert.alert(t(locale, "channel.leave"), t(locale, "channel.confirm"), [
               { text: t(locale, "landing.close"), style: "cancel" },
-              { text: t(locale, "channel.leave"), style: "destructive", onPress: () => void subscription(selectedId, false) },
+              { text: t(locale, "channel.leave"), style: "destructive", onPress: () => void subscription({ leave: selectedId }) },
             ])}><Text style={styles.btnGhostText}>{t(locale, "channel.leave")}</Text></Pressable>
           )}
           {isChannel && selected.membership.role==="owner" && !!selected.subscriberCount &&
             <Pressable style={styles.btnGhost} onPress={()=>tools.manage()}>
               <Text style={styles.btnGhostText}>{t(locale,"msg.team")}</Text>
             </Pressable>}
-          {isChannel && selected.membership.role==="owner" && <Pressable style={styles.btnGhost}
-            onPress={() => void Share.share({ message: selectedId }).catch(() => Alert.alert(t(locale, "channel.failed")))}>
-            <Text style={styles.btnGhostText}>{t(locale, "channel.invite")}</Text>
-          </Pressable>}
           {selected.membership.role === "owner" && <>
           <Text style={styles.label}>{t(locale, "chat.disappearing")}</Text>
           <View style={styles.ttlRow}>
@@ -1357,7 +1380,7 @@ export default function MessagesScreen() {
                     {new Date(m.createdAt).toLocaleString()}
                     {m.expiresAt ? ` · exp ${new Date(m.expiresAt).toLocaleString()}` : ""}
                   </Text>
-                  {selected.group && board.manager && board.data && !m.id.startsWith("temp_") && (
+                  {(selected.group || isChannel) && board.manager && board.data && !m.id.startsWith("temp_") && (
                     <Pressable accessibilityRole="button" disabled={board.busy} hitSlop={8} onPress={() => board.pin(m.id)}>
                       <Text style={styles.btnGhostText}>{t(locale, board.data.pin?.id === m.id ? "board.unpin" : "board.pin")}</Text>
                     </Pressable>

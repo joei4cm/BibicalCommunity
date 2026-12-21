@@ -142,3 +142,72 @@ await status(a, groupItem, recall, 200);
 assert.equal((await ok(b, board)).pin, null);
 assert.deepEqual((await ok(c, messages(group) + "?sinceChange=0")).updates, []);
 console.log("PASS concurrent edits, reaction privacy, recall, publishing and moderation");
+
+// Channel links, moderation and delivery history are independent of group approvals.
+const gate = "chat/channels/invitation";
+const hub = "chat/conversations/" + channel + "/board";
+const publishBoard = async (u, action, params = {}) =>
+  ok(u, hub, { revision: (await ok(u, hub)).revision, action, ...params });
+const link = async () => (await ok(a, hub)).invite.token;
+await publishBoard(a, "invite", { hours: 1 });
+const oldToken = await link();
+assert.equal((await request(b, "chat/group-invite", { token: oldToken, apply: true })).status, 404);
+assert.equal((await ok(b, hub)).invite, undefined);
+assert.equal((await ok(c, hub)).invite, undefined);
+for (const action of ["invite", "notice", "pin"]) {
+  const data = {
+    action,
+    revision: (await ok(c, hub)).revision,
+    ...(action === "invite"
+      ? { hours: 24 }
+      : action === "notice"
+        ? { text: "invalid" }
+        : { messageId: null }),
+  };
+  assert.equal((await request(c, hub, data)).status, 403);
+}
+await status(a, team, await grant("publisher"), 200);
+await publishBoard(b, "notice", { text: "Friday" });
+assert.equal((await ok(c, hub)).notice, "Friday");
+assert.equal((await ok(b, hub)).invite, undefined);
+assert.equal(
+  (await request(b, hub, { revision: (await ok(b, hub)).revision, action: "revoke" })).status,
+  403,
+);
+const live = await ok(b, stream, post(b, [a, c]));
+await publishBoard(b, "pin", { messageId: live.id });
+assert.equal((await ok(c, hub)).pin.id, live.id);
+const remove = await grant("remove");
+await status(c, team, remove, 403);
+await status(a, team, { ...remove, userId: a.userId }, 403);
+await status(a, team, remove, 200);
+await status(a, team, remove, 409);
+assert.equal((await request(b, root + "/subscribe", {})).status, 403);
+assert.equal((await request(b, stream)).status, 403);
+assert.equal((await request(b, hub)).status, 403);
+assert.equal((await request(b, root)).status, 403);
+assert.equal((await request(b, gate, { token: oldToken, apply: true })).status, 404);
+assert.equal((await request(b, stream, post(b, [a, c]))).status, 403);
+await publishBoard(a, "invite", { hours: 24 });
+const token = await link();
+assert.notEqual(oldToken, token);
+assert.equal((await request(b, gate, { token: oldToken, apply: true })).status, 404);
+const preview = await ok(b, gate, { token });
+assert.equal(preview.id, undefined);
+assert.equal(preview.subscriberCount, 1);
+const joined = await Promise.all([1, 2].map(() => ok(b, gate, { token, apply: true })));
+assert.ok(joined.every((row) => row.id === channel));
+const teamData = await ok(a, team);
+assert.equal(teamData.readers.length, 2);
+assert.equal(teamData.readers.find((r) => r.userId === b.userId).role, "subscriber");
+assert.equal((await ok(b, hub)).pin, null);
+assert.equal((await ok(b, stream)).messages.length, 0);
+await ok(b, root + "/subscribe", null, "DELETE");
+await publishBoard(a, "revoke");
+assert.equal((await request(b, gate, { token, apply: true })).status, 404);
+assert.equal((await request(b, root + "/subscribe", {})).status, 403);
+await ok(b, "chat/channels/" + group + "/subscribe", null, "DELETE");
+assert.ok((await request(b, board)).ok);
+console.log(
+  "PASS private preview, revoke, rotate, concurrent join, remove, role boundaries, pin visibility",
+);

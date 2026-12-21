@@ -30,7 +30,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
       return <Navigate to="/app/read" replace />;
     }
     // Keep query (?verse=) so post-login deep links still land on the verse.
-    const invite = location.pathname === "/app/chat" && /^#join=[a-f0-9]{48}$/.test(location.hash);
+    const invite =
+      location.pathname === "/app/chat" && /^#(?:join|channel)=[a-f0-9]{48}$/.test(location.hash);
     const from = `${location.pathname}${location.search}${invite ? location.hash : ""}`;
     return (
       <Navigate

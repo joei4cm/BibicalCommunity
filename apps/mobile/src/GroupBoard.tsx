@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Pressable, Share, StyleSheet, Text, TextInput, View } from "react-native";
 import {
   groupInviteLink,
+  channelInviteLink,
+  canPublish,
   groupInviteToken,
   mayManageGroup,
   t,
@@ -98,6 +100,7 @@ export function useMobileBoard(
   id: string | undefined,
   role: string | undefined,
   refresh: () => Promise<void>,
+  channel = false,
 ) {
   const { locale } = useLocale();
   const [signal, signalChange] = useState("");
@@ -118,7 +121,7 @@ export function useMobileBoard(
     };
   }, [reload, signal]);
   const data = snapshot && snapshot.id === id && snapshot.role === role ? snapshot.data : undefined;
-  const manager = mayManageGroup(role);
+  const manager = channel ? canPublish(role) : mayManageGroup(role);
   const expiry = Math.min(data?.pin?.expiresAt ?? Infinity, data?.invite?.expiresAt ?? Infinity);
   useEffect(() => {
     const delay = expiry - Date.now();
@@ -160,11 +163,25 @@ export function useMobileBoard(
     const clear = id === data.pin?.id;
     confirm(
       t(locale, clear ? "board.unpin" : "board.pin"),
-      t(locale, data.pin && !clear ? "board.replace" : "board.pinHint"),
+      t(
+        locale,
+        data.pin && !clear ? "board.replace" : channel ? "channel.pinHint" : "board.pinHint",
+      ),
       { revision: data.revision, action: "pin", messageId: clear ? null : id },
     );
   }
-  return { data, manager, save, confirm, pin, signalChange, busy, reload };
+  return {
+    channel,
+    owner: role === "owner",
+    data,
+    manager,
+    save,
+    confirm,
+    pin,
+    signalChange,
+    busy,
+    reload,
+  };
 }
 export function GroupTools({
   board,
@@ -174,7 +191,21 @@ export function GroupTools({
   jump: (id: string, at: number) => void;
 }) {
   const { locale } = useLocale();
-  const tr = (key: string) => t(locale, "board." + key);
+  const tr = (key: string) =>
+    t(
+      locale,
+      (board.channel &&
+      [
+        "notice",
+        "inviteHint",
+        "noticeHint",
+        "confirmRevoke",
+        "confirmRemove",
+        "placeholder",
+      ].includes(key)
+        ? "channel."
+        : "board.") + key,
+    );
   const { data, busy, manager, save, confirm, pin } = board;
   const [tab, setTab] = useState("");
   const [hours, setHours] = useState<1 | 24 | 168>(24);
@@ -189,7 +220,8 @@ export function GroupTools({
       </View>
     );
   const { revision, invite, requests = [], notice } = data;
-  const url = invite ? groupInviteLink(invite.token) : "";
+  if (board.channel && !manager && !notice && !data.pin) return null;
+  const url = invite ? (board.channel ? channelInviteLink : groupInviteLink)(invite.token) : "";
   return (
     <View style={s.card}>
       {notice !== "" && (
@@ -206,7 +238,12 @@ export function GroupTools({
       {manager && (
         <>
           <View style={s.row}>
-            {["invite", "requests", "notice"].map((key) =>
+            {(board.channel
+              ? board.owner
+                ? ["invite", "notice"]
+                : ["notice"]
+              : ["invite", "requests", "notice"]
+            ).map((key) =>
               action(
                 tr(key) + (key === "requests" ? " · " + requests.length : ""),
                 () => setTab(tab === key ? "" : key),
@@ -215,7 +252,7 @@ export function GroupTools({
               ),
             )}
           </View>
-          {tab === "invite" && (
+          {tab === "invite" && (!board.channel || board.owner) && (
             <>
               <Text>{tr("inviteHint")}</Text>
               {invite && (

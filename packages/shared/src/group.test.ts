@@ -1,3 +1,4 @@
+import { channelInviteLink, channelInviteToken } from "./message-actions";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { groupPermissions, groupInviteLink, groupInviteToken, mayManageGroup } from "./group";
@@ -43,4 +44,22 @@ test("group links keep credentials in the fragment and reject unexpected formats
     assert.equal(groupInviteToken(value), "");
   for (const role of ["owner", "admin"]) assert.ok(mayManageGroup(role));
   for (const role of ["member", "subscriber", undefined]) assert.ok(!mayManageGroup(role));
+});
+
+test("channel links stay in the fragment and never accept a group URL or conversation ID", () => {
+  const token = "ce".repeat(24);
+  const link = new URL(channelInviteLink(token));
+  assert.equal(link.pathname, "/app/chat");
+  assert.equal(link.search, "");
+  for (const value of [link.href, link.hash, token, " " + link.href + " "])
+    assert.equal(channelInviteToken(value), token);
+  for (const value of [
+    groupInviteLink(token),
+    link.href + "&other=x",
+    link.href + "/",
+    "javascript:" + link.href,
+    "convo_" + "A".repeat(26),
+  ])
+    assert.equal(channelInviteToken(value), "");
+  assert.equal(groupInviteToken(link.href), "");
 });

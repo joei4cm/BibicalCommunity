@@ -41,7 +41,7 @@ boardRoutes.post("/group-invite", async (c) => {
       db
         .prepare(
           `INSERT INTO group_requests (id,conversation_id,user_id,created_at)
-      SELECT ?,i.conversation_id,?,? FROM group_invites i
+      SELECT ?,i.conversation_id,?,? FROM group_invites i JOIN conversations g ON g.id=i.conversation_id AND g.kind='group'
       WHERE i.token_hash=? AND i.expires_at>? AND NOT EXISTS
       (SELECT 1 FROM conversation_members WHERE conversation_id=i.conversation_id AND user_id=?)
       ON CONFLICT(conversation_id,user_id) DO NOTHING`,
@@ -94,8 +94,8 @@ boardRoutes.get(path, async (c) => {
     LEFT JOIN messages p ON p.id=g.pinned_id AND p.conversation_id=g.id
       AND p.content_type='msg' AND p.tombstoned=0 AND p.recalled_at IS NULL AND p.created_at>m.joined_at
       AND (p.expires_at IS NULL OR p.expires_at>?)
-    LEFT JOIN group_invites i ON i.conversation_id=g.id AND i.expires_at>? AND m.role IN ('owner','admin')
-    WHERE g.kind='group' AND g.id=?`,
+    LEFT JOIN group_invites i ON i.conversation_id=g.id AND i.expires_at>? AND (m.role='owner' OR (g.kind='group' AND m.role='admin'))
+    WHERE g.kind IN ('group','channel') AND g.id=?`,
     )
     .bind(user, now, now, id)
     .first<{
@@ -172,13 +172,24 @@ boardRoutes.post(path, async (c) => {
   const data = parsed.data;
   const manager = await db
     .prepare(
-      `SELECT m.id,m.joined_at AS joinedAt FROM conversation_members m
-    JOIN conversations g ON g.id=m.conversation_id AND g.kind='group'
-    WHERE g.id=? AND m.user_id=? AND m.role IN ('owner','admin')`,
+      `SELECT m.id,m.joined_at AS joinedAt,m.role,g.kind FROM conversation_members m
+    JOIN conversations g ON g.id=m.conversation_id
+    WHERE g.id=? AND m.user_id=? AND (
+      (g.kind='group' AND m.role IN ('owner','admin')) OR
+      (g.kind='channel' AND m.role IN ('owner','publisher')))`,
     )
     .bind(id, user)
-    .first<{ id: string; joinedAt: number }>();
+    .first<{ id: string; joinedAt: number; role: string; kind: string }>();
   if (!manager) return c.json({ error: "forbidden" }, 403);
+
+  if (manager.kind === "channel") {
+    if (
+      data.action === "approve" ||
+      data.action === "decline" ||
+      (manager.role !== "owner" && data.action !== "notice" && data.action !== "pin")
+    )
+      return c.json({ error: "forbidden" }, 403);
+  }
 
   // Each batch claims a new random revision under live authority. Dependent
   // writes only execute for the winner. An approval also advances the roster.
@@ -193,10 +204,10 @@ boardRoutes.post(path, async (c) => {
     db
       .prepare(
         `UPDATE conversations SET board_revision=? ${fields}
-     WHERE id=? AND kind='group' AND board_revision=? AND EXISTS
-     (SELECT 1 FROM conversation_members WHERE id=? AND role IN ('owner','admin')) ${condition}`,
+     WHERE id=? AND kind=? AND board_revision=? AND EXISTS
+     (SELECT 1 FROM conversation_members WHERE id=? AND role=?) ${condition}`,
       )
-      .bind(next, ...values, id, data.revision, manager.id, ...args);
+      .bind(next, ...values, id, manager.kind, data.revision, manager.id, manager.role, ...args);
   const now = Date.now();
   const statements: D1PreparedStatement[] = [];
   if (data.action === "notice") {
