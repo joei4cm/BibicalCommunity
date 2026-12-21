@@ -32,6 +32,7 @@ test("offline Aquifer articles, ranges and verse links resolve against the bundl
     assert.ok(!seen.has(item.id), item.id);
     seen.add(item.id);
     assert.ok(item.text.trim() && item.title.trim());
+    assert.doesNotMatch(item.text, /[\x00-\x08\x0b\x0c\x0e-\x1f]/);
     assert.doesNotMatch(item.text, /<\/?(?:script|p|data|span|h1)\b/i);
     for (const code of item.refs) {
       const { book, chapter, verse } = aquiferPassage(code);

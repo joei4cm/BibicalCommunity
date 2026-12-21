@@ -79,6 +79,9 @@ def article(row):
     text = re.sub(r"</(?:td|th)>", "  ", text)
     text = re.sub(r"</(?:h[1-6]|p|tr|li)>|<br\s*/?>", "\n", text)
     text = html.unescape(re.sub("<[^>]+>", "", text)).replace("\u200b", "")
+    # Stray backspaces split words in some original Chinese records and
+    # make exports to XML-based readers invalid.
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
     text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
     if row["content_id"] == "574047":
         text = text.replace("死百奇蹟", "死人奇蹟").replace("死百奇迹", "死人奇迹")
