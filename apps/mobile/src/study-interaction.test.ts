@@ -1,0 +1,220 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { registerHooks } from "node:module";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as wait } from "node:timers/promises";
+import { verseOffset } from "./verse-offset";
+
+// Exercise the shipping components against both actual bundled databases.
+// Only the native bridge, OS storage, and host view primitives are simulated.
+execFileSync("python3", ["scripts/bundle-cuvs.py"]);
+registerHooks({
+  resolve(name, context, next) {
+    if (name.startsWith("@logoshome/")) return next(name, { ...context, conditions: ["import"] });
+    return next(name, context);
+  },
+});
+const React = require("react");
+const { act, create } = require("react-test-renderer");
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+function native(id: string, exports: unknown) {
+  const filename = require.resolve(id);
+  require.cache[filename] = { filename, loaded: true, exports } as NodeModule;
+}
+require.extensions[".jpg"] = require.extensions[".db"] = (module) => {
+  module.exports = 1;
+};
+native("react-native", {
+  ...Object.fromEntries(
+    "View Text Image TextInput Pressable ScrollView ActivityIndicator Modal"
+      .split(" ")
+      .map((k) => [k, k]),
+  ),
+  Keyboard: { dismiss() {} },
+  StyleSheet: { create: (s) => s, hairlineWidth: 1 },
+});
+native("expo-sqlite", {
+  importDatabaseFromAssetAsync: async () => {},
+  openDatabaseAsync: async (name: string) => {
+    const db = new DatabaseSync("assets/" + name, { readOnly: true });
+    return {
+      execAsync: async (sql) => db.exec(sql),
+      getFirstAsync: async (sql, ...args) => db.prepare(sql).get(...args),
+      getAllAsync: async (sql, ...args) => db.prepare(sql).all(...args),
+    };
+  },
+});
+let clipboard = "";
+native("expo-clipboard", {
+  setStringAsync: async (text) => {
+    clipboard = text;
+    return true;
+  },
+});
+const storage = new Map<string, string>();
+let fail = false;
+native("@react-native-async-storage/async-storage", {
+  getItem: async (key) => storage.get(key) ?? null,
+  setItem: async (key, value) => {
+    if (fail) throw Error("disk full");
+    storage.set(key, value);
+  },
+});
+native("./locale", { useLocale: () => ({ locale: "zh-CN" }) });
+let token = "";
+native("./api", {
+  getToken: () => token,
+  hydrateToken: async () => {},
+  getApiBase: () => "example",
+});
+native("expo-crypto", {
+  CryptoDigestAlgorithm: { SHA256: "sha256" },
+  digestStringAsync: async (_, v) => "stamp" + v.length,
+});
+const { StudySheet } = require("./StudySheet");
+const { bundledChapter } = require("./bundled-bible");
+const { studyCitations, combineCitations, STUDY_PATHS } = require("@logoshome/bible");
+const { comparisonKey, rememberStudyOwner } = require("./study-owner");
+const { restoreComparison, passageCard } = require("./study-comparison");
+
+test("native lookup → cross-book comparison → restore → full chapter", async () => {
+  const chapter = await bundledChapter("John", 1);
+  let jumped;
+  let tree;
+  const mount = () =>
+    act(async () => {
+      tree = create(
+        React.createElement(StudySheet, {
+          ...chapter,
+          title: "约翰福音 1",
+          verse: 3,
+          onJump: (...args) => (jumped = args),
+        }),
+      );
+    });
+  const id = (testID) => tree.root.findByProps({ testID });
+  const press = (testID) =>
+    act(async () => {
+      const button = id(testID);
+      assert.ok(!button.props.disabled, testID);
+      await button.props.onPress();
+    });
+  const search = async (text) => {
+    await act(async () => id("study-query").props.onChangeText(text));
+    await act(async () => await wait(230));
+  };
+  await mount();
+  const key = await comparisonKey();
+  const pinned = () => JSON.parse(storage.get(key)!);
+  await press("study-tab-studyTabDict");
+  await search("爱心");
+  const text = JSON.stringify(tree.toJSON());
+  assert.ok(text.includes("G26") && text.indexOf("G26") < text.indexOf("H157"));
+  await search("提比哩亚海");
+  assert.match(JSON.stringify(tree.toJSON()), /G1056/);
+  await press("study-route-Galilee");
+  assert.match(JSON.stringify(tree.toJSON()), /约翰福音 6:1/);
+  await press("compare-group");
+  assert.deepEqual(pinned(), ["Matt.4.18", "Mark.4.35", "John.21.1"]);
+  await press("context-Mark.4.35");
+  assert.equal(id("context-Mark.4.35").props.accessibilityState.expanded, true);
+  await press("up-Mark.4.35");
+  assert.equal(pinned()[0], "Mark.4.35");
+  assert.equal(clipboard, "");
+  await press("compare-copy");
+  assert.match(clipboard, /马可福音 4:35[\s\S]*马太福音 4:18[\s\S]*提比哩亚海/);
+  fail = true;
+  await press("pin-John.1.3");
+  assert.equal(pinned().length, 3);
+  fail = false;
+  await press("compare-retry");
+  assert.equal(pinned().length, 4);
+  await act(async () => tree.root.findByType("Modal").props.onRequestClose());
+  await press("study-back");
+  assert.equal(id("study-query").props.value, "提比哩亚海");
+  await search("约3:16–17；罗5:8");
+  await press("compare-group");
+  assert.deepEqual(pinned().slice(4), ["John.3.16-17", "Rom.5.8"]);
+  await press("compare-copy");
+  assert.match(clipboard, /神爱世人[\s\S]*定世人的罪[\s\S]*基督/);
+  await act(async () => tree.unmount());
+  await mount();
+  await press("compare-open");
+  await press("remove-John.1.3");
+  assert.equal(pinned().length, 5);
+  await press("compare-close");
+  await press("study-tab-studyTabDict");
+  await search("创1:1；罗5:99");
+  assert.equal(tree.root.findAllByProps({ testID: "compare-group" }).length, 0);
+  await search("创1:1；诗23:1");
+  await press("compare-group");
+  assert.equal(pinned().length, 5);
+  await press("compare-close");
+  await press("study-tab-studyTabCrossrefs");
+  await press("pin-Gen.1.1");
+  assert.equal(pinned().at(-1), "Gen.1.1");
+  await press("study-tab-library");
+  assert.ok(id("compare-group"));
+  await press("compare-open");
+  await press("read-John.3.16-17");
+  assert.deepEqual(jumped, ["John", 3, 16]);
+  await act(async () => tree.unmount());
+});
+test("every route resolves on the offline edition, including context and merged verses", async () => {
+  for (const path of STUDY_PATHS)
+    for (const ref of path.refs) {
+      const data = await passageCard(ref, "zh", bundledChapter);
+      assert.ok(data?.text, ref);
+    }
+  const fake = async () => ({
+    verses: [
+      { verse: 1, text: "A" },
+      { verse: 2, verseEnd: 3, text: "B" },
+      { verse: 4, text: "C" },
+    ],
+  });
+  const merged = await passageCard("John.1.3", "zh", fake);
+  assert.equal(merged.key, "John.1.2-3");
+  assert.equal(merged.after, "4 C");
+  assert.equal(await passageCard("John.1.2-5", "zh", fake), null);
+});
+test("citation normalization, atomic limit and damaged local state", () => {
+  assert.deepEqual(studyCitations("约翰福音第３章１６节、John 3:16；罗5:8"), [
+    "John.3.16",
+    "Rom.5.8",
+  ]);
+  assert.deepEqual(studyCitations("创1:1；约3:17-16"), []);
+  assert.deepEqual(studyCitations("G26"), []);
+  assert.deepEqual(restoreComparison("bad"), []);
+  assert.deepEqual(restoreComparison('[null,"x","John.1.2","John.1.2"]'), ["John.1.2"]);
+  assert.equal(combineCitations(["a", "b", "c", "d", "e"], ["f", "g"]), null);
+});
+test("comparison keys isolate guests, accounts and stale sessions", async () => {
+  const guest = await comparisonKey();
+  token = "one";
+  await rememberStudyOwner(token, "A");
+  const a = await comparisonKey();
+  token = "second";
+  const legacy = await comparisonKey();
+  await rememberStudyOwner(token, "B");
+  const b = await comparisonKey();
+  assert.equal(new Set([guest, a, legacy, b]).size, 4);
+  token = "new login";
+  await rememberStudyOwner(token, "A");
+  assert.equal(await comparisonKey(), a);
+  token = "";
+});
+test("chapter jump follows native line wrapping, including a merged target", () => {
+  const verses = [
+    { verse: 1, text: "太初有道" },
+    { verse: 2, verseEnd: 3, text: "第二句" },
+  ];
+  const lines = [
+    { text: "1 太初", y: 0 },
+    { text: "有道 ", y: 30 },
+    { text: "2-3 第二句", y: 60 },
+  ];
+  assert.equal(verseOffset(verses, 3, lines, String), 60);
+  assert.equal(verseOffset(verses, 4, lines, String), null);
+});

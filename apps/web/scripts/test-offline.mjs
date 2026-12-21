@@ -88,6 +88,8 @@ try {
     document.querySelector('[data-testid="compare-dialog"]')?.textContent.includes("创造天地"),
   );
   assert.match(await tray.innerText(), /万物/);
+  await tap("up-John.1.3");
+  assert.match(await tray.locator(".tray-card").first().innerText(), /约翰福音/);
   await tap("compare-close");
   await tap("reader-study-tab-commentary");
   await tap("study-art-invite");
@@ -173,6 +175,18 @@ try {
   await tap("remove-Gen.1.1");
   await tap("compare-close");
   const lookup = id("reader-search-input");
+  await lookup.fill("提比哩亚海");
+  await tap("best-path");
+  assert.match(await id("path-background").innerText(), /提比哩亚海/);
+  await tap("lookup-back");
+  await lookup.fill("约3:16–17；罗5:8");
+  await id("pair-ref-1").waitFor();
+  assert.match(await id("paired-refs").innerText(), /罗马书/);
+  await id("paired-refs").getByTestId("compare-group").tap();
+  assert.equal(await tray.locator(".tray-card").count(), 3);
+  await tap("remove-Rom.5.8");
+  await tap("remove-John.3.16-17");
+  await tap("compare-close");
   await lookup.fill("稀世珍宝");
   await tap("path-contentment");
   assert.equal(await id("path-book").getAttribute("href"), null);

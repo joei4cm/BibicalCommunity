@@ -13,6 +13,9 @@ import {
 } from "react-native";
 import {
   STUDY_PATHS,
+  studyCitations,
+  studyNote,
+  COMPARISON_LIMIT,
   pathsForVerse,
   normalizeStrongsId,
   type StudyPath,
@@ -40,6 +43,8 @@ import {
 import { t } from "@logoshome/shared";
 import asset from "../assets/study-v1.db";
 import { searchBundledText, bundledChapter, openBundledDatabase } from "./bundled-bible";
+import { CompareButton, ComparisonPane, Pin, useComparison } from "./StudyComparison";
+import { passageCard } from "./study-comparison";
 import { useLocale } from "./locale";
 
 import boat from "../../web/public/atlas/boat.jpg";
@@ -84,9 +89,12 @@ async function searchWordIds(query: string) {
   const exact = normalizeStrongsId(query);
   if (exact) return [exact];
   const titles = STUDY_PATHS.filter((p) =>
-    Object.values(p.title).some((name) => name.toLowerCase() === query.toLowerCase()),
+    [...Object.values(p.title), ...(studyNote(p.title.en)?.aliases ?? [])].some(
+      (name) => name.toLowerCase() === query.toLowerCase(),
+    ),
   );
   const aliases = Object.keys(STRONGS_ZH).filter((id) => STRONGS_ZH[id]!.includes(query));
+  const direct = aliases.filter((id) => STRONGS_ZH[id]!.split("，").includes(query));
   const rows = await (
     await studyDatabase()
   ).getAllAsync<{ id: string }>(
@@ -97,7 +105,12 @@ async function searchWordIds(query: string) {
     query,
   );
   return [
-    ...new Set([...titles.flatMap((p) => p.words), ...aliases, ...rows.map((row) => row.id)]),
+    ...new Set([
+      ...direct,
+      ...titles.flatMap((p) => p.words),
+      ...aliases,
+      ...rows.map((row) => row.id),
+    ]),
   ].slice(0, 8);
 }
 
@@ -117,7 +130,7 @@ type Props = {
   chapter: number;
   verse: number;
   title: string;
-  verses: { verse: number; text: string }[];
+  verses: { verse: number; verseEnd?: number; text: string }[];
   onVerse: (verse: number) => void;
   onJump: (book: string, chapter: number, verse: number) => void;
   onClose: () => void;
@@ -129,7 +142,7 @@ const tabs = [
   ["studyArt", "studyArt"],
   ["library", "library"],
 ] as const;
-type Item = { label: string; text: string; open?: () => void };
+type Item = { label: string; text: string; citation?: string; open?: () => void };
 
 export function StudySheet(props: Props) {
   const { locale } = useLocale();
@@ -145,9 +158,17 @@ export function StudySheet(props: Props) {
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(12);
   const [path, setPath] = useState<StudyPath>();
+  const tray = useComparison();
+  const citations = studyCitations(query);
+  const background = path && lang === "zh" ? studyNote(path.title.en) : undefined;
   const suggestions = pathsForVerse(ref, verses[index]?.text ?? "", lang);
   const routes = STUDY_PATHS.filter((p) =>
-    Object.values(p.title).some((s) => s.toLowerCase().includes(query.toLowerCase())),
+    [
+      ...Object.values(p.title),
+      ...p.words,
+      ...(studyNote(p.title.en)?.aliases ?? []),
+      studyNote(p.title.en)?.summary ?? "",
+    ].some((s) => s.toLowerCase().includes(query.toLowerCase())),
   );
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -215,6 +236,15 @@ export function StudySheet(props: Props) {
       }
       if (tab === "studyTabDict") {
         if (path) return preview(path.refs);
+        const requested = studyCitations(query);
+        if (requested.length > COMPARISON_LIMIT)
+          return [{ label: t(locale, "reader.compareFull"), text: "" }];
+        if (requested.length) {
+          const cards = await preview(requested);
+          return cards.length === requested.length
+            ? cards
+            : [{ label: t(locale, "reader.compareInvalid"), text: "" }];
+        }
         const ids = query ? await searchWordIds(query) : await read<string[]>("words", ref);
         const words = await Promise.all(
           Array.from(new Set(ids ?? [])).map(async (id) => {
@@ -238,6 +268,7 @@ export function StudySheet(props: Props) {
         const matches: Item[] = hits.slice(0, limit).map((v) => ({
           label: getBook(v.book)!.name[lang] + " " + v.chapter + ":" + v.verse + "    ›",
           text: v.text,
+          citation: [v.book, v.chapter, v.verse].join("."),
           open: () => onJump(v.book, v.chapter, v.verse),
         }));
         if (hits.length > limit)
@@ -257,18 +288,17 @@ export function StudySheet(props: Props) {
     async function preview(refs: string[]) {
       const previews = await Promise.all(
         refs.map(async (key) => {
-          const p = parseRef(key);
-          if (!p?.verseStart) return [];
-          const n = p.verseStart;
-          const data = await bundledChapter(p.book, p.chapter);
-          const v = data.verses.find((v) => v.verse === n);
-          return [
-            {
-              label: getBook(p.book)!.name[lang] + " " + p.chapter + ":" + n + "    ›",
-              text: v?.text ?? "",
-              open: () => onJump(p.book, p.chapter, n),
-            },
-          ];
+          const card = await passageCard(key, lang, bundledChapter);
+          return card
+            ? [
+                {
+                  label: card.label + "    ›",
+                  text: card.text,
+                  citation: card.key,
+                  open: () => onJump(card.book, card.chapter, card.start),
+                },
+              ]
+            : [];
         }),
       );
       return previews.flat();
@@ -300,6 +330,20 @@ export function StudySheet(props: Props) {
     limit,
   ]);
 
+  const batch =
+    tab === "library"
+      ? guide.refs
+      : tab === "studyArt"
+        ? scene?.refs
+        : tab === "studyTabDict"
+          ? (path?.refs ??
+            (query === raw.trim() &&
+            citations.length > 1 &&
+            rows?.length === citations.length &&
+            rows.every((row) => row.citation)
+              ? rows.map((row) => row.citation!)
+              : undefined))
+          : undefined;
   const nearby = verses.slice(Math.max(index - 2, 0), index + 3);
   const empty =
     tab === "studyTabDict"
@@ -308,258 +352,304 @@ export function StudySheet(props: Props) {
         ? "studyEmptyCrossrefs"
         : "studyEmptyCommentary";
   return (
-    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal
+      visible
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={tray.visible ? tray.close : onClose}
+    >
       <View style={s.root} testID="reader-study-panel">
-        <View style={s.header}>
-          <Pressable
-            style={s.button}
-            accessibilityLabel={t(locale, "reader.prevVerse")}
-            disabled={index <= 0}
-            onPress={() => onVerse(verses[index - 1]!.verse)}
-          >
-            <Text style={[s.title, index <= 0 && s.dim]}>‹</Text>
-          </Pressable>
-          <Text style={[s.title, { flex: 1 }]} numberOfLines={1} adjustsFontSizeToFit>
-            {title}:{verse}
-          </Text>
-          <Pressable
-            style={s.button}
-            accessibilityLabel={t(locale, "reader.nextVerse")}
-            disabled={index < 0 || index >= verses.length - 1}
-            onPress={() => onVerse(verses[index + 1]!.verse)}
-          >
-            <Text style={[s.title, index >= verses.length - 1 && s.dim]}>›</Text>
-          </Pressable>
-          <Pressable
-            style={s.button}
-            onPress={onClose}
-            accessibilityLabel={t(locale, "reader.closeStudy")}
-          >
-            <Text style={s.title}>×</Text>
-          </Pressable>
-        </View>
-        <ScrollView style={s.quote} key={ref}>
-          <Text style={s.quoteText}>{verses[index]?.text}</Text>
-        </ScrollView>
-        <View style={s.tabs}>
-          {tabs.map(([id, label]) => (
-            <Pressable
-              key={id}
-              accessibilityRole="tab"
-              accessibilityLabel={t(locale, "reader." + (id === "studyTabDict" ? "lookup" : id))}
-              accessibilityState={{ selected: id === tab }}
-              onPress={() => setTab(id)}
-              style={[s.button, { flex: 1 }, id === tab && s.active]}
-            >
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                style={[s.caption, id === tab && s.emphasis]}
-              >
-                {t(locale, "reader." + label)}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          key={ref + tab + (tab === "studyArt" ? (scene?.id ?? "") : "")}
-          contentContainerStyle={s.content}
+        <View
+          style={s.root}
+          accessibilityElementsHidden={tray.visible}
+          importantForAccessibility={tray.visible ? "no-hide-descendants" : "auto"}
+          pointerEvents={tray.visible ? "none" : "auto"}
         >
-          {tab === "studyTabCommentary" && suggestions.length > 0 && (
-            <View style={s.topics}>
-              {suggestions.map((item) => (
-                <Pressable
-                  key={item.title.en}
-                  style={[s.topic, s.button]}
-                  onPress={() => {
-                    setPath(item);
-                    setTab("studyTabDict");
-                  }}
-                >
-                  <Text style={s.emphasis}>{item.title[lang]} ›</Text>
-                </Pressable>
-              ))}
-            </View>
-          )}
-          {tab === "studyTabDict" &&
-            (path ? (
-              <View>
-                <Pressable style={s.button} onPress={() => setPath(undefined)}>
-                  <Text style={s.emphasis}>‹ {t(locale, "reader.lookup")}</Text>
-                </Pressable>
-                <Image source={artAssets[path.art]} style={s.painting} />
-                <Text style={s.title}>{path.title[lang]}</Text>
-                <Text style={s.body}>{path.question[lang]}</Text>
-              </View>
-            ) : (
-              <>
-                <TextInput
-                  style={[s.body, s.row]}
-                  value={raw}
-                  onChangeText={setRaw}
-                  maxLength={100}
-                  autoCapitalize="none"
-                  accessibilityLabel={t(locale, "reader.lookup")}
-                  placeholder={t(locale, "reader.lookupHint")}
-                  placeholderTextColor="#526862"
-                />
-                <ScrollView
-                  horizontal
-                  keyboardShouldPersistTaps="handled"
-                  contentContainerStyle={{ gap: 8, marginVertical: 10 }}
-                >
-                  {routes.map((item) => (
-                    <Pressable
-                      key={item.title.en}
-                      onPress={() => setPath(item)}
-                      style={{ width: 105 }}
-                    >
-                      <Image source={artAssets[item.art]} style={s.painting} />
-                      <Text style={s.emphasis}>{item.title[lang]}</Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-                {!query && <Text style={s.caption}>{t(locale, "reader.studyDictVerse")}</Text>}
-              </>
-            ))}
-          {tab === "studyTabCommentary" && section && (sections.length > 1 || section.title) && (
-            <>
+          <View style={s.header}>
+            <Pressable
+              style={s.button}
+              accessibilityLabel={t(locale, "reader.prevVerse")}
+              disabled={index <= 0}
+              onPress={() => onVerse(verses[index - 1]!.verse)}
+            >
+              <Text style={[s.title, index <= 0 && s.dim]}>‹</Text>
+            </Pressable>
+            <Text style={[s.title, { flex: 1 }]} numberOfLines={1} adjustsFontSizeToFit>
+              {title}:{formatVerseNumLabel(verse, verses[index]?.verseEnd)}
+            </Text>
+            <Pressable
+              style={s.button}
+              accessibilityLabel={t(locale, "reader.nextVerse")}
+              disabled={index < 0 || index >= verses.length - 1}
+              onPress={() => onVerse(verses[index + 1]!.verse)}
+            >
+              <Text style={[s.title, index >= verses.length - 1 && s.dim]}>›</Text>
+            </Pressable>
+            <CompareButton tray={tray} />
+            <Pressable
+              style={s.button}
+              onPress={onClose}
+              accessibilityLabel={t(locale, "reader.closeStudy")}
+            >
+              <Text style={s.title}>×</Text>
+            </Pressable>
+          </View>
+          <ScrollView style={s.quote} key={ref}>
+            <Text style={s.quoteText}>{verses[index]?.text}</Text>
+          </ScrollView>
+          <View style={s.tabs}>
+            {tabs.map(([id, label]) => (
               <Pressable
-                style={s.row}
-                accessibilityRole="button"
-                accessibilityState={{ expanded: outline }}
-                onPress={() => setOutline(!outline)}
+                key={id}
+                testID={"study-tab-" + id}
+                accessibilityRole="tab"
+                accessibilityLabel={t(locale, "reader." + (id === "studyTabDict" ? "lookup" : id))}
+                accessibilityState={{ selected: id === tab }}
+                onPress={() => setTab(id)}
+                style={[s.button, { flex: 1 }, id === tab && s.active]}
               >
-                <Text style={s.emphasis}>
-                  {t(locale, "reader.study.outline")} · {lang === "zh" && section.title} {chapter}:
-                  {formatVerseNumLabel(section.start, section.end)} {outline ? "⌃" : "⌄"}
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  style={[s.caption, id === tab && s.emphasis]}
+                >
+                  {t(locale, "reader." + label)}
                 </Text>
               </Pressable>
-              {outline &&
-                sections.map((row) => (
+            ))}
+          </View>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            key={ref + tab + (tab === "studyArt" ? (scene?.id ?? "") : (path?.title.en ?? ""))}
+            contentContainerStyle={s.content}
+          >
+            {tab === "studyTabCommentary" && suggestions.length > 0 && (
+              <View style={s.topics}>
+                {suggestions.map((item) => (
                   <Pressable
-                    key={row.start}
-                    style={s.row}
+                    key={item.title.en}
+                    style={[s.topic, s.button]}
                     onPress={() => {
-                      setOutline(false);
-                      onVerse(row.start);
+                      setPath(item);
+                      setTab("studyTabDict");
                     }}
                   >
-                    <Text numberOfLines={1} style={row === section ? s.emphasis : s.body}>
-                      {chapter}:{formatVerseNumLabel(row.start, row.end)}{" "}
-                      {(lang === "zh" && row.title) || verses[row.index]?.text}
-                    </Text>
+                    <Text style={s.emphasis}>{item.title[lang]} ›</Text>
                   </Pressable>
                 ))}
-            </>
-          )}
-          {tab === "studyArt" && <ArtPanel scene={scene} choose={chooseArt} />}
-          {tab === "studyTabCommentary" && relatedArt && (
-            <Pressable
-              accessibilityRole="button"
-              style={[s.row, s.invite]}
-              onPress={() => chooseArt(relatedArt)}
-            >
-              <Image source={artAssets[relatedArt.id]} style={s.thumbnail} />
-              <View style={{ flex: 1 }}>
-                <Text style={s.caption}>
-                  {t(locale, "reader.studyArt")} · {t(locale, "reader.study.readTogether")}
-                </Text>
-                <Text style={s.emphasis}>{relatedArt.title[lang]} ›</Text>
               </View>
-            </Pressable>
-          )}
-          {tab === "studyTabCommentary" && relatedGuide && (
-            <Pressable
-              style={s.row}
-              onPress={() => {
-                setChoice(undefined);
-                setTab("library");
-              }}
-            >
-              <Text style={s.emphasis}>
-                {t(locale, "reader.study.topics")} · {relatedGuide.topic[lang]} ›
-              </Text>
-            </Pressable>
-          )}
-          {tab === "library" && (
-            <>
-              <Text style={s.emphasis}>{t(locale, "reader.study.topics")}</Text>
-              <View style={s.topics}>
-                {STUDY_GUIDES.map((item, i) => (
+            )}
+            {tab === "studyTabDict" &&
+              (path ? (
+                <View>
                   <Pressable
-                    key={item.id}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: item === guide }}
-                    onPress={() => setChoice({ ref, index: i })}
-                    style={[s.button, s.topic, item === guide && s.selected]}
+                    style={s.button}
+                    testID="study-back"
+                    onPress={() => setPath(undefined)}
                   >
-                    <Text style={[s.emphasis, item === guide && { color: "white" }]}>
-                      {item.topic[lang]}
-                    </Text>
+                    <Text style={s.emphasis}>‹ {t(locale, "reader.lookup")}</Text>
                   </Pressable>
-                ))}
-              </View>
-              <Text style={s.body}>{guide.question[lang]}</Text>
-            </>
-          )}
-          {tab === "library" && <Text style={s.caption}>{t(locale, "reader.outsideStudy")}</Text>}
-          {tab === "studyTabCommentary" && prompt && (
-            <View style={s.row}>
-              <Text style={s.emphasis}>本章导读 · 加利利</Text>
-              <Text selectable style={s.body}>
-                {prompt}
-              </Text>
-            </View>
-          )}
-          {tab === "studyTabDict" && !path && query !== raw.trim() ? (
-            <ActivityIndicator />
-          ) : tab === "studyArt" && !scene ? null : failed ? (
-            <Pressable style={s.button} onPress={() => setRetry((n) => n + 1)}>
-              <Text>
-                {t(locale, "reader.studyLoadError")} · {t(locale, "reader.retry")}
-              </Text>
-            </Pressable>
-          ) : !rows ? (
-            <ActivityIndicator color="#12685e" />
-          ) : rows.length === 0 ? (
-            <Text style={s.caption}>
-              {tab === "studyTabDict"
-                ? query
-                  ? routes.length
-                    ? ""
-                    : t(locale, "reader.searchEmpty")
-                  : t(locale, "reader.lookupHint")
-                : t(locale, "reader." + empty)}
-            </Text>
-          ) : (
-            rows.map((row, i) => (
-              <Pressable key={i} style={s.row} disabled={!row.open} onPress={row.open}>
-                <Text style={s.emphasis}>{row.label}</Text>
-                <Text selectable style={s.body}>
-                  {row.text}
-                </Text>
-              </Pressable>
-            ))
-          )}
-          {tab === "library" && <LinkImport onJump={onJump} />}
-          {tab === "studyTabCrossrefs" && (
-            <Text style={s.caption}>CUVS · OpenBible.info · CC BY · 2016</Text>
-          )}
-          {tab === "studyTabCommentary" && (
-            <View style={s.context}>
-              <Text style={s.emphasis}>{t(locale, "reader.context")}</Text>
-              {nearby.map((v) => (
-                <Pressable key={v.verse} style={s.row} onPress={() => onVerse(v.verse)}>
-                  <Text style={[s.body, v.verse === verse && s.emphasis]}>
-                    {v.verse} {v.text}
+                  <Image source={artAssets[path.art]} style={s.painting} />
+                  <Text style={s.title}>{path.title[lang]}</Text>
+                  <Text style={s.body}>{path.question[lang]}</Text>
+                  {background && (
+                    <View style={s.annotation}>
+                      <Text style={s.emphasis}>经文背景 · 加利利</Text>
+                      <Text selectable style={s.body}>
+                        {background.summary}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              ) : (
+                <>
+                  <TextInput
+                    style={[s.body, s.row]}
+                    testID="study-query"
+                    value={raw}
+                    onChangeText={setRaw}
+                    maxLength={256}
+                    autoCapitalize="none"
+                    accessibilityLabel={t(locale, "reader.lookup")}
+                    placeholder={t(locale, "reader.lookupHint")}
+                    placeholderTextColor="#526862"
+                  />
+                  {!raw.trim() && <Text style={s.caption}>{t(locale, "reader.compareHint")}</Text>}
+                  <ScrollView
+                    horizontal
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={{ gap: 8, marginVertical: 10 }}
+                  >
+                    {routes.map((item) => (
+                      <Pressable
+                        key={item.title.en}
+                        testID={"study-route-" + item.title.en}
+                        onPress={() => setPath(item)}
+                        style={{ width: 105 }}
+                      >
+                        <Image source={artAssets[item.art]} style={s.painting} />
+                        <Text style={s.emphasis}>{item.title[lang]}</Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                  {!query && <Text style={s.caption}>{t(locale, "reader.studyDictVerse")}</Text>}
+                </>
+              ))}
+            {tab === "studyTabCommentary" && section && (sections.length > 1 || section.title) && (
+              <>
+                <Pressable
+                  style={s.row}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: outline }}
+                  onPress={() => setOutline(!outline)}
+                >
+                  <Text style={s.emphasis}>
+                    {t(locale, "reader.study.outline")} · {lang === "zh" && section.title} {chapter}
+                    :{formatVerseNumLabel(section.start, section.end)} {outline ? "⌃" : "⌄"}
                   </Text>
                 </Pressable>
-              ))}
-            </View>
-          )}
-        </ScrollView>
+                {outline &&
+                  sections.map((row) => (
+                    <Pressable
+                      key={row.start}
+                      style={s.row}
+                      onPress={() => {
+                        setOutline(false);
+                        onVerse(row.start);
+                      }}
+                    >
+                      <Text numberOfLines={1} style={row === section ? s.emphasis : s.body}>
+                        {chapter}:{formatVerseNumLabel(row.start, row.end)}{" "}
+                        {(lang === "zh" && row.title) || verses[row.index]?.text}
+                      </Text>
+                    </Pressable>
+                  ))}
+              </>
+            )}
+            {tab === "studyArt" && <ArtPanel scene={scene} choose={chooseArt} />}
+            {tab === "studyTabCommentary" && relatedArt && (
+              <Pressable
+                accessibilityRole="button"
+                style={[s.row, s.invite]}
+                onPress={() => chooseArt(relatedArt)}
+              >
+                <Image source={artAssets[relatedArt.id]} style={s.thumbnail} />
+                <View style={{ flex: 1 }}>
+                  <Text style={s.caption}>
+                    {t(locale, "reader.studyArt")} · {t(locale, "reader.study.readTogether")}
+                  </Text>
+                  <Text style={s.emphasis}>{relatedArt.title[lang]} ›</Text>
+                </View>
+              </Pressable>
+            )}
+            {tab === "studyTabCommentary" && relatedGuide && (
+              <Pressable
+                style={s.row}
+                onPress={() => {
+                  setChoice(undefined);
+                  setTab("library");
+                }}
+              >
+                <Text style={s.emphasis}>
+                  {t(locale, "reader.study.topics")} · {relatedGuide.topic[lang]} ›
+                </Text>
+              </Pressable>
+            )}
+            {tab === "library" && (
+              <>
+                <Text style={s.emphasis}>{t(locale, "reader.study.topics")}</Text>
+                <View style={s.topics}>
+                  {STUDY_GUIDES.map((item, i) => (
+                    <Pressable
+                      key={item.id}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: item === guide }}
+                      onPress={() => setChoice({ ref, index: i })}
+                      style={[s.button, s.topic, item === guide && s.selected]}
+                    >
+                      <Text style={[s.emphasis, item === guide && { color: "white" }]}>
+                        {item.topic[lang]}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <Text style={s.body}>{guide.question[lang]}</Text>
+              </>
+            )}
+            {tab === "library" && <Text style={s.caption}>{t(locale, "reader.outsideStudy")}</Text>}
+            {tab === "studyTabCommentary" && prompt && (
+              <View style={s.row}>
+                <Text style={s.emphasis}>本章导读 · 加利利</Text>
+                <Text selectable style={s.body}>
+                  {prompt}
+                </Text>
+              </View>
+            )}
+            {batch && (
+              <View style={s.batch}>
+                <Text style={s.caption}>CUVS · {batch.length}</Text>
+                <CompareButton tray={tray} items={batch} />
+              </View>
+            )}
+            {tab === "studyTabDict" && !path && query !== raw.trim() ? (
+              <ActivityIndicator />
+            ) : tab === "studyArt" && !scene ? null : failed ? (
+              <Pressable style={s.button} onPress={() => setRetry((n) => n + 1)}>
+                <Text>
+                  {t(locale, "reader.studyLoadError")} · {t(locale, "reader.retry")}
+                </Text>
+              </Pressable>
+            ) : !rows ? (
+              <ActivityIndicator color="#12685e" />
+            ) : rows.length === 0 ? (
+              <Text style={s.caption}>
+                {tab === "studyTabDict"
+                  ? query
+                    ? routes.length
+                      ? ""
+                      : t(locale, "reader.searchEmpty")
+                    : t(locale, "reader.lookupHint")
+                  : t(locale, "reader." + empty)}
+              </Text>
+            ) : (
+              rows.map((row, i) => (
+                <View key={row.citation ?? i} style={[s.row, s.pair]}>
+                  <Pressable
+                    style={{ flex: 1 }}
+                    disabled={!row.open}
+                    onPress={row.open}
+                    testID={row.citation ? "jump-" + row.citation : undefined}
+                  >
+                    <Text style={s.emphasis}>{row.label}</Text>
+                    {!!row.text && (
+                      <Text selectable={!row.open} style={s.body}>
+                        {row.text}
+                      </Text>
+                    )}
+                  </Pressable>
+                  {row.citation && <Pin tray={tray} item={row.citation} label={row.label} />}
+                </View>
+              ))
+            )}
+            {tab === "library" && <LinkImport onJump={onJump} />}
+            {tab === "studyTabCrossrefs" && (
+              <Text style={s.caption}>CUVS · OpenBible.info · CC BY · 2016</Text>
+            )}
+            {tab === "studyTabCommentary" && (
+              <View style={s.context}>
+                <Text style={s.emphasis}>{t(locale, "reader.context")}</Text>
+                {nearby.map((v) => (
+                  <Pressable key={v.verse} style={s.row} onPress={() => onVerse(v.verse)}>
+                    <Text style={[s.body, v.verse === verse && s.emphasis]}>
+                      {v.verse} {v.text}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </ScrollView>
+        </View>
+        {tray.visible && <ComparisonPane tray={tray} current={ref} onJump={onJump} />}
       </View>
     </Modal>
   );
@@ -697,6 +787,14 @@ function LinkImport({ onJump }: Pick<Props, "onJump">) {
 }
 
 const s = StyleSheet.create({
+  pair: { flexDirection: "row", alignItems: "flex-start", gap: 4 },
+  annotation: { backgroundColor: "#edf3ee", padding: 12, borderRadius: 14, marginVertical: 10 },
+  batch: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginVertical: 8,
+  },
   artBar: { flexDirection: "row", alignItems: "center", marginBottom: 4 },
   invite: { flexDirection: "row", alignItems: "center", gap: 10 },
   thumbnail: { width: 90, height: 60, borderRadius: 9 },

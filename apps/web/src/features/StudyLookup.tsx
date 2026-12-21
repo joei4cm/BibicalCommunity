@@ -1,6 +1,9 @@
 import { useState, useRef, useEffect, useMemo, useLayoutEffect, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  studyNote,
+  studyCitations,
+  COMPARISON_LIMIT,
   BOOK_LIST,
   STUDY_ART,
   STUDY_GUIDES,
@@ -259,10 +262,11 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
       live = false;
     };
   }, [attempt, !!chapter]);
-  const ref = weDevoteReference(term) ?? term;
+  const citations = studyCitations(term);
+  const ref = citations[0] ?? weDevoteReference(term) ?? term;
   const jump = passage(ref);
   const key = jump ? canonicalRef(ref) : null;
-  const search = jump || /^https?:/i.test(term) ? "" : term.toLowerCase();
+  const search = citations.length || jump || /^https?:/i.test(term) ? "" : term.toLowerCase();
   const terms = useMemo(() => search.split(/\s+/).filter(Boolean), [search]);
   const scoped = useMemo(() => {
     if (!terms.length) return [];
@@ -288,6 +292,8 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
             [
               ...Object.values(item.title),
               ...Object.values(item.question),
+              ...(studyNote(item.source)?.aliases ?? []),
+              studyNote(item.source)?.summary ?? "",
               ...item.words,
               item.book?.title ?? "",
               item.book?.author ?? "",
@@ -297,7 +303,9 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
     [search],
   );
   const featured = matched.find((item) =>
-    Object.values(item.title).some((txt) => txt.toLowerCase() === search),
+    [...Object.values(item.title), ...(studyNote(item.source)?.aliases ?? [])].some(
+      (txt) => txt.toLowerCase() === search,
+    ),
   );
   const ids = useMemo(() => {
     if (!data) return [];
@@ -568,6 +576,12 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
                 <h3>{detail.path.title[lang]}</h3>
               </div>
               <p>{detail.path.question[lang]}</p>
+              {lang === "zh" && studyNote(detail.path.source) && (
+                <aside className="study-question" data-testid="path-background">
+                  <strong>经文背景 · 加利利</strong>
+                  <p>{studyNote(detail.path.source)?.summary}</p>
+                </aside>
+              )}
               <div className="study-meta">
                 <small>{t("reader.study.readTogether")} · 和合本</small>
                 <CompareGroup items={detail.path.refs} />
@@ -643,6 +657,18 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
       <div hidden={!!detail}>
         {waiting ? (
           <p role="status">{t("reader.studyLoading")}</p>
+        ) : citations.length > COMPARISON_LIMIT ? (
+          <p role="status">{t("reader.compareFull")}</p>
+        ) : citations.some((item) => canonicalRef(item) !== item) ? (
+          <p role="status">{t("reader.compareInvalid")}</p>
+        ) : citations.length > 1 ? (
+          <div data-testid="paired-refs">
+            <div className="study-meta">
+              <small>{t("reader.study.readTogether")} · 和合本</small>
+              <CompareGroup items={citations} />
+            </div>
+            <RefList loc={loc} refs={citations} prefix="pair-ref" />
+          </div>
         ) : jump && key ? (
           <>
             <small>{r("openText")} · 和合本</small>
@@ -755,7 +781,11 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
                 <Icon name={expanded ? "up" : "down"} />
               </button>
             )}
-            {!inline && <small>{r("eachWord")}</small>}
+            {!inline && (
+              <small>
+                {r("eachWord")} · {t("reader.compareHint")}
+              </small>
+            )}
             {inline && (
               <>
                 <h4>

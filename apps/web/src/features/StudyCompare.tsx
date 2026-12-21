@@ -1,3 +1,4 @@
+import { COMPARISON_LIMIT, combineCitations, moveCitationUp } from "@logoshome/bible";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon, IconChevronRight } from "../components/icons";
@@ -18,6 +19,7 @@ type Tray = {
   toggle: (ref: string) => void;
   show: () => void;
   compare: (items: string[]) => void;
+  move: (ref: string) => void;
 };
 const TrayContext = createContext<Tray | null>(null);
 const useTray = () => useContext(TrayContext)!;
@@ -27,7 +29,7 @@ function saved(key: string) {
     if (Array.isArray(raw))
       return Array.from(
         new Set<string>(raw.filter((x) => typeof x === "string" && canonicalRef(x) === x)),
-      ).slice(0, 6);
+      ).slice(0, COMPARISON_LIMIT);
   } catch {
     /* Storage may be disabled. */
   }
@@ -98,7 +100,7 @@ export function StudyTray({
     if (isOpen && !tray.current?.open) tray.current?.showModal();
   }, [isOpen]);
   function toggle(ref: string) {
-    if (!refs.includes(ref) && refs.length >= 6) {
+    if (!refs.includes(ref) && refs.length >= COMPARISON_LIMIT) {
       show();
       setNote(r("fullDesk"));
       return;
@@ -106,9 +108,9 @@ export function StudyTray({
     save(refs.includes(ref) ? refs.filter((item) => item !== ref) : [...refs, ref]);
   }
   function compare(items: string[]) {
-    const next = [...new Set([...refs, ...items])];
+    const next = combineCitations(refs, items);
     show();
-    if (next.length > 6) setNote(r("fullDesk"));
+    if (!next) setNote(r("fullDesk"));
     else save(next);
   }
   function save(next: string[]) {
@@ -132,7 +134,16 @@ export function StudyTray({
     }
   }
   return (
-    <TrayContext.Provider value={{ lang: loc.lang, refs, toggle, show, compare }}>
+    <TrayContext.Provider
+      value={{
+        lang: loc.lang,
+        refs,
+        toggle,
+        show,
+        compare,
+        move: (ref) => save(moveCitationUp(refs, ref)),
+      }}
+    >
       {children}
       <dialog
         className="study-sheet desk-compare"
@@ -148,7 +159,7 @@ export function StudyTray({
           <div className="study-frame">
             <div className="desk-top">
               <h2>
-                {r("together")} · {refs.length}/6
+                {r("together")} · {refs.length}/{COMPARISON_LIMIT}
               </h2>
               <button
                 type="button"
@@ -198,7 +209,7 @@ export function StudyTray({
 }
 
 function ComparisonCard({ textRef, text }: { textRef: string; text?: string }) {
-  const { lang } = useTray();
+  const { lang, refs, move } = useTray();
   const { t } = useTranslation();
   const r = copy(lang);
   const [expanded, setExpanded] = useState(false);
@@ -231,6 +242,18 @@ function ComparisonCard({ textRef, text }: { textRef: string; text?: string }) {
     <article className="tray-card">
       <div className="study-meta">
         <strong>{readingLabel(textRef, lang)}</strong>
+        {refs[0] !== textRef && (
+          <button
+            type="button"
+            className="tray-pin"
+            style={{ marginInlineStart: "auto" }}
+            data-testid={"up-" + textRef}
+            aria-label={t("reader.compareMove") + " " + readingLabel(textRef, lang)}
+            onClick={() => move(textRef)}
+          >
+            ↑
+          </button>
+        )}
         <Pin textRef={textRef} remove />
       </div>
       {expanded && nearby.before && <p className="tray-neighbor">{nearby.before}</p>}

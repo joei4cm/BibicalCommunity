@@ -1,3 +1,4 @@
+import { verseOffset } from "../../src/verse-offset";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Text,
@@ -98,12 +99,18 @@ export default function BibleScreen() {
   const scroll = useRef<ScrollView>(null);
   const tap = useRef(new VerseTap()).current;
   const notesY = useRef(0);
+  const [loadedPlace, setLoadedPlace] = useState("");
+  const [jumpId, setJumpId] = useState(0);
+  const pending = useRef<{ place: string; verse: number } | null>(null);
+  const proseTop = useRef(0);
   const goTo = useCallback(
     (book: string, chapter: number, verse: number | null = null) => {
       tap.cancel();
       setStudying(false);
       setBookId(book);
       setChapterNum(chapter);
+      pending.current = verse ? { place: book + "." + chapter, verse } : null;
+      if (verse) setJumpId((n) => n + 1);
       setSelectedVerse(verse);
       setPanel(null);
       scroll.current?.scrollTo({ y: 0, animated: false });
@@ -227,6 +234,7 @@ export default function BibleScreen() {
   }, [refreshAnnotations]);
 
   useEffect(() => {
+    setLoadedPlace("");
     setVerses([]);
     setExternal(null);
     setError(null);
@@ -237,6 +245,7 @@ export default function BibleScreen() {
         const local = await readLocalChapter(translationId, bookId, chapterNum);
         if (cancelled) return;
         if (local) {
+          setLoadedPlace(bookId + "." + chapterNum);
           setVerses(local.verses);
           return;
         }
@@ -246,7 +255,10 @@ export default function BibleScreen() {
         );
         if (cancelled) return;
         if (isExternalChapter(data)) setExternal(data);
-        else setVerses(data.verses);
+        else {
+          setLoadedPlace(bookId + "." + chapterNum);
+          setVerses(data.verses);
+        }
       } catch {
         if (!cancelled) setError(t(locale, "reader.studyLoadError"));
       } finally {
@@ -805,7 +817,10 @@ export default function BibleScreen() {
         ref={scroll}
         style={{ flex: 1 }}
         contentContainerStyle={styles.content}
-        onScrollBeginDrag={() => tap.cancel()}
+        onScrollBeginDrag={() => {
+          pending.current = null;
+          tap.cancel();
+        }}
         onMomentumScrollBegin={() => tap.cancel()}
         scrollEventThrottle={32}
         onScroll={() => tap.scroll(Date.now())}
@@ -830,6 +845,7 @@ export default function BibleScreen() {
           <View
             style={styles.proseBlock}
             testID="reader-prose"
+            onLayout={(e) => { proseTop.current = e.nativeEvent.layout.y; }}
             onTouchStart={({ nativeEvent: e }) => {
               if (e.touches.length === 1) tap.start(e.pageX, e.pageY, Date.now());
               else tap.cancel();
@@ -840,6 +856,21 @@ export default function BibleScreen() {
             onTouchCancel={() => tap.cancel()}
           >
             <Text
+              key={jumpId + "-" + loadedPlace}
+              onTextLayout={({ nativeEvent: { lines } }) => {
+                const target = pending.current;
+                if (!target || loadedPlace !== target.place) return;
+                const y = verseOffset(verses, target.verse, lines, formatVerseNumLabel);
+                if (y === null) return;
+                requestAnimationFrame(() => {
+                  if (pending.current !== target) return;
+                  pending.current = null;
+                  scroll.current?.scrollTo({
+                    y: Math.max(0, proseTop.current + y - fontSize * lineHeight),
+                    animated: false,
+                  });
+                });
+              }}
               style={[
                 styles.proseBody,
                 {

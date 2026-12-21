@@ -2,6 +2,7 @@ import {
   BOOK_LIST,
   STRONGS_ZH,
   STUDY_PATHS,
+  studyNote,
   normalizeStrongsId,
   type StrongsDictionary,
   type EastonDictionary,
@@ -47,19 +48,22 @@ export function makeLexicon(dict: StrongsDictionary) {
     if (exact) return dict[exact] ? [exact] : [];
     const q = fold(term);
     if (!q) return [];
-    const ids = new Set(
-      STUDY_PATHS.filter((x) => Object.values(x.title).some((t) => fold(t) === q)).flatMap(
-        (x) => x.words,
-      ),
+    const topics = new Set(
+      STUDY_PATHS.filter((x) =>
+        [...Object.values(x.title), ...(studyNote(x.title.en)?.aliases ?? [])].some(
+          (t) => fold(t) === q,
+        ),
+      ).flatMap((x) => x.words),
     );
-    const partial: string[] = [],
+    const ids: string[] = [],
+      partial: string[] = [],
       body: string[] = [];
     for (const { id, terms, detail } of rows) {
-      if (terms.includes(q)) ids.add(id);
+      if (terms.includes(q)) ids.push(id);
       else if (terms.some((t) => t.includes(q))) partial.push(id);
       else if (detail.includes(q)) body.push(id);
     }
-    return [...new Set([...ids, ...partial, ...body])].filter((id) => dict[id]);
+    return [...new Set([...ids, ...topics, ...partial, ...body])].filter((id) => dict[id]);
   };
 }
 
@@ -67,7 +71,9 @@ export function matchEaston(term: string, dict: EastonDictionary) {
   const q = term.toLowerCase();
   if (!q) return [];
   const direct = STUDY_PATHS.find((item) =>
-    Object.values(item.title).some((t) => t.toLowerCase() === q),
+    [...Object.values(item.title), ...(studyNote(item.title.en)?.aliases ?? [])].some(
+      (t) => t.toLowerCase() === q,
+    ),
   );
   const exact: string[] = [],
     prefix: string[] = [],
