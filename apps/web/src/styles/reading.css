@@ -1094,7 +1094,15 @@ body:has(.bible-reader) .tab-bar a.active {
   outline: 2px solid var(--lh-accent);
   outline-offset: 1px;
 }
-.note-sheet footer .btn { min-height: var(--action-height); flex: none; padding-inline: 1.3rem; }
+/* Keep the notebook's 44px action target while painting a shorter button. */
+.note-sheet footer .btn {
+  flex: none;
+  min-height: 44px;
+  padding: .25rem 1.3rem;
+  border-block: 4px solid transparent;
+  background-clip: padding-box;
+  box-shadow: 0 6px 14px -5px #18232b24;
+}
 .note-sheet footer span, .note-sheet [role=alert] { font-size: .86rem; margin: 0; }
 .draft-shelf {
   border-radius: 1.15rem;
