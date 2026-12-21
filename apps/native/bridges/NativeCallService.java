@@ -337,7 +337,7 @@ public final class NativeCallService extends Service {
             NotificationChannel ongoing =
                     new NotificationChannel(
                             "ongoing-calls",
-                            "LogosHome · In call",
+                            "加利利 · In call",
                             NotificationManager.IMPORTANCE_LOW);
             ongoing.setSound(null, null);
             getSystemService(NotificationManager.class).createNotificationChannel(ongoing);
@@ -345,7 +345,7 @@ public final class NativeCallService extends Service {
                     new Notification.Builder(this, ongoing.getId())
                             .setCategory(Notification.CATEGORY_CALL)
                             .setSmallIcon(android.R.drawable.sym_call_incoming)
-                            .setContentTitle("LogosHome")
+                            .setContentTitle("加利利")
                             .setContentText("语音通话中 · 点击返回")
                             .setContentIntent(
                                     IncomingCallActivity.open(this, room, expires, false, "active"))

@@ -14,7 +14,7 @@ export async function toggleCallPush(enabled: boolean) {
     throw new Error("unavailable");
   if (kind === "android")
     await Notifications.setNotificationChannelAsync("incoming-calls", {
-      name: "LogosHome · Calls",
+      name: "加利利 · Calls",
       importance: Notifications.AndroidImportance.MAX,
       vibrationPattern: [0, 300, 140, 300],
       sound: "default",

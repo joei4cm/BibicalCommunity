@@ -104,7 +104,7 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           web="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
           {
-            echo "## 圣言家 Android ${TAG}"
+            echo "## 加利利 Android ${TAG}"
             echo
             echo "[直接下载 APK]($web/$file) · [SHA256SUMS]($web/SHA256SUMS) · [其他平台](https://logoshome-web.pages.dev/)"
             echo
@@ -118,7 +118,7 @@ jobs:
             echo "<!-- logoshome-android:$CODE:$SIGNER -->"
           } > notes.md
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "LogosHome $TAG · Android" --notes-file notes.md "$file" SHA256SUMS
+            --title "加利利 Galilee $TAG · Android" --notes-file notes.md "$file" SHA256SUMS
           unset GH_TOKEN
           curl -fsSL --retry 5 --retry-all-errors "$web/$file" -o public.apk
           echo "$DIGEST  public.apk" | sha256sum -c -

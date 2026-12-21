@@ -3,7 +3,7 @@
 Prepare **individual** Apple Developer Program enrollment (any supported region outside
 Mainland China entity requirements is fine) → **TestFlight** → later **App Store**.
 
-LogosHome currently ships two mobile tracks:
+Galilee currently ships two mobile tracks:
 
 | Track | Path | What Release CI produces today |
 | --- | --- | --- |

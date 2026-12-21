@@ -1,4 +1,4 @@
-# LogosHome API smoke flows
+# Galilee API smoke flows
 
 Local: `pnpm --filter @logoshome/api dev` then replace `$BASE` / `$TOKEN`.
 

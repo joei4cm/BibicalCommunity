@@ -1,6 +1,6 @@
 # Deploy runbook
 
-Short path from zero to production for LogosHome API (Workers + D1 + R2 + call and chat Durable Objects) and web (Pages).
+Short path from zero to production for Galilee API (Workers + D1 + R2 + call and chat Durable Objects) and web (Pages).
 
 API-focused readiness notes (dry-run / blockers): [`apps/api/DEPLOY.md`](../apps/api/DEPLOY.md).
 

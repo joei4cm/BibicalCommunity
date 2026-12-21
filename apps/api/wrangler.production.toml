@@ -1,4 +1,4 @@
-# LogosHome API — Cloudflare production config (Workers + D1 + R2 + CallRoom DO)
+# Galilee API — Cloudflare production config (Workers + D1 + R2 + CallRoom DO)
 #
 # Deploy:
 #   wrangler deploy -c wrangler.production.toml
@@ -88,7 +88,7 @@ new_sqlite_classes = ["ChatUpdatesDO"]
 # crons = ["*/5 * * * *"]
 
 [vars]
-APP_NAME = "LogosHome"
+APP_NAME = "Galilee"
 ENVIRONMENT = "production"
 # Partner SSO feature flags — leave false until real IdP credentials exist.
 ENDAO_SSO_ENABLED = "false"

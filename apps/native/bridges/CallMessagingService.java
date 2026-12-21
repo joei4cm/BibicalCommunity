@@ -57,7 +57,7 @@ public final class CallMessagingService extends MessagingService {
         if (manager.getNotificationChannel(CHANNEL) == null) {
             NotificationChannel channel =
                     new NotificationChannel(
-                            CHANNEL, "LogosHome · Calls", NotificationManager.IMPORTANCE_HIGH);
+                            CHANNEL, "加利利 · Calls", NotificationManager.IMPORTANCE_HIGH);
             channel.enableVibration(true);
             channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
             manager.createNotificationChannel(channel);
@@ -87,7 +87,7 @@ public final class CallMessagingService extends MessagingService {
                 new Notification.Builder(this, CHANNEL)
                         .setCategory(Notification.CATEGORY_CALL)
                         .setSmallIcon(android.R.drawable.sym_call_incoming)
-                        .setContentTitle("LogosHome")
+                        .setContentTitle("加利利")
                         .setContentText(video ? "视频来电 · Video call" : "来电 · Incoming call")
                         .setVisibility(Notification.VISIBILITY_PRIVATE)
                         .setTimeoutAfter(Math.max(1, call.expires - System.currentTimeMillis()))
@@ -102,7 +102,7 @@ public final class CallMessagingService extends MessagingService {
                 builder.setFullScreenIntent(show, true);
             if (Build.VERSION.SDK_INT >= 31) {
                 android.app.Person person =
-                        new android.app.Person.Builder().setName("LogosHome").build();
+                        new android.app.Person.Builder().setName("加利利").build();
                 builder.setStyle(Notification.CallStyle.forIncomingCall(person, decline, answer));
             } else {
                 builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "拒绝", decline);

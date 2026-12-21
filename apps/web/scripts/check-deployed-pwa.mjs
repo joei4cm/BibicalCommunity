@@ -33,6 +33,14 @@ try {
   await page.getByTestId("landing-page").waitFor();
   const manifest = await page.locator('link[rel="manifest"]').evaluate((link) => link.href);
   const app = await (await page.request.get(manifest)).json();
+  assert.equal(app.name, "加利利");
+  assert.equal(app.short_name, app.name);
+  assert.equal(await page.getByTestId("landing-brand").innerText(), app.name);
+  assert.ok((await page.title()).startsWith(app.name));
+  assert.equal(
+    await page.locator('meta[name="apple-mobile-web-app-title"]').getAttribute("content"),
+    app.name,
+  );
   assert.equal(app.start_url, "/app/");
   assert.equal(app.display, "standalone");
   const icon = await page.locator('link[rel="apple-touch-icon"]').evaluate((link) => link.href);

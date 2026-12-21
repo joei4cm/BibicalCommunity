@@ -9,11 +9,11 @@ self.addEventListener("push", (event) => {
   if (data?.kind !== "incoming-call" || !(Number(data.expires) > Date.now())) return;
   const { conversationId, expires } = data;
   event.waitUntil(
-    self.registration.showNotification("LogosHome", {
+    self.registration.showNotification("加利利", {
       body: "来电 · Incoming call",
       tag: "lh-call-" + conversationId,
       icon: "/icons/icon-192.png",
-      badge: "/icons/icon-192.png",
+      badge: "/icons/badge.png",
       vibrate: [260, 140, 260, 140, 260],
       data: { conversationId, expires },
     }),

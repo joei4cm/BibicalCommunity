@@ -1,4 +1,4 @@
-# LogosHome native shells (Android / iOS)
+# Galilee native shells (Android / iOS)
 
 Capacitor wrapper around `apps/web/dist`. Bundle id: `app.logoshome.shell`.
 
@@ -97,3 +97,11 @@ The independent Expo client keeps its own drafts locally. Test cold restart,
 lost acknowledgements, switching accounts and full storage before release.
 Run the browser transfer regression against a disposable development D1 with
 `node apps/web/scripts/test-draft-backup.mjs` and Chromium available.
+
+### Galilee artwork
+
+The website and launcher icons share the four paths in `apps/web/src/components/galilee.json`.
+After `npm ci` in `apps/native`, run `node scripts/generate-app-icons.mjs` from the repository root
+to refresh the checked-in PWA, desktop and Expo assets. Capacitor sync generates the Android and iOS
+sizes, splash screens and display names. Keep the existing app IDs, URL schemes and
+`LogosHome-<version>-...` download filenames for installed clients.

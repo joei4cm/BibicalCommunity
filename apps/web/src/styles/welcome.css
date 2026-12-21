@@ -13,7 +13,7 @@
   --lh-ink: #183f3c;
   --lh-ink-muted: #475e57;
 }
-:is([data-theme="night"], [data-theme="highContrast"]) .welcome {
+:is([data-theme="night"], [data-theme="highContrast"]) :is(.welcome, .login-page) {
   --gold: #e9c38a;
 }
 .welcome-width {

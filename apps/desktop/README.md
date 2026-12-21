@@ -1,4 +1,4 @@
-# LogosHome desktop
+# Galilee desktop
 
 Build the [shared packaged web distribution](../../docs/apps-ci.md) first. In apps/desktop run the commands for the target operating system.
 

@@ -90,7 +90,7 @@ export async function enableAlerts(calls: boolean) {
   if (kind === "android" && info.nativeCalls)
     await push.createChannel({
       id: "incoming-calls",
-      name: "LogosHome · Calls",
+      name: "加利利 · Calls",
       importance: 4,
       visibility: 0,
       vibration: true,

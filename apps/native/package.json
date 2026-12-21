@@ -2,7 +2,7 @@
   "name": "logoshome-native",
   "version": "0.1.27",
   "private": true,
-  "description": "Capacitor shell wrapping the LogosHome web build for Android / iOS",
+  "description": "Capacitor shell wrapping the Galilee web build for Android / iOS",
   "scripts": {
     "sync:web": "node ./scripts/sync-web.mjs",
     "patch:android": "node ./scripts/patch-android.mjs",

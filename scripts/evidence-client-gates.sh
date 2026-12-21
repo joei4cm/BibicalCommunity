@@ -85,7 +85,7 @@ rg -q 'PARTNER_LIVE_IDP_OPEN|PARTNER_LIVE_IDP_OK' /tmp/lh-partner-live.log
 echo "== PWA gate =="
 test -f apps/web/public/icon.svg
 rg -q 'VitePWA' apps/web/vite.config.ts
-rg -q 'short_name: "圣言家"' apps/web/vite.config.ts
+rg -q 'short_name: "加利利"' apps/web/vite.config.ts
 rg -q 'THEME_IDS' apps/web/src/features/MePage.tsx apps/web/src/features/LandingPage.tsx
 echo "PWA_THEME_OK"
 
@@ -94,7 +94,7 @@ echo "== PWA production build artifacts =="
 test -f apps/web/dist/manifest.webmanifest
 test -f apps/web/dist/sw.js
 test -f apps/web/dist/registerSW.js
-rg -q '圣言家|LogosHome' apps/web/dist/manifest.webmanifest
+rg -q '加利利' apps/web/dist/manifest.webmanifest
 echo "PWA_BUILD_OK"
 
 echo "CLIENT_GATES_OK"

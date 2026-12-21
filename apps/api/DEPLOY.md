@@ -1,4 +1,4 @@
-# LogosHome API — Cloudflare deploy readiness
+# Galilee API — Cloudflare deploy readiness
 
 Worker + D1 (`DB`) + R2 (`MEDIA`) + Durable Objects for calls and chat updates.
 

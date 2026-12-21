@@ -304,7 +304,7 @@ export function StudySheet(props: Props) {
           {tab === "library" && <Text style={s.caption}>{t(locale, "reader.outsideStudy")}</Text>}
           {tab === "studyTabCommentary" && prompt && (
             <View style={s.row}>
-              <Text style={s.emphasis}>本章导读 · 圣言家</Text>
+              <Text style={s.emphasis}>本章导读 · 加利利</Text>
               <Text selectable style={s.body}>
                 {prompt}
               </Text>

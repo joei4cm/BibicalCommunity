@@ -61,7 +61,7 @@ try {
   assert.deepEqual(await alerts(), []);
   await push(Date.now() + 25000);
   for (let i = 0; i < 30 && !(await alerts()).length; i++) await monitor.waitForTimeout(100);
-  assert.deepEqual(await alerts(), [["lh-call-room", "LogosHome", "room"]]);
+  assert.deepEqual(await alerts(), [["lh-call-room", "加利利", "room"]]);
   await push(Date.now() + 25000);
   await monitor.waitForTimeout(300);
   assert.equal((await alerts()).length, 1);
