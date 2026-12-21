@@ -181,7 +181,7 @@ try {
   await tap("lookup-back");
   await lookup.fill("约3:16–17；罗5:8");
   await id("pair-ref-1").waitFor();
-  assert.match(await id("paired-refs").innerText(), /罗马书/);
+  assert.match(await id("paired-refs").innerText(), /经文 × 2[\s\S]*罗马书/);
   await id("paired-refs").getByTestId("compare-group").tap();
   assert.equal(await tray.locator(".tray-card").count(), 3);
   await tap("remove-Rom.5.8");

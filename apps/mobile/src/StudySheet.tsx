@@ -474,7 +474,16 @@ export function StudySheet(props: Props) {
                     placeholder={t(locale, "reader.lookupHint")}
                     placeholderTextColor="#526862"
                   />
-                  {!raw.trim() && <Text style={s.caption}>{t(locale, "reader.compareHint")}</Text>}
+                  {!raw.trim() && (
+                    <Pressable
+                      accessibilityRole="button"
+                      testID="study-example"
+                      style={s.example}
+                      onPress={() => setRaw(lang === "zh" ? "约3:16–17；罗5:8" : "John 3:16–17; Rom 5:8")}
+                    >
+                      <Text style={s.caption}>{t(locale, "reader.compareHint")}　↗</Text>
+                    </Pressable>
+                  )}
                   <ScrollView
                     horizontal
                     keyboardShouldPersistTaps="handled"
@@ -787,6 +796,7 @@ function LinkImport({ onJump }: Pick<Props, "onJump">) {
 }
 
 const s = StyleSheet.create({
+  example: { minHeight: 44, justifyContent: "center" },
   pair: { flexDirection: "row", alignItems: "flex-start", gap: 4 },
   annotation: { backgroundColor: "#edf3ee", padding: 12, borderRadius: 14, marginVertical: 10 },
   batch: {

@@ -664,7 +664,7 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
         ) : citations.length > 1 ? (
           <div data-testid="paired-refs">
             <div className="study-meta">
-              <small>{t("reader.study.readTogether")} · 和合本</small>
+              <small>{r("texts")} × {citations.length} · 和合本</small>
               <CompareGroup items={citations} />
             </div>
             <RefList loc={loc} refs={citations} prefix="pair-ref" />
@@ -739,8 +739,8 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
             {!inline && (
               <div className="desk-samples">
                 {(lang === "zh"
-                  ? ["约 3:16", "信心", "G26", "Galilee"]
-                  : ["John 3:16", "Faith", "G26", "Galilee"]
+                  ? ["约3:16–17；罗5:8", "信心", "G26", "加利利"]
+                  : ["John 3:16–17; Rom 5:8", "Faith", "G26", "Galilee"]
                 ).map((s) => (
                   <button type="button" key={s} onClick={() => change(s)}>
                     {s}

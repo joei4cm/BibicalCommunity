@@ -108,6 +108,9 @@ test("native lookup → cross-book comparison → restore → full chapter", asy
   const key = await comparisonKey();
   const pinned = () => JSON.parse(storage.get(key)!);
   await press("study-tab-studyTabDict");
+  await press("study-example");
+  await act(async () => await wait(230));
+  assert.ok(id("jump-Rom.5.8"));
   await search("爱心");
   const text = JSON.stringify(tree.toJSON());
   assert.ok(text.includes("G26") && text.indexOf("G26") < text.indexOf("H157"));
