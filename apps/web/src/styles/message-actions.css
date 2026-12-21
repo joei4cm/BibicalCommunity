@@ -28,7 +28,7 @@
 .im-actions [data-testid="message-recall"],
 .im-batch [data-testid="batch-recall"],
 .im-task [role="alert"] {
-  color: var(--lh-danger, #bb4143);
+  color: color-mix(in srgb, var(--lh-danger, #bb4143) 76%, var(--lh-ink));
 }
 .im-reactions {
   display: inline-flex;
@@ -220,4 +220,13 @@
   background: var(--lh-accent);
   color: var(--lh-on-accent);
   border-radius: 14px;
+}
+
+:is([data-theme="night"], [data-theme="highContrast"])
+  :is(
+    .im-actions [data-testid="message-recall"],
+    .im-batch [data-testid="batch-recall"],
+    .im-task [role="alert"]
+  ) {
+  color: #ff9994;
 }

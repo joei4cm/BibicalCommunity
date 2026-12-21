@@ -143,9 +143,28 @@ try {
   await send(b, news);
   for (const reader of [a, c]) await reader.locator(".im-thread").getByText(news).waitFor();
   await shot(b, "broadcast");
+  await id(b, "chat-attach-input").setInputFiles({
+    name: "聚会安排.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Friday 19:00"),
+  });
+  await c.locator("a.chat-media-file").waitFor();
   await boxes.nth(1).tap();
   await id(b, "channel-reading").waitFor();
   await a.keyboard.press("Escape");
+  // Reopen with no decrypted object URL after revoking both privileges.
+  await a.locator(".im-more summary").tap();
+  await tap(a, "channel-team");
+  await boxes.first().tap();
+  await boxes.nth(1).waitFor({ state: "detached" });
+  await a.keyboard.press("Escape");
+  await open(c, "channel", "晨光每日一读");
+  const attachment = c.locator("a.chat-media-file");
+  await attachment.waitFor();
+  assert.equal(
+    await attachment.evaluate(async (el) => (await fetch(el.href)).text()),
+    "Friday 19:00",
+  );
   console.log("Admin publishing, encrypted delivery to a non-friend and revocation passed");
   await c.locator(".im-more summary").tap();
   await tap(c, "channel-leave");

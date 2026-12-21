@@ -32,3 +32,10 @@ CREATE TRIGGER channel_rights AFTER UPDATE OF role ON conversation_members
 BEGIN
   UPDATE conversations SET group_revision=hex(randomblob(16)) WHERE id=NEW.conversation_id AND kind='channel';
 END;
+
+-- Expiry and remote wipe also remove reaction metadata.
+CREATE TRIGGER message_reaction_cleanup AFTER UPDATE OF tombstoned ON messages
+WHEN NEW.tombstoned=1 AND OLD.tombstoned=0
+BEGIN
+  DELETE FROM message_reactions WHERE message_id=NEW.id;
+END;

@@ -98,6 +98,23 @@ try {
   await tap(a, "batch-forward");
   await tap(a, "target-" + group);
   await shot(a, "forward");
+  let n = 0,
+    wire;
+  await a.route("**/v1/chat/conversations/" + group + "/messages", async (r) => {
+    if (r.request().method() !== "POST") return r.continue();
+    n++;
+    if (n === 2) {
+      wire = r.request().postDataJSON();
+      const res = await r.fetch();
+      assert.equal(res.status(), 201);
+      return r.abort();
+    }
+    if (n === 3) assert.deepEqual(r.request().postDataJSON(), wire);
+    return r.continue();
+  });
+  await tap(a, "message-confirm");
+  await a.locator(".im-task [role=alert]").waitFor();
+  await shot(a, "retry");
   await tap(a, "message-confirm");
   await id(a, "message-confirm").waitFor({ state: "hidden" });
   await open(b, "group", "溪水旁");
@@ -107,6 +124,8 @@ try {
   await file.waitFor();
   assert.equal(await file.evaluate(async (el) => (await fetch(el.href)).text()), "Psalm 23");
   assert.match(await b.locator(".chat-bubble").first().innerText(), /周日早晨/);
+  assert.equal(n, 4);
+  assert.equal(await b.locator(".chat-bubble").count(), 3);
   await shot(b, "forwarded");
   await menu(a, verse);
   await tap(a, "message-select");

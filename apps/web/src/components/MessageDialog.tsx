@@ -195,7 +195,9 @@ export function TaskDialog({
             e.message,
           )
           ? "msg.conflict"
-          : "msg.failed",
+          : forward && e instanceof TypeError
+            ? "msg.interrupted"
+            : "msg.failed",
       );
     } finally {
       setBusy(false);
@@ -227,6 +229,7 @@ export function TaskDialog({
           <input
             type="search"
             value={query}
+            disabled={locked}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("chat.search")}
           />
@@ -262,7 +265,13 @@ export function TaskDialog({
         }
         onClick={() => void run()}
       >
-        {t(task.kind === "edit" ? "msg.save" : "msg." + task.kind)}
+        {t(
+          error === "msg.interrupted"
+            ? "comms.retry"
+            : task.kind === "edit"
+              ? "msg.save"
+              : "msg." + task.kind,
+        )}
         {task.items.length > 1 && " · " + (done || busy ? done + "/" : "") + task.items.length}
       </button>
     </MessageDialog>
