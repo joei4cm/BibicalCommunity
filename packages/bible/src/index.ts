@@ -35,3 +35,4 @@ export { WEB_PSALM_23 } from "./sample-web-ps23.js";
 export * from "./study-guides.js";
 export * from "./chapter-guides.js";
 export * from "./reader-pattern.js";
+export * from "./study-art.js";

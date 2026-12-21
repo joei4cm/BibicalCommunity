@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  artForVerse,
+  type StudyScene,
   STRONGS_ZH,
   STUDY_COMMENTARIES,
   STUDY_SITES,
@@ -34,6 +36,7 @@ import {
 import { Icon, IconSearch, IconChevronLeft, IconChevronRight } from "../components/icons";
 import { fallbackChapter, offlineReferences, passage, readingLabel } from "../lib/reading";
 import { copy, type ReadingLang } from "./reading-copy";
+import { StudyArt, illustration } from "./StudyArt";
 import "../styles/study.css";
 
 type Verse = { verse: number; verseEnd?: number; text: string };
@@ -54,7 +57,7 @@ type StudyProps = {
   onClose: () => void;
 };
 type Location = Pick<StudyProps, "book" | "chapter" | "lang" | "onJump"> & { verse: number };
-const tabs = ["commentary", "dict", "crossrefs", "library"] as const;
+const tabs = ["commentary", "dict", "crossrefs", "art", "library"] as const;
 
 export function StudySheet(props: StudyProps) {
   const { book, chapter, index, lang, verses, onSelect, onClose, localOnly, online } = props;
@@ -67,6 +70,7 @@ export function StudySheet(props: StudyProps) {
   const [source, setSource] = useState<StudyCommentaryId>("mhcc-zh");
   const dialog = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const lines = useRef<HTMLDivElement>(null);
   const current = verses[index];
   const verse = current?.verse ?? 1;
   const sections = useMemo(() => studySections(book, chapter, verses), [book, chapter, verses]);
@@ -75,10 +79,35 @@ export function StudySheet(props: StudyProps) {
   const relatedGuide = guideForVerse([book, chapter, verse].join("."));
   const location = { book, chapter, verse, lang, onJump: props.onJump };
   const reference = props.title + ":" + formatVerseNumLabel(verse, current?.verseEnd);
+  const relatedArt = artForVerse(book, chapter, verse, current?.verseEnd);
+  const [art, setArt] = useState<{ verse: number; scene: StudyScene | null }>();
+  const scene = art?.verse === verse ? art.scene : (relatedArt ?? null);
+  const positions = useRef<Partial<Record<typeof tab, number>>>({});
+  function changeTab(next: typeof tab) {
+    if (next === tab) return;
+    positions.current[tab] = body.current?.scrollTop ?? 0;
+    setTab(next);
+  }
+  function chooseArt(item: StudyScene | null) {
+    setArt({ verse, scene: item });
+    positions.current.art = 0;
+    if (tab === "art" && body.current) body.current.scrollTop = 0;
+  }
+  useLayoutEffect(() => {
+    const container = lines.current;
+    const active = container?.querySelector<HTMLElement>(".current");
+    if (container && active) {
+      container.scrollTop = expanded
+        ? active.offsetTop - Math.max(0, (container.clientHeight - active.offsetHeight) / 2)
+        : 0;
+    }
+  }, [expanded, verse]);
+  const shortLabels = [t("reader.artComment"), t("reader.artWords"), t("reader.artRefs")];
   const labels = [
     t("reader.studyTabCommentary"),
     t("reader.studyTabDict"),
     t("reader.studyTabCrossrefs"),
+    t("reader.studyArt"),
     r("resources"),
   ];
 
@@ -87,9 +116,16 @@ export function StudySheet(props: StudyProps) {
     el.showModal();
     return () => el.close();
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    positions.current = {};
+    setArt(undefined);
+  }, [verse]);
+  useLayoutEffect(() => {
+    if (body.current) body.current.scrollTop = positions.current[tab] ?? 0;
+  }, [verse, tab]);
+  useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
-  }, [verse, tab, source]);
+  }, [source]);
 
   return (
     <dialog
@@ -135,8 +171,8 @@ export function StudySheet(props: StudyProps) {
             </button>
           </div>
           {current && (
-            <div className="study-passage" key={verse}>
-              <div className="study-lines">
+            <div className="study-passage">
+              <div className="study-lines" ref={lines}>
                 {verses
                   .slice(
                     expanded ? Math.max(0, index - 2) : index,
@@ -144,8 +180,21 @@ export function StudySheet(props: StudyProps) {
                   )
                   .map((v) => (
                     <p key={v.verse} className={v.verse === verse ? "current" : undefined}>
-                      {expanded && <sup>{formatVerseNumLabel(v.verse, v.verseEnd)} </sup>}
-                      {v.text}
+                      {v.verse === verse ? (
+                        <>
+                          {expanded && <sup>{formatVerseNumLabel(v.verse, v.verseEnd)} </sup>}
+                          {v.text}
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid={"context-" + v.verse}
+                          onClick={() => onSelect(verses.indexOf(v))}
+                        >
+                          <sup>{formatVerseNumLabel(v.verse, v.verseEnd)} </sup>
+                          {v.text}
+                        </button>
+                      )}
                     </p>
                   ))}
               </div>
@@ -189,116 +238,137 @@ export function StudySheet(props: StudyProps) {
                 type="button"
                 aria-pressed={tab === item}
                 data-testid={"reader-study-tab-" + item}
-                onClick={() => setTab(item)}
+                aria-label={labels[i]}
+                onClick={() => changeTab(item)}
               >
-                {labels[i]}
+                {shortLabels[i] ?? labels[i]}
               </button>
             ))}
           </nav>
           <div className="study-pages" ref={body} tabIndex={0}>
-            {tab === "commentary" && (
-              <>
-                {section && (sections.length > 1 || section.title) && (
-                  <details key={verse} className="study-outline" data-testid="study-outline">
-                    <summary>
-                      <span>{t("reader.study.outline")}</span>
-                      <strong>
-                        {lang === "zh" && section.title} {chapter}:
-                        {formatVerseNumLabel(section.start, section.end)}
-                      </strong>
-                      <Icon name="down" />
-                    </summary>
-                    {sections.map((row) => (
-                      <button
-                        key={row.start}
-                        type="button"
-                        data-testid={"study-section-" + row.start}
-                        aria-current={section === row ? "location" : undefined}
-                        onClick={(event) => {
-                          const details = event.currentTarget.closest("details");
-                          if (details) {
-                            details.open = false;
-                            details.querySelector("summary")?.focus();
-                          }
-                          onSelect(row.index);
-                        }}
-                      >
-                        <span>
-                          {chapter}:{formatVerseNumLabel(row.start, row.end)}
-                        </span>
-                        <span>{(lang === "zh" && row.title) || verses[row.index]?.text}</span>
-                      </button>
-                    ))}
-                  </details>
-                )}
-                {relatedGuide && (
-                  <button
-                    className="study-related"
-                    type="button"
-                    data-testid="study-related"
-                    onClick={() => {
-                      setGuideChoice(undefined);
-                      setTab("library");
-                    }}
-                  >
-                    <Icon name="leaf" />
-                    {t("reader.study.topics")} · {relatedGuide.topic[lang]} <IconChevronRight />
-                  </button>
-                )}
-                {prompt && (
-                  <aside className="study-question study-intro" data-testid="study-intro">
+            <div hidden={tab !== "commentary"}>
+              {section && (sections.length > 1 || section.title) && (
+                <details key={verse} className="study-outline" data-testid="study-outline">
+                  <summary>
+                    <span>{t("reader.study.outline")}</span>
                     <strong>
-                      <Icon name="leaf" />
-                      本章导读 · 加利利
+                      {lang === "zh" && section.title} {chapter}:
+                      {formatVerseNumLabel(section.start, section.end)}
                     </strong>
-                    <p>{prompt}</p>
-                  </aside>
-                )}
-                <Commentary
-                  {...location}
-                  key={source}
-                  verses={verses}
-                  index={index}
-                  source={online && !localOnly ? source : "mhcc-zh"}
-                  remote={online && !localOnly}
-                  setSource={setSource}
-                />
-                {(!prompt || !localOnly) && (
-                  <div className="study-question">
-                    {!prompt && (
-                      <>
-                        <strong>
-                          <Icon name="leaf" />
-                          {r("observe")}
-                        </strong>
-                        <p>{r("observeBody")}</p>
-                      </>
-                    )}
-                    {!localOnly && (
-                      <button type="button" onClick={props.onWrite}>
-                        <Icon name="compose" />
-                        {r("journal")}
-                      </button>
-                    )}
-                  </div>
-                )}
-                {!localOnly && props.notes.length > 0 && (
-                  <details>
-                    <summary>
-                      {t("reader.studyNotes")} · {props.notes.length}
-                    </summary>
-                    {props.notes.map((n) => (
-                      <article key={n.id}>
-                        <strong>{n.label}</strong>
-                        <p>{n.text}</p>
-                      </article>
-                    ))}
-                  </details>
-                )}
-              </>
-            )}
+                    <Icon name="down" />
+                  </summary>
+                  {sections.map((row) => (
+                    <button
+                      key={row.start}
+                      type="button"
+                      data-testid={"study-section-" + row.start}
+                      aria-current={section === row ? "location" : undefined}
+                      onClick={(event) => {
+                        const details = event.currentTarget.closest("details");
+                        if (details) {
+                          details.open = false;
+                          details.querySelector("summary")?.focus();
+                        }
+                        onSelect(row.index);
+                      }}
+                    >
+                      <span>
+                        {chapter}:{formatVerseNumLabel(row.start, row.end)}
+                      </span>
+                      <span>{(lang === "zh" && row.title) || verses[row.index]?.text}</span>
+                    </button>
+                  ))}
+                </details>
+              )}
+              {relatedGuide && (
+                <button
+                  className="study-related"
+                  type="button"
+                  data-testid="study-related"
+                  onClick={() => {
+                    setGuideChoice(undefined);
+                    changeTab("library");
+                  }}
+                >
+                  <Icon name="leaf" />
+                  {t("reader.study.topics")} · {relatedGuide.topic[lang]} <IconChevronRight />
+                </button>
+              )}
+              {relatedArt && (
+                <button
+                  className="art-invite"
+                  data-testid="study-art-invite"
+                  type="button"
+                  onClick={() => {
+                    chooseArt(relatedArt);
+                    changeTab("art");
+                  }}
+                >
+                  <img src={illustration(relatedArt)} alt="" />
+                  <span>
+                    <small>
+                      {t("reader.studyArt")} · {t("reader.study.readTogether")}
+                    </small>
+                    <strong>{relatedArt.title[lang]}</strong>
+                  </span>
+                  <IconChevronRight />
+                </button>
+              )}
+              {prompt && (
+                <aside className="study-question study-intro" data-testid="study-intro">
+                  <strong>
+                    <Icon name="leaf" />
+                    本章导读 · 加利利
+                  </strong>
+                  <p>{prompt}</p>
+                </aside>
+              )}
+              <Commentary
+                {...location}
+                key={source}
+                verses={verses}
+                index={index}
+                source={online && !localOnly ? source : "mhcc-zh"}
+                remote={online && !localOnly}
+                setSource={setSource}
+              />
+              {(!prompt || !localOnly) && (
+                <div className="study-question">
+                  {!prompt && (
+                    <>
+                      <strong>
+                        <Icon name="leaf" />
+                        {r("observe")}
+                      </strong>
+                      <p>{r("observeBody")}</p>
+                    </>
+                  )}
+                  {!localOnly && (
+                    <button type="button" onClick={props.onWrite}>
+                      <Icon name="compose" />
+                      {r("journal")}
+                    </button>
+                  )}
+                </div>
+              )}
+              {!localOnly && props.notes.length > 0 && (
+                <details>
+                  <summary>
+                    {t("reader.studyNotes")} · {props.notes.length}
+                  </summary>
+                  {props.notes.map((n) => (
+                    <article key={n.id}>
+                      <strong>{n.label}</strong>
+                      <p>{n.text}</p>
+                    </article>
+                  ))}
+                </details>
+              )}
+            </div>
             <StudyExtras
               key={verse}
+              scene={scene}
+              chooseArt={chooseArt}
               loc={location}
               topic={{
                 guide:
@@ -328,6 +398,8 @@ type TopicChoice = {
   setGuide: (guide: (typeof STUDY_GUIDES)[number]) => void;
 };
 function StudyExtras({
+  scene,
+  chooseArt,
   topic,
   loc,
   tab,
@@ -336,6 +408,8 @@ function StudyExtras({
   remote,
 }: {
   loc: Location;
+  scene: StudyScene | null;
+  chooseArt: (scene: StudyScene | null) => void;
   topic: TopicChoice;
   tab: (typeof tabs)[number];
   online: boolean;
@@ -356,6 +430,13 @@ function StudyExtras({
       {(tab === "crossrefs" || visited.has("crossrefs")) && (
         <div hidden={tab !== "crossrefs"}>
           <References {...loc} remote={remote} />
+        </div>
+      )}
+      {(tab === "art" || visited.has("art")) && (
+        <div hidden={tab !== "art"}>
+          <StudyArt lang={loc.lang} scene={scene} choose={chooseArt}>
+            {scene && <RefList loc={loc} refs={scene.refs} prefix="art-ref" />}
+          </StudyArt>
         </div>
       )}
       {(tab === "library" || visited.has("library")) && (
