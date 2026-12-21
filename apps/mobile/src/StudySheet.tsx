@@ -14,6 +14,10 @@ import {
 } from "react-native";
 import {
   STUDY_PATHS,
+  type Classic,
+  classicLabel,
+  searchClassics,
+  classicsForVerse,
   aquiferReader,
   aquiferKinds,
   aquiferMatches,
@@ -50,6 +54,7 @@ import asset from "../assets/study-v2.db";
 import { searchBundledText, bundledChapter, openBundledDatabase } from "./bundled-bible";
 import { CompareButton, ComparisonPane, Pin, useComparison } from "./StudyComparison";
 import { passageCard } from "./study-comparison";
+import { ClassicGrid, ClassicReader } from "./Classics";
 import { OpenNotes, OpenArticle } from "./Aquifer";
 import { useLocale } from "./locale";
 
@@ -156,6 +161,7 @@ const tabs = [
 ] as const;
 type Item = {
   entry?: AquiferItem;
+  classic?: Classic;
   label: string;
   text: string;
   citation?: string;
@@ -177,10 +183,10 @@ export function StudySheet(props: Props) {
   const [limit, setLimit] = useState(12);
   const [path, setPath] = useState<StudyPath>();
   const tray = useComparison();
-  const [article, setArticle] = useState<AquiferItem>();
+  const [article, setArticle] = useState<AquiferItem | Classic>();
   const covered = tray.visible || !!article;
   const closeArticle = () => setArticle(undefined);
-  function openArticle(item: AquiferItem) {
+  function openArticle(item: AquiferItem | Classic) {
     Keyboard.dismiss();
     setArticle(item);
   }
@@ -289,6 +295,20 @@ export function StudySheet(props: Props) {
               open: () => setLimit((n) => n + 12),
             });
           if (browse) return articles;
+          const classics = searchClassics(query);
+          for (const classic of classics.slice(0, size))
+            articles.push({
+              classic,
+              label: classic.title + "    ›",
+              text: classicLabel(classic) + " · " + classic.section,
+              open: () => openArticle(classic),
+            });
+          if (classics.length > size)
+            articles.push({
+              label: "更多教会经典 · " + classics.length + " ›",
+              text: "",
+              open: () => setLimit((n) => n + 12),
+            });
         }
         const ids = query ? await searchWordIds(query) : await read<string[]>("words", ref);
         const words = await Promise.all(
@@ -545,6 +565,7 @@ export function StudySheet(props: Props) {
                       ))}
                     </View>
                   )}
+                  {lang === "zh" && !raw.trim() && <ClassicGrid open={openArticle} />}
                   <ScrollView
                     horizontal
                     keyboardShouldPersistTaps="handled"
@@ -608,6 +629,20 @@ export function StudySheet(props: Props) {
                 open={openArticle}
               />
             )}
+            {tab === "studyTabCommentary" &&
+              lang === "zh" &&
+              classicsForVerse(ref).map((classic) => (
+                <Pressable
+                  key={classic.id}
+                  accessibilityRole="button"
+                  testID={"related-" + classic.id}
+                  style={s.row}
+                  onPress={() => openArticle(classic)}
+                >
+                  <Text style={s.caption}>{classicLabel(classic)}</Text>
+                  <Text style={s.emphasis}>{classic.title} ›</Text>
+                </Pressable>
+              ))}
             {tab === "studyArt" && <ArtPanel scene={scene} choose={chooseArt} />}
             {tab === "studyTabCommentary" && relatedArt && (
               <Pressable
@@ -703,11 +738,13 @@ export function StudySheet(props: Props) {
                     disabled={!row.open}
                     onPress={row.open}
                     testID={
-                      row.entry
-                        ? "aq-result-" + row.entry.id
-                        : row.citation
-                          ? "jump-" + row.citation
-                          : undefined
+                      row.classic
+                        ? "classic-result-" + row.classic.id
+                        : row.entry
+                          ? "aq-result-" + row.entry.id
+                          : row.citation
+                            ? "jump-" + row.citation
+                            : undefined
                     }
                   >
                     <Text style={s.emphasis}>{row.label}</Text>
@@ -739,9 +776,19 @@ export function StudySheet(props: Props) {
             )}
           </ScrollView>
         </View>
-        {article && (
-          <OpenArticle reader={shelf} item={article} jump={onJump} close={closeArticle} />
-        )}
+        {article &&
+          ("series" in article ? (
+            <ClassicReader
+              key={article.id}
+              item={article}
+              choose={openArticle}
+              close={closeArticle}
+              jump={onJump}
+              tray={tray}
+            />
+          ) : (
+            <OpenArticle reader={shelf} item={article} jump={onJump} close={closeArticle} />
+          ))}
         {tray.visible && <ComparisonPane tray={tray} current={ref} onJump={onJump} />}
       </View>
     </Modal>

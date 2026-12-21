@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect, useMemo, useLayoutEffect, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  searchClassics,
+  type Classic,
   aquiferKinds,
   aquiferMatches,
   type AquiferItem,
@@ -32,12 +34,13 @@ import {
 } from "../lib/study-search";
 import { copy } from "./reading-copy";
 import { CompareGroup, Pin, RefList, TrayButton, type StudyLocation } from "./StudyCompare";
+import { Classics, ClassicResult, ClassicReader } from "./Classics";
 import { shelf, ShelfArticle, ShelfResult } from "./Aquifer";
 import { useOnline } from "../hooks/useOnline";
 import "../styles/lookup.css";
 
 const groups = ["place", "person", "theme"] as const;
-const kinds = ["texts", "aquifer", "trails", "lexicon", "entries"] as const;
+const kinds = ["texts", "aquifer", "classics", "trails", "lexicon", "entries"] as const;
 type Kind = (typeof kinds)[number];
 type Trail = {
   title: StudyPath["title"];
@@ -48,7 +51,12 @@ type Trail = {
   book?: StudyGuide;
   words: string[];
 };
-type Detail = { item: AquiferItem } | { path: Trail } | { word: string } | { headword: string };
+type Detail =
+  | { classic: Classic }
+  | { item: AquiferItem }
+  | { path: Trail }
+  | { word: string }
+  | { headword: string };
 const paths: Trail[] = STUDY_PATHS.map((x) => ({ ...x, source: x.title.en }));
 const routes: Trail[] = [
   ...paths,
@@ -81,9 +89,10 @@ async function dictionary() {
   return { words, map, easton, find: makeLexicon(words) };
 }
 let resources: ReturnType<typeof dictionary> | undefined;
+export type StudySelection = ({ path: StudyPath } | { classic: Classic }) & { verse: number };
 type Props = {
   loc: StudyLocation;
-  initial?: { path: StudyPath; verse: number };
+  initial?: StudySelection;
   query?: string;
   onQuery?: (s: string) => void;
   chapter?: { verse: number; text: string }[];
@@ -229,7 +238,11 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
   }, [detail]);
   useEffect(() => {
     if (initial) {
-      setStack([{ path: { ...initial.path, source: initial.path.title.en } }]);
+      setStack([
+        "classic" in initial
+          ? { classic: initial.classic }
+          : { path: { ...initial.path, source: initial.path.title.en } },
+      ]);
       history.current = [];
     }
   }, [initial]);
@@ -337,7 +350,9 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
     () => (lang === "zh" ? aquiferMatches(catalog, search) : []),
     [catalog, search, lang],
   );
+  const classicHits = useMemo(() => (lang === "zh" ? searchClassics(search) : []), [lang, search]);
   const count = {
+    classics: classicHits.length,
     aquifer: matches.length,
     texts: hits.length,
     trails: matched.length,
@@ -555,7 +570,9 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
               <Icon name="grid" />
             </button>
             {kinds
-              .filter((k) => lang === "zh" || k !== "aquifer")
+              .filter((k) =>
+                k === "classics" ? classicHits.length > 0 : lang === "zh" || k !== "aquifer",
+              )
               .map((kind) => (
                 <button
                   key={kind}
@@ -580,6 +597,14 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
             <IconChevronLeft />
             {r("backList")}
           </button>
+          {"classic" in detail && (
+            <ClassicReader
+              key={detail.classic.id}
+              loc={loc}
+              item={detail.classic}
+              choose={(classic) => setStack((prev) => [...prev.slice(0, -1), { classic }])}
+            />
+          )}
           {"item" in detail && <ShelfArticle key={detail.item.id} item={detail.item} loc={loc} />}
           {"path" in detail && (
             <article>
@@ -726,6 +751,14 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
                 )),
             )}
             {section(
+              "classics",
+              classicHits
+                .slice(0, size)
+                .map((classic) => (
+                  <ClassicResult key={classic.id} item={classic} open={() => open({ classic })} />
+                )),
+            )}
+            {section(
               "texts",
               <ul>
                 {hits.slice(0, size).map((v) => {
@@ -787,6 +820,7 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
                 ))}
               </div>
             )}
+            {lang === "zh" && <Classics open={(classic) => open({ classic })} />}
             <div className="study-meta">
               <strong>{r("trails")}</strong>
               <div className="desk-chips">

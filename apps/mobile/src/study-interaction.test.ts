@@ -105,6 +105,9 @@ test("native lookup → cross-book comparison → restore → full chapter", asy
     await act(async () => await wait(230));
   };
   await mount();
+  await press("related-creed-2");
+  assert.ok(id("classic-creed-2"));
+  await press("classic-back");
   const key = await comparisonKey();
   const pinned = () => JSON.parse(storage.get(key)!);
   assert.match(JSON.stringify(tree.toJSON()), /道就是神/);
@@ -112,6 +115,18 @@ test("native lookup → cross-book comparison → restore → full chapter", asy
   assert.ok(id("aq-body-340915"));
   await act(async () => tree.root.findByType("Modal").props.onRequestClose());
   await press("study-tab-studyTabDict");
+  await press("classic-book-hc");
+  await press("classic-next");
+  assert.ok(id("classic-hc-2"));
+  await press("classic-index");
+  await press("classic-pick-129");
+  assert.ok(id("classic-hc-129"));
+  await press("classic-back");
+  await search("小要理 1");
+  await press("classic-result-wsc-1");
+  await press("classic-ref-0");
+  assert.deepEqual(jumped, ["1Cor", 10, 31]);
+  await press("classic-back");
   await search("加利利");
   await press("aq-result-340949");
   assert.ok(id("aq-body-340949"));

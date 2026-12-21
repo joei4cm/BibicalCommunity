@@ -27,6 +27,7 @@ const labels = {
   quick: ["本节线索", "Explore this verse", "この節から"],
   texts: ["经文", "Verses", "聖句"],
   lexicon: ["原文", "Words", "原語"],
+  classics: ["经典", "Classics", "古典"],
   aquifer: ["中文资料", "Chinese", "中国語"],
   entries: ["百科", "Easton", "事典"],
   otScope: ["旧约", "OT", "旧約"],

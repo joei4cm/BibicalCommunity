@@ -475,3 +475,48 @@
   overflow-wrap: anywhere;
   margin: 0.42rem 0 0.85rem;
 }
+
+.classic-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0.35rem 0 1.2rem;
+}
+.study-sheet .classic-grid button,
+.classic-reader header {
+  background: var(--study-wash);
+  padding: 0.7rem 0.85rem;
+  border-radius: 0.9rem;
+  text-align: start;
+}
+.study-sheet .classic-grid button {
+  display: grid;
+  justify-items: start;
+  align-content: space-between;
+  gap: 0.25rem;
+  line-height: 1.4;
+  color: var(--lh-ink);
+}
+.classic-grid small {
+  display: flex;
+  align-items: center;
+  font-size: 0.77rem;
+}
+.classic-grid .ui-icon { width: 0.95rem; }
+.classic-reader header > small { display: block; margin-top: 0.35rem; }
+.classic-reader header > strong { color: var(--lh-accent); }
+.classic-reader header > h3 { margin: 0.6rem 0; font: 700 1.35rem/1.5 var(--lh-font-reader); }
+.classic-reader .aq-body { padding: 0.55rem 0; }
+.classic-pages { display: flex; align-items: center; margin-bottom: 0.5rem; }
+.classic-pages select {
+  flex: 1;
+  min-width: 0;
+  padding: 0.45rem;
+  color: var(--lh-ink);
+  background: var(--lh-bg);
+  border: 1px solid var(--lh-border);
+  border-radius: 0.65rem;
+  font-size: 1rem;
+  text-overflow: ellipsis;
+}
+.study-sheet .classic-pages button { min-width: 2.65rem; font-size: 1.5rem; }

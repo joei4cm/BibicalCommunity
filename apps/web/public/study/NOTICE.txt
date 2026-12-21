@@ -26,3 +26,51 @@ https://github.com/BibleAquifer/AquiferOpenStudyNotesBookIntros
 https://github.com/BibleAquifer/AquiferOpenStudyNotesProfiles
 https://github.com/BibleAquifer/AquiferOpenStudyNotesThemes
 https://github.com/BibleAquifer/AquiferOpenBibleDictionary
+
+Galilee · 教会经典 / Historical readings (packages/bible/src/classics)
+Chinese renderings, summaries, reading prompts and Scripture selections by
+Galilee, Creative Commons Attribution-ShareAlike 4.0 International
+https://creativecommons.org/licenses/by-sa/4.0/
+These terms cover the adapted content separately from the application code.
+The selections have not been individually reviewed by a theological editor.
+No endorsement by the original publishers or any church is implied.
+
+Patristic selections, translated and abridged from Ante-Nicene Fathers
+(eds. Alexander Roberts and James Donaldson, vol. 1) and Nicene and
+Post-Nicene Fathers (ed. Philip Schaff, series 1 vol. 1, series 2 vol. 4).
+University of Leipzig, 2014, Gregory Crane, Matt Munson, Digital Divide Data
+and contributors, TEI files anf01.xml, npnf101.xml and npnf204.xml,
+CC BY-SA 4.0. Work and section numbers accompany each reading.
+https://github.com/gregorycrane/nicenefathers/tree/4eb88bc1d116edee81b83eb71bfeda46ef973b47
+
+Historic creeds and catechisms. English reference files marked public-domain
+in ReformedDevs Christian Standards (creeds/apostles-traditional, nicene-381,
+chalcedon-451, athanasian-traditional and catechisms/heidelberg-1563, wsc-1648).
+Chinese study renderings of the Apostles' and Nicene-Constantinopolitan creeds
+(the latter omits the later Western Filioque found in the reference file),
+a summary of the Definition of Chalcedon and excerpts of the Athanasian Creed.
+Original Chinese summaries follow the numbering of the Heidelberg and
+Westminster Shorter Catechisms. Biblical references are editorial selections.
+https://github.com/ReformedDevs/christian-standards/tree/30a52cd15b858aca943db433242dabc6eb51de3d
+
+MIT License
+
+Copyright (c) 2026 ReformedDevs
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
