@@ -52,6 +52,14 @@ Android 正式分发时，在 GitHub Actions Variables 中设置公开的 `ANDRO
 
 PR 的 Android 15 测试额外安装一个仅供验证的测试程序。它会写入阅读位置、加密的聊天和灵修草稿，以及不可导出的 IndexedDB 密钥。断网覆盖安装后，测试会验证阅读记录、解密两份草稿并核对通知权限。测试使用同一代码的两个构建号和一次性证书，不代表能跨签名升级。
 
+### 离线签名发布 Android
+
+正式证书的公开 SHA-256 指纹保存在 `apps/native/android-release.sha256`。仓库不保存签名密钥或密码。以后发布请使用相同密钥、递增的版本号和构建号。签名任务会拒绝不同证书。
+
+当密钥由发布者离线保管时，在干净的主分支版本上构建，按上面的签名流程在本机使用 `apps/native/scripts/sign-apk.sh`。确认 `SHA256SUMS` 与包名后，把**仅含已签名 APK** 的独立临时分支推送到 `android-delivery/vX.Y.Z`，根目录文件名为 `LogosHome-X.Y.Z-android.apk`。该分支对外公开，禁止放入凭据、密钥、源码或测试包，不要合并此分支。
+
+从 main 手动运行 **Publish offline-signed Android**，输入新标签和独立核对过的 APK SHA-256。任务仅读取指定文件，校验内容摘要、证书指纹、版本、正式构建和内置经文，在 Android 15 上安装启动成功后，单独的发布任务才会创建 GitHub Release 并回读校验。确认公开下载后移除临时分支，重新运行 Deploy Cloudflare 刷新首页索引。非 main 的手动部署只生成预览站，不修改生产数据库或 Worker。
+
 ## 提交 iPhone 真机版本
 
 在 Apple Developer 和 App Store Connect 中为 `app.logoshome.shell` 启用 Push Notifications 并创建对应的应用和 App Store 分发描述文件。在 GitHub Actions Secrets 配置以下内容。

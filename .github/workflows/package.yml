@@ -248,7 +248,21 @@ jobs:
           cp "$RUNNER_TEMP/candidate.gradle" app/build.gradle
       - name: Assemble Android release APK and unsigned release bundle
         working-directory: apps/native/android
-        run: ./gradlew testDebugUnitTest assembleRelease bundleRelease --no-daemon
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/android-build.log"
+          for attempt in 1 2; do
+            if ./gradlew testDebugUnitTest assembleRelease bundleRelease --no-daemon 2>&1 | tee "$log"; then
+              break
+            fi
+            if [[ "$attempt" == 1 ]] && grep -Eq 'Could not (resolve|GET|download)|Read timed out|Connection reset' "$log"; then
+              sleep 8
+              continue
+            fi
+            reason=$(grep -E 'Execution failed|Could not (resolve|download)| FAILED$|[0-9]+ tests completed|error:' "$log" | tail -6 || true)
+            echo "::error::Android build failed. $(echo "$reason" | cut -c1-170 | tr '\n' ' ')"
+            exit 1
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: android-unsigned-bundle

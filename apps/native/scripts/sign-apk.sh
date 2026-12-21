@@ -16,6 +16,10 @@ if [[ -n "${ANDROID_KEYSTORE_BASE64:-}${ANDROID_KEY_ALIAS:-}${ANDROID_STORE_PASS
   export ANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_STORE_PASSWORD}"
   printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$tmp/key.p12"
   : "${ANDROID_CERT_SHA256:?Pin the public SHA-256 signer fingerprint before signing}"
+  if [[ "${ANDROID_CERT_SHA256,,}" != "$(cat android-release.sha256)" ]]; then
+    echo "::error::Configured fingerprint differs from the pinned Android release certificate"
+    exit 1
+  fi
   echo "Using configured Android signing key"
 else
   if [[ ${REQUIRE_RELEASE_KEY:-false} == true ]]; then
