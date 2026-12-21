@@ -1,7 +1,14 @@
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
   classicBooks,
+  classicWeek,
+  classicDay,
+  BOOK_LIST,
+  parseRef,
+  sanitizeCorpusVerses,
   classicKeys,
   searchClassics,
   classicsForVerse,
@@ -10,6 +17,11 @@ import {
 import { canonicalRef } from "./study-search.ts";
 
 test("offline classics have stable numbering and bidirectional Scripture links", () => {
+  const corpus: string[][][] = JSON.parse(
+    gunzipSync(
+      readFileSync(new URL("../../public/corpus/cuvs-v1.pack", import.meta.url)),
+    ).toString(),
+  );
   const sizes = { hc: 129, wsc: 107, creed: 4, father: 12 };
   for (const key of classicKeys) {
     const book = classicBooks[key];
@@ -21,6 +33,19 @@ test("offline classics have stable numbering and bidirectional Scripture links",
       assert.equal(row.refs.length, new Set(row.refs).size);
       for (const ref of row.refs) {
         assert.equal(canonicalRef(ref), ref);
+        const { book, chapter, verseStart, verseEnd } = parseRef(ref)!;
+        const lines = corpus[BOOK_LIST.findIndex((b) => b.id === book)]![chapter - 1]!;
+        const verses = sanitizeCorpusVerses<{ verse: number; verseEnd?: number; text: string }>(
+          lines.map((text, i) => ({ verse: i + 1, text })),
+        );
+        assert.ok(
+          verses.some((v) => v.verse === verseStart),
+          ref,
+        );
+        assert.ok(
+          verses.some((v) => (v.verseEnd ?? v.verse) === (verseEnd ?? verseStart)),
+          ref,
+        );
         assert.ok(classicsForVerse(ref.split("-")[0]!).includes(row));
       }
     });
@@ -50,4 +75,12 @@ test("look up a catechism by question or Lord's Day, a creed by short title and 
   );
   assert.deepEqual(searchClassics("hc 130"), []);
   assert.deepEqual(searchClassics(" "), []);
+});
+
+test("the seven reading groups link three distinct articles back to each day", () => {
+  assert.equal(classicWeek.length, 7);
+  for (const day of classicWeek) {
+    assert.equal(new Set(day.readings).size, 3);
+    for (const item of day.readings) assert.equal(classicDay(item), day);
+  }
 });

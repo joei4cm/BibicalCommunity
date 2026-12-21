@@ -520,3 +520,12 @@
   text-overflow: ellipsis;
 }
 .study-sheet .classic-pages button { min-width: 2.65rem; font-size: 1.5rem; }
+.classic-grid button span { text-wrap: balance; }
+.classic-week { margin: 0.8rem 0; }
+.classic-week > summary {
+  color: var(--lh-accent);
+  cursor: pointer;
+  padding-block: 0.65rem;
+  font-weight: 600;
+}
+.classic-week > p { line-height: 1.7; }

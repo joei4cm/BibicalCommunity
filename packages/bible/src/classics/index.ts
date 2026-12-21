@@ -15,21 +15,25 @@ export type Witness = {
 
 export const classicSeries = {
   creed: {
+    description: "4 份 · 信仰告白",
     name: "历代信经",
     tradition: "早期教会与西方信经传统",
     aliases: ["信经", "信經", "信条", "creed"],
   },
   father: {
+    description: "12 篇 · 节译",
     name: "教父选读",
     tradition: "早期教会文献",
     aliases: ["教父", "教父著作", "教父選讀", "fathers"],
   },
   hc: {
+    description: "52 个主日 · 129 问",
     name: "海德堡要理问答",
     tradition: "欧陆改革宗 · 1563 年",
     aliases: ["海德堡", "海德堡要理", "海德堡要理問答", "海德堡教理问答", "hc", "heidelberg"],
   },
   wsc: {
+    description: "107 问 · 改革宗",
     name: "威斯敏斯特小要理问答",
     tradition: "威斯敏斯特传统 · 改革宗 · 17 世纪",
     aliases: [
@@ -204,4 +208,52 @@ for (const row of all)
   }
 export function classicsForVerse(reference: string) {
   return anchors.get(reference) ?? [];
+}
+
+// Each reading belongs to at most one day. This also lets a reader entering
+// from a verse or search result discover the other readings for that day.
+const week: [string, string, string[]][] = [
+  [
+    "心在哪里得着安息？",
+    "把「属于谁」和「为何而活」放在一起读。今天最影响你安排时间的是哪一种盼望？",
+    ["father-9", "hc-1", "wsc-1"],
+  ],
+  [
+    "在万物被造以前",
+    "从约翰所说的「道」开始。信经为什么特意把「受生」和「受造」分开？",
+    ["creed-2", "hc-24", "wsc-6"],
+  ],
+  [
+    "一幅受损的画像",
+    "画家怎样修复一幅画像？试着用迦克墩信仰定义的用语说明这个比喻能表达什么，又有哪些局限。",
+    ["father-8", "creed-3", "hc-35"],
+  ],
+  [
+    "听见以后",
+    "把奥古斯丁的故事与两套问答并读。读经前你想求什么，读完又准备做什么？",
+    ["father-10", "hc-21", "wsc-90"],
+  ],
+  [
+    "一张琴上的弦",
+    "在同一群体里，谁在帮助别人，谁正在领受帮助？请留意这两种角色如何互换。",
+    ["father-3", "father-1", "hc-55"],
+  ],
+  [
+    "在主日相聚",
+    "读一段第二世纪的聚会记录。哪些细节仍然熟悉？读到今天的经文时，你愿意把哪一句话带给不能来聚会的人？",
+    ["father-6", "hc-103", "wsc-60"],
+  ],
+  [
+    "用自己的话祷告",
+    "读完《忏悔录》卷十的选段，安静片刻。用「我们」开头，写一句也为身旁的人而求的祷告。",
+    ["father-11", "hc-116", "wsc-100"],
+  ],
+];
+export const classicWeek = week.map(([title, prompt, ids], i) => ({
+  label: "第 " + (i + 1) + " 天 · " + title,
+  prompt,
+  readings: ids.map((id) => all.find((item) => item.id === id)!),
+}));
+export function classicDay(item: Classic) {
+  return classicWeek.find((day) => day.readings.some((row) => row.id === item.id));
 }

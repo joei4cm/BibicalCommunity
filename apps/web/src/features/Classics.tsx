@@ -1,5 +1,7 @@
 import {
   classicBooks,
+  classicDay,
+  classicWeek,
   classicCredit,
   classicKeys,
   classicLabel,
@@ -29,19 +31,28 @@ export function Classics({ open }: { open: (item: Classic) => void }) {
             >
               <span>{classicSeries[key].name}</span>
               <small>
-                {key === "hc"
-                  ? "52 个主日 · 129 问"
-                  : key === "wsc"
-                    ? "107 问 · 改革宗"
-                    : key === "creed"
-                      ? "4 份 · 信仰告白"
-                      : "12 篇 · 译选"}{" "}
-                <IconChevronRight />
+                {classicSeries[key].description} <IconChevronRight />
               </small>
             </button>
           );
         })}
       </div>
+      <details className="classic-week">
+        <summary data-testid="classic-week">七日共读 · 每天一个问题，三篇选读</summary>
+        {classicWeek.map((day, i) => (
+          <button
+            className="study-result"
+            key={day.label}
+            type="button"
+            data-testid={"classic-day-" + (i + 1)}
+            onClick={() => open(day.readings[0]!)}
+          >
+            <span>{day.label}</span>
+            <span>{day.prompt}</span>
+            <IconChevronRight />
+          </button>
+        ))}
+      </details>
     </section>
   );
 }
@@ -74,6 +85,7 @@ export function ClassicReader({
 }) {
   const { series, number, title, body, section, refs, guide } = item;
   const book = classicBooks[series];
+  const day = classicDay(item);
   return (
     <article className="classic-reader" data-testid={"classic-" + item.id}>
       <div className="classic-pages">
@@ -133,6 +145,17 @@ export function ClassicReader({
         {refs.length > 1 && <CompareGroup items={refs} />}
       </div>
       <RefList refs={refs} loc={loc} prefix="classic-ref" />
+      {day && (
+        <section className="classic-week">
+          <strong>七日共读 · {day.label}</strong>
+          <p>{day.prompt}</p>
+          {day.readings
+            .filter((row) => row.id !== item.id)
+            .map((row) => (
+              <ClassicResult key={row.id} item={row} open={() => choose(row)} />
+            ))}
+        </section>
+      )}
       <details className="aq-credit">
         <summary>版本与来源 · CC BY-SA 4.0</summary>
         <small>{classicCredit(series)}</small>

@@ -183,6 +183,12 @@ try {
   await tap("compare-close");
   const lookup = id("reader-search-input");
   await lookup.fill("");
+  await tap("classic-week");
+  await tap("classic-day-1");
+  await id("classic-father-9").waitFor();
+  await tap("classic-result-wsc-1");
+  await id("classic-wsc-1").waitFor();
+  await tap("lookup-back");
   await tap("classic-book-hc");
   assert.match(await id("classic-hc-1").innerText(), /我身心都属于/);
   await tap("classic-next");

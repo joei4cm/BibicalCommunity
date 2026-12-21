@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import {
   classicBooks,
+  classicDay,
+  classicWeek,
   classicCredit,
   classicKeys,
   classicLabel,
@@ -17,6 +19,7 @@ type Choose = (item: Classic) => void;
 type Jump = (book: string, chapter: number, verse: number) => void;
 
 export function ClassicGrid({ open }: { open: Choose }) {
+  const [expanded, toggle] = useState(false);
   return (
     <View style={s.section}>
       <Text style={s.label}>教会经典</Text>
@@ -31,19 +34,32 @@ export function ClassicGrid({ open }: { open: Choose }) {
             onPress={() => open(classicBooks[k][0]!)}
           >
             <Text style={s.label}>{classicSeries[k].name}</Text>
-            <Text style={s.muted}>
-              {k === "hc"
-                ? "52 个主日 · 129 问"
-                : k === "wsc"
-                  ? "107 问 · 改革宗"
-                  : k === "father"
-                    ? "12 篇 · 译选"
-                    : "4 份 · 信仰告白"}{" "}
-              ›
-            </Text>
+            <Text style={s.muted}>{classicSeries[k].description} ›</Text>
           </Pressable>
         ))}
       </View>
+      <Pressable
+        accessibilityRole="button"
+        testID="classic-week"
+        accessibilityState={{ expanded }}
+        style={s.button}
+        onPress={() => toggle(!expanded)}
+      >
+        <Text style={s.label}>七日共读 · 每天三篇选读 {expanded ? "⌃" : "⌄"}</Text>
+      </Pressable>
+      {expanded &&
+        classicWeek.map((day, i) => (
+          <Pressable
+            key={day.label}
+            accessibilityRole="button"
+            style={s.section}
+            testID={"classic-day-" + (i + 1)}
+            onPress={() => open(day.readings[0]!)}
+          >
+            <Text style={s.label}>{day.label} ›</Text>
+            <Text style={s.muted}>{day.prompt}</Text>
+          </Pressable>
+        ))}
     </View>
   );
 }
@@ -97,6 +113,7 @@ export function ClassicReader({
 }) {
   const { series, number, title, body, section, guide, refs } = item;
   const book = classicBooks[series];
+  const day = classicDay(item);
   const [directory, show] = useState(false);
   const [credits, expand] = useState(false);
   return (
@@ -134,7 +151,7 @@ export function ClassicReader({
           style={s.button}
           onPress={() => choose(book[number - 2]!)}
         >
-          <Text style={number === 1 ? s.disabled : s.label}>上一</Text>
+          <Text style={number === 1 ? s.disabled : s.label}>上一页</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -144,7 +161,7 @@ export function ClassicReader({
           style={s.button}
           onPress={() => choose(book[number]!)}
         >
-          <Text style={number === book.length ? s.disabled : s.label}>下一</Text>
+          <Text style={number === book.length ? s.disabled : s.label}>下一页</Text>
         </Pressable>
       </View>
       {directory ? (
@@ -196,6 +213,26 @@ export function ClassicReader({
           {refs.map((citation, index) => (
             <Scripture key={citation} citation={citation} index={index} jump={jump} />
           ))}
+          {day && (
+            <View style={s.callout}>
+              <Text style={s.label}>七日共读 · {day.label}</Text>
+              <Text style={s.body}>{day.prompt}</Text>
+              {day.readings
+                .filter((row) => row.id !== item.id)
+                .map((row) => (
+                  <Pressable
+                    key={row.id}
+                    style={s.section}
+                    accessibilityRole="button"
+                    testID={"classic-related-" + row.id}
+                    onPress={() => choose(row)}
+                  >
+                    <Text style={s.muted}>{classicLabel(row)}</Text>
+                    <Text style={s.label}>{row.title} ›</Text>
+                  </Pressable>
+                ))}
+            </View>
+          )}
           <Pressable
             style={s.button}
             accessibilityRole="button"

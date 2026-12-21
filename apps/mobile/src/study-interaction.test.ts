@@ -115,6 +115,12 @@ test("native lookup → cross-book comparison → restore → full chapter", asy
   assert.ok(id("aq-body-340915"));
   await act(async () => tree.root.findByType("Modal").props.onRequestClose());
   await press("study-tab-studyTabDict");
+  await press("classic-week");
+  await press("classic-day-1");
+  assert.ok(id("classic-father-9"));
+  await press("classic-related-wsc-1");
+  assert.ok(id("classic-wsc-1"));
+  await press("classic-back");
   await press("classic-book-hc");
   await press("classic-next");
   assert.ok(id("classic-hc-2"));
