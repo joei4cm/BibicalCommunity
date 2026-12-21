@@ -78,6 +78,9 @@ try {
   assert.match(await id("study-intro").innerText(), /本章导读/);
   assert.match(await id("reader-study-commentary").innerText(), /中文机器翻译/);
   assert.match(await id("study-art-invite").innerText(), /起初的光/);
+  assert.match(await id("aq-body-188905").innerText(), /道就是神/);
+  await tap("aq-intro");
+  assert.match(await id("aq-body-340915").innerText(), /激发信心/);
   await tap("clue-Creation");
   await tap("compare-group");
   await tap("context-John.1.3");
@@ -175,6 +178,13 @@ try {
   await tap("remove-Gen.1.1");
   await tap("compare-close");
   const lookup = id("reader-search-input");
+  await lookup.fill("加利利");
+  await tap("aq-result-340949");
+  assert.match(await id("aq-body-340949").innerText(), /巴勒斯坦北部/);
+  await tap("lookup-back");
+  await tap("aq-result-700383");
+  assert.match(await id("aq-body-700383").innerText(), /耶稣对打鱼的知识/);
+  await tap("lookup-back");
   await lookup.fill("提比哩亚海");
   await tap("best-path");
   assert.match(await id("path-background").innerText(), /提比哩亚海/);

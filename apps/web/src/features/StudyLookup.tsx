@@ -1,6 +1,9 @@
 import { useState, useRef, useEffect, useMemo, useLayoutEffect, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  aquiferKinds,
+  aquiferMatches,
+  type AquiferItem,
   studyNote,
   studyCitations,
   COMPARISON_LIMIT,
@@ -29,11 +32,12 @@ import {
 } from "../lib/study-search";
 import { copy } from "./reading-copy";
 import { CompareGroup, Pin, RefList, TrayButton, type StudyLocation } from "./StudyCompare";
+import { shelf, ShelfArticle, ShelfResult } from "./Aquifer";
 import { useOnline } from "../hooks/useOnline";
 import "../styles/lookup.css";
 
 const groups = ["place", "person", "theme"] as const;
-const kinds = ["texts", "trails", "lexicon", "entries"] as const;
+const kinds = ["texts", "aquifer", "trails", "lexicon", "entries"] as const;
 type Kind = (typeof kinds)[number];
 type Trail = {
   title: StudyPath["title"];
@@ -44,7 +48,7 @@ type Trail = {
   book?: StudyGuide;
   words: string[];
 };
-type Detail = { path: Trail } | { word: string } | { headword: string };
+type Detail = { item: AquiferItem } | { path: Trail } | { word: string } | { headword: string };
 const paths: Trail[] = STUDY_PATHS.map((x) => ({ ...x, source: x.title.en }));
 const routes: Trail[] = [
   ...paths,
@@ -170,6 +174,7 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
   const [nWords, setNWords] = useState(8);
   const [limit, setLimit] = useState(12);
   const [data, setData] = useState<Awaited<ReturnType<typeof dictionary>>>();
+  const [catalog, setCatalog] = useState<AquiferItem[]>([]);
   const [corpus, setCorpus] = useState<string[][][]>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -239,6 +244,13 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
     const fail = () => {
       if (live) setFailed(true);
     };
+    if (lang === "zh")
+      void shelf
+        .catalog()
+        .then((items) => {
+          if (live) setCatalog(items);
+        })
+        .catch(fail);
     (resources ??= dictionary())
       .then((result) => {
         if (live) {
@@ -261,7 +273,7 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
     return () => {
       live = false;
     };
-  }, [attempt, !!chapter]);
+  }, [attempt, !!chapter, lang]);
   const citations = studyCitations(term);
   const ref = citations[0] ?? weDevoteReference(term) ?? term;
   const jump = passage(ref);
@@ -321,7 +333,12 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
     const here = [loc.book, loc.chapter, loc.verse].join(".");
     return Object.keys(data.map).filter((id) => id !== here && data.map[id]?.includes(detail.word));
   }, [data, detail, loc.book, loc.chapter, loc.verse]);
+  const matches = useMemo(
+    () => (lang === "zh" ? aquiferMatches(catalog, search) : []),
+    [catalog, search, lang],
+  );
   const count = {
+    aquifer: matches.length,
     texts: hits.length,
     trails: matched.length,
     lexicon: ids.length,
@@ -537,21 +554,23 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
             >
               <Icon name="grid" />
             </button>
-            {kinds.map((kind) => (
-              <button
-                key={kind}
-                type="button"
-                aria-pressed={filter === kind}
-                data-testid={"filter-" + kind}
-                onClick={() => {
-                  setFilter(kind);
-                  setLimit(12);
-                  page()?.scrollTo(0, 0);
-                }}
-              >
-                {r(kind)}
-              </button>
-            ))}
+            {kinds
+              .filter((k) => lang === "zh" || k !== "aquifer")
+              .map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  aria-pressed={filter === kind}
+                  data-testid={"filter-" + kind}
+                  onClick={() => {
+                    setFilter(kind);
+                    setLimit(12);
+                    page()?.scrollTo(0, 0);
+                  }}
+                >
+                  {r(kind)}
+                </button>
+              ))}
           </div>
         )}
       </div>
@@ -561,6 +580,7 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
             <IconChevronLeft />
             {r("backList")}
           </button>
+          {"item" in detail && <ShelfArticle key={detail.item.id} item={detail.item} loc={loc} />}
           {"path" in detail && (
             <article>
               <div
@@ -664,7 +684,9 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
         ) : citations.length > 1 ? (
           <div data-testid="paired-refs">
             <div className="study-meta">
-              <small>{r("texts")} × {citations.length} · 和合本</small>
+              <small>
+                {r("texts")} × {citations.length} · 和合本
+              </small>
               <CompareGroup items={citations} />
             </div>
             <RefList loc={loc} refs={citations} prefix="pair-ref" />
@@ -694,6 +716,14 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
                 </span>
                 <IconChevronRight />
               </button>
+            )}
+            {section(
+              "aquifer",
+              matches
+                .slice(0, size)
+                .map((item) => (
+                  <ShelfResult key={item.id} item={item} open={() => open({ item })} />
+                )),
             )}
             {section(
               "texts",
@@ -744,6 +774,15 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
                 ).map((s) => (
                   <button type="button" key={s} onClick={() => change(s)}>
                     {s}
+                  </button>
+                ))}
+              </div>
+            )}
+            {lang === "zh" && (
+              <div className="desk-samples" data-testid="aq-shelf">
+                {Object.values(aquiferKinds).map((label) => (
+                  <button key={label} type="button" onClick={() => change(label)}>
+                    {label}
                   </button>
                 ))}
               </div>

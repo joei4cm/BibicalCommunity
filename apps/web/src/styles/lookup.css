@@ -440,3 +440,38 @@
   background: transparent;
   color: var(--lh-ink-muted);
 }
+
+.study-sheet .aq-notes {
+  padding: 0.85rem 1rem;
+  border-radius: 1rem;
+  background: var(--study-wash);
+  margin: 0.85rem 0;
+}
+.study-sheet .aq-notes details,
+.study-sheet .aq-article details {
+  margin-top: 0.5rem;
+}
+.study-sheet .aq-notes .desk-chips button {
+  background: var(--lh-bg);
+}
+.study-sheet .aq-notes .desk-chips button[aria-pressed="true"] {
+  color: var(--lh-on-accent);
+  background: var(--lh-accent);
+}
+.study-sheet .aq-notes > small {
+  display: block;
+  margin-top: 0.65rem;
+}
+.study-sheet .aq-credit summary {
+  font-size: 0.8rem;
+  color: var(--lh-ink-muted);
+}
+.study-sheet .aq-credit a {
+  font-size: 0.85rem;
+  margin-right: 0.7rem;
+}
+.study-sheet .aq-body p {
+  font: 1.04rem/1.85 var(--lh-font-reader);
+  overflow-wrap: anywhere;
+  margin: 0.42rem 0 0.85rem;
+}

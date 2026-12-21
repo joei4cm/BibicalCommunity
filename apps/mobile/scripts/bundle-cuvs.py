@@ -12,7 +12,7 @@ WEB = MOBILE.parent / "web"
 CORPUS = WEB / "public/corpus"
 TARGET = MOBILE / "assets/cuvs-v1.db"
 STUDY = WEB / "public/study"
-STUDY_DB = MOBILE / "assets/study-v1.db"
+STUDY_DB = MOBILE / "assets/study-v2.db"
 
 
 def chapters():
@@ -52,6 +52,10 @@ def study_rows():
     for path in sorted((STUDY / "mhcc-zh").glob("*/*.json")):
         chapter = json.loads(path.read_text(encoding="utf8"))
         sources["comments"][f"{chapter['book']}.{chapter['chapter']}"] = chapter
+    for path in sorted(STUDY.glob("aquifer-*.pack")):
+        with gzip.open(path, "rt", encoding="utf8") as stream:
+            for key, item in json.load(stream).items():
+                yield "aquifer", key, json.dumps(item, ensure_ascii=False, separators=(",", ":"))
     for kind, entries in sources.items():
         for key, item in entries.items():
             yield kind, key, json.dumps(item, ensure_ascii=False, separators=(",", ":"))

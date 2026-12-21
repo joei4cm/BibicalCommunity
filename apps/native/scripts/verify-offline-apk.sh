@@ -16,6 +16,9 @@ stage="16 KiB alignment"
 "$tools/zipalign" -c -P 16 4 "$apk"
 stage="bundled offline assets"
 unzip -tq "$apk" assets/public/index.html assets/public/corpus/cuvs-v1.pack assets/public/study/openbible-v1.pack
+for pack in ../web/public/study/aquifer-*.pack; do
+  unzip -p "$apk" "assets/public/study/${pack##*/}" | cmp - "$pack"
+done
 stage="package name and version"
 meta=$("$tools/aapt" dump badging "$apk")
 grep -F "package: name='app.logoshome.shell'" <<<"$meta"

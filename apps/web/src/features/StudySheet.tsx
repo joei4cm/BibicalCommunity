@@ -29,6 +29,7 @@ import {
 } from "@logoshome/bible";
 import { Icon, IconSearch, IconChevronLeft, IconChevronRight } from "../components/icons";
 import { RefList, TrayButton } from "./StudyCompare";
+import { VerseNotes } from "./Aquifer";
 import { StudyLookup } from "./StudyLookup";
 import { offlineReferences, passage, readingLabel } from "../lib/reading";
 import { copy, type ReadingLang } from "./reading-copy";
@@ -306,6 +307,9 @@ export function StudySheet(props: StudyProps) {
                     </button>
                   ))}
                 </details>
+              )}
+              {lang === "zh" && (
+                <VerseNotes key={reference} loc={location} end={verses[index]?.verseEnd} />
               )}
               {relatedGuide && (
                 <button

@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Image,
   Linking,
+  Keyboard,
   Modal,
   Pressable,
   ScrollView,
@@ -13,6 +14,10 @@ import {
 } from "react-native";
 import {
   STUDY_PATHS,
+  aquiferReader,
+  aquiferKinds,
+  aquiferMatches,
+  type AquiferItem,
   studyCitations,
   studyNote,
   COMPARISON_LIMIT,
@@ -41,10 +46,11 @@ import {
   type StrongsEntry,
 } from "@logoshome/bible";
 import { t } from "@logoshome/shared";
-import asset from "../assets/study-v1.db";
+import asset from "../assets/study-v2.db";
 import { searchBundledText, bundledChapter, openBundledDatabase } from "./bundled-bible";
 import { CompareButton, ComparisonPane, Pin, useComparison } from "./StudyComparison";
 import { passageCard } from "./study-comparison";
+import { OpenNotes, OpenArticle } from "./Aquifer";
 import { useLocale } from "./locale";
 
 import boat from "../../web/public/atlas/boat.jpg";
@@ -78,7 +84,7 @@ const artAssets: Record<StudyScene["id"], number> = {
 let database: ReturnType<typeof openBundledDatabase> | undefined;
 
 function studyDatabase() {
-  database ??= openBundledDatabase("study-v1.db", asset).catch((error) => {
+  database ??= openBundledDatabase("study-v2.db", asset).catch((error) => {
     database = undefined;
     throw error;
   });
@@ -125,6 +131,12 @@ async function read<T>(kind: string, id: string): Promise<T | null> {
   return row ? (JSON.parse(row.payload) as T) : null;
 }
 
+const shelf = aquiferReader(async <T,>(_part: string, key: string) => {
+  const result = await read<T>("aquifer", key);
+  if (!result) throw new Error("missing_aquifer_item");
+  return result;
+});
+
 type Props = {
   book: string;
   chapter: number;
@@ -142,7 +154,13 @@ const tabs = [
   ["studyArt", "studyArt"],
   ["library", "library"],
 ] as const;
-type Item = { label: string; text: string; citation?: string; open?: () => void };
+type Item = {
+  entry?: AquiferItem;
+  label: string;
+  text: string;
+  citation?: string;
+  open?: () => void;
+};
 
 export function StudySheet(props: Props) {
   const { locale } = useLocale();
@@ -159,6 +177,13 @@ export function StudySheet(props: Props) {
   const [limit, setLimit] = useState(12);
   const [path, setPath] = useState<StudyPath>();
   const tray = useComparison();
+  const [article, setArticle] = useState<AquiferItem>();
+  const covered = tray.visible || !!article;
+  const closeArticle = () => setArticle(undefined);
+  function openArticle(item: AquiferItem) {
+    Keyboard.dismiss();
+    setArticle(item);
+  }
   const citations = studyCitations(query);
   const background = path && lang === "zh" ? studyNote(path.title.en) : undefined;
   const suggestions = pathsForVerse(ref, verses[index]?.text ?? "", lang);
@@ -245,6 +270,26 @@ export function StudySheet(props: Props) {
             ? cards
             : [{ label: t(locale, "reader.compareInvalid"), text: "" }];
         }
+        const articles: Item[] = [];
+        if (lang === "zh" && query) {
+          const found = aquiferMatches(await shelf.catalog(), query);
+          const browse = Object.values(aquiferKinds).includes(query);
+          const size = browse ? limit : Math.max(3, limit - 9);
+          for (const item of found.slice(0, size))
+            articles.push({
+              label: item.title + "    ›",
+              text: aquiferKinds[item.kind] + " · Aquifer",
+              entry: item,
+              open: () => openArticle(item),
+            });
+          if (found.length > size)
+            articles.push({
+              label: "更多中文资料 · " + found.length + " ›",
+              text: "",
+              open: () => setLimit((n) => n + 12),
+            });
+          if (browse) return articles;
+        }
         const ids = query ? await searchWordIds(query) : await read<string[]>("words", ref);
         const words = await Promise.all(
           Array.from(new Set(ids ?? [])).map(async (id) => {
@@ -277,7 +322,7 @@ export function StudySheet(props: Props) {
             text: "",
             open: () => setLimit((count) => count + 12),
           });
-        return [...words.flat(), ...matches];
+        return [...articles, ...words.flat(), ...matches];
       }
       const targets = await read<string[]>("links", ref);
       const refs = Array.from(
@@ -356,14 +401,14 @@ export function StudySheet(props: Props) {
       visible
       animationType="slide"
       presentationStyle="pageSheet"
-      onRequestClose={tray.visible ? tray.close : onClose}
+      onRequestClose={tray.visible ? tray.close : article ? closeArticle : onClose}
     >
       <View style={s.root} testID="reader-study-panel">
         <View
           style={s.root}
-          accessibilityElementsHidden={tray.visible}
-          importantForAccessibility={tray.visible ? "no-hide-descendants" : "auto"}
-          pointerEvents={tray.visible ? "none" : "auto"}
+          accessibilityElementsHidden={covered}
+          importantForAccessibility={covered ? "no-hide-descendants" : "auto"}
+          pointerEvents={covered ? "none" : "auto"}
         >
           <View style={s.header}>
             <Pressable
@@ -479,10 +524,26 @@ export function StudySheet(props: Props) {
                       accessibilityRole="button"
                       testID="study-example"
                       style={s.example}
-                      onPress={() => setRaw(lang === "zh" ? "约3:16–17；罗5:8" : "John 3:16–17; Rom 5:8")}
+                      onPress={() =>
+                        setRaw(lang === "zh" ? "约3:16–17；罗5:8" : "John 3:16–17; Rom 5:8")
+                      }
                     >
                       <Text style={s.caption}>{t(locale, "reader.compareHint")}　↗</Text>
                     </Pressable>
+                  )}
+                  {lang === "zh" && !raw.trim() && (
+                    <View style={s.topics}>
+                      {Object.values(aquiferKinds).map((label) => (
+                        <Pressable
+                          style={[s.button, s.topic]}
+                          accessibilityRole="button"
+                          key={label}
+                          onPress={() => setRaw(label)}
+                        >
+                          <Text style={s.emphasis}>{label}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
                   )}
                   <ScrollView
                     horizontal
@@ -534,6 +595,18 @@ export function StudySheet(props: Props) {
                     </Pressable>
                   ))}
               </>
+            )}
+            {tab === "studyTabCommentary" && lang === "zh" && (
+              <OpenNotes
+                reader={shelf}
+                key={ref}
+                book={book}
+                chapter={chapter}
+                verse={verse}
+                end={verses[index]?.verseEnd}
+                jump={onJump}
+                open={openArticle}
+              />
             )}
             {tab === "studyArt" && <ArtPanel scene={scene} choose={chooseArt} />}
             {tab === "studyTabCommentary" && relatedArt && (
@@ -610,7 +683,9 @@ export function StudySheet(props: Props) {
               </Pressable>
             ) : !rows ? (
               <ActivityIndicator color="#12685e" />
-            ) : rows.length === 0 ? (
+            ) : rows.length === 0 &&
+              tab === "studyTabCommentary" &&
+              lang === "zh" ? null : rows.length === 0 ? (
               <Text style={s.caption}>
                 {tab === "studyTabDict"
                   ? query
@@ -627,7 +702,13 @@ export function StudySheet(props: Props) {
                     style={{ flex: 1 }}
                     disabled={!row.open}
                     onPress={row.open}
-                    testID={row.citation ? "jump-" + row.citation : undefined}
+                    testID={
+                      row.entry
+                        ? "aq-result-" + row.entry.id
+                        : row.citation
+                          ? "jump-" + row.citation
+                          : undefined
+                    }
                   >
                     <Text style={s.emphasis}>{row.label}</Text>
                     {!!row.text && (
@@ -658,6 +739,9 @@ export function StudySheet(props: Props) {
             )}
           </ScrollView>
         </View>
+        {article && (
+          <OpenArticle reader={shelf} item={article} jump={onJump} close={closeArticle} />
+        )}
         {tray.visible && <ComparisonPane tray={tray} current={ref} onJump={onJump} />}
       </View>
     </Modal>

@@ -520,7 +520,7 @@ export const zhCN: Record<string, string> = {
   "reader.studyPickVerse": "请先在正文中点选一节经文",
   "reader.studyLoading": "正在加载…",
   "reader.studyLoadError": "加载失败，请稍后重试",
-  "reader.studyEmptyCommentary": "本节暂无释经条目",
+  "reader.studyEmptyCommentary": "当前注释来源未收录本节",
   "reader.studyEmptyCrossrefs": "本节暂无串珠",
   "reader.studyEmptyDict": "本节暂无原文编号（新旧约 Macula 关键章已覆盖；也可搜索 Strong's / Easton）",
   "reader.studyDictSearch": "搜索 Strong's 或 Easton（如 G26 / H3068 / shepherd）",

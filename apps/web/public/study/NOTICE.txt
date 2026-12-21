@@ -5,3 +5,24 @@ TSV mirror: https://github.com/neuu-org/bible-crossrefs-dataset/blob/8aa012820f5
 LogosHome adaptations: matched to local verse numbering, linked range starts, removed
 duplicates and self-links, selected up to five positive-vote references per verse,
 and compressed the index. References are suggestions, not doctrinal endorsements.
+
+Aquifer Chinese offline reading collection (aquifer-*.pack, zht 1.1.2)
+Aquifer Open Study Notes (including Book Intros, Profiles and Themes)
+and Aquifer Open Bible Dictionary © 2026 Mission Mutual https://missionmutual.org
+Adapted by Mission Mutual from Tyndale Open Study Notes and Tyndale Open
+Bible Dictionary © 2023 Tyndale House Publishers. The original works,
+the Aquifer adaptations and Galilee's adaptations of this material are
+licensed under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/
+Galilee converted Traditional Chinese to Simplified Chinese with OpenCC,
+flattened HTML to plain text, linked selected cross-references, adjusted
+Psalm 142 and Deuteronomy 13 indexes, localized the Psalm 30 heading,
+corrected a typo in the Resurrection entry and split the data into offline packs.
+Review status in the source records is "None". No endorsement is implied.
+These terms apply to the adapted data, separately from the application code.
+
+Upstream zht/json sources (revision and input checksums in scripts/prepare-aquifer.py)
+https://github.com/BibleAquifer/AquiferOpenStudyNotes
+https://github.com/BibleAquifer/AquiferOpenStudyNotesBookIntros
+https://github.com/BibleAquifer/AquiferOpenStudyNotesProfiles
+https://github.com/BibleAquifer/AquiferOpenStudyNotesThemes
+https://github.com/BibleAquifer/AquiferOpenBibleDictionary

@@ -27,6 +27,7 @@ const labels = {
   quick: ["本节线索", "Explore this verse", "この節から"],
   texts: ["经文", "Verses", "聖句"],
   lexicon: ["原文", "Words", "原語"],
+  aquifer: ["中文资料", "Chinese", "中国語"],
   entries: ["百科", "Easton", "事典"],
   otScope: ["旧约", "OT", "旧約"],
   ntScope: ["新约", "NT", "新約"],
@@ -72,7 +73,7 @@ const labels = {
   moreRefs: ["查询更多串珠 · TSK", "Look up more · TSK", "参照を取得 · TSK"],
   sourceRefs: ["相关经文 · 和合本", "Related verses · CUV", "関連する節 · 和合本"],
   noComment: [
-    "本节暂无随书释经，先读前后经文。",
+    "随书的马太·亨利简明注释未收录本节。下方是前后经文。",
     "No bundled notes here. Read the surrounding verses.",
     "注解は未収録です。前後の節を読みましょう。",
   ],
