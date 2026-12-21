@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 const site = new URL(process.argv[2]);
 assert.ok(
   (site.protocol === "https:" &&
-    /^logoshome-web(?:-[a-z0-9]+)?\.pages\.dev$/.test(site.hostname)) ||
+    /^(?:[a-f0-9]{8}\.)?logoshome-web(?:-[a-z0-9]+)?\.pages\.dev$/.test(site.hostname)) ||
     site.hostname === "127.0.0.1",
 );
 const browser = await chromium.launch({

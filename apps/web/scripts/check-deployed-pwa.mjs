@@ -14,7 +14,7 @@ const server = local
 const url = new URL(server ? server.resolvedUrls.local[0] : process.argv[2]);
 if (!local) {
   assert.equal(url.protocol, "https:");
-  assert.match(url.hostname, /^logoshome-web(?:-[a-z0-9]+)?\.pages\.dev$/);
+  assert.match(url.hostname, /^(?:[a-f0-9]{8}\.)?logoshome-web(?:-[a-z0-9]+)?\.pages\.dev$/);
 }
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 try {

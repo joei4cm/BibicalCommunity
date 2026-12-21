@@ -157,6 +157,25 @@ try {
         await id("me-apk-check").click();
         await id("me-apk-available").waitFor();
         assert.equal(await id("me-apk-available").locator("a").first().getAttribute("href"), href);
+        // Resume the app with an eligible automatic check, including on a tablet.
+        await p.evaluate(() => {
+          localStorage.removeItem("lh.apkUpdate.lastCheck");
+          window.dispatchEvent(new Event("online"));
+        });
+        const banner = id("apk-update-banner");
+        await banner.waitFor();
+        for (const w of [1024, width]) {
+          await p.setViewportSize({ width: w, height: 760 });
+          await p.waitForFunction(() => {
+            const prompt = document.querySelector(".apk-update-banner").getBoundingClientRect();
+            const main = document.querySelector(".app-main").getBoundingClientRect();
+            return prompt.bottom <= main.top + 1 && main.height >= 460;
+          });
+        }
+        await banner.getByRole("button").click();
+        await banner.waitFor({state:"detached"});
+        await id("me-apk-check").click();
+        await id("me-apk-available").waitFor();
       }
       const status = id("call-alert-status");
       await status.filter({ hasText: /not enabled|尚未开启/ }).waitFor();

@@ -54,5 +54,5 @@
   window.upgradeResult = "pass";
 })().catch((error) => {
   console.error("Upgrade test", error);
-  window.upgradeResult = "fail";
+  window.upgradeResult = "fail: " + error;
 });

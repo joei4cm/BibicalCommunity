@@ -59,7 +59,12 @@ check_storage() {
   local result
   result=$(timeout 100s adb shell am instrument -w -e phase "$1" app.logoshome.upgrade/.UpgradeTest)
   echo "$result"
-  grep -F "upgrade=$2" <<< "$result"
+  if ! grep -Fq "upgrade=$2" <<< "$result"; then
+    echo "::error::Storage $1 failed: $(tr -d '\r' <<< "$result" | head -c 1000 | tr '\n' ' ')"
+    adb logcat -b crash -d -t 30 || true
+    exit 1
+  fi
+  echo "::notice::Offline storage $2 on Android 15"
   # Let the WebView flush its DOM storage before stopping the process.
   sleep 3
 }

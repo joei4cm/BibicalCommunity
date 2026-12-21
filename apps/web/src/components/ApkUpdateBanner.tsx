@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   checkApkUpdateFromGithub,
@@ -25,6 +25,7 @@ export function ApkUpdateBanner({ force = false, variant = "banner", onIdle }: P
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
+  const checking = useRef(false);
   const runCheck = useCallback(
     async (forced: boolean) => {
       if (!isCapacitorAndroid() && !forced) {
@@ -41,6 +42,8 @@ export function ApkUpdateBanner({ force = false, variant = "banner", onIdle }: P
         onIdle?.();
         return;
       }
+      if (checking.current) return;
+      checking.current = true;
       setBusy(true);
       setInfo(null);
       setNote(null);
@@ -68,6 +71,7 @@ export function ApkUpdateBanner({ force = false, variant = "banner", onIdle }: P
         setNote(forced ? "apk_update_failed" : null);
         onIdle?.();
       } finally {
+        checking.current = false;
         setBusy(false);
       }
     },

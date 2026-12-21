@@ -7,9 +7,9 @@ tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -printf '%h\n' | sort -
 test -x "$tools/apksigner"
 version=$(node -p 'require("./package.json").version')
 mkdir -p release
-dest="release/LogosHome-$version-android.apk"
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp/key.p12" "$tmp/aligned.apk" "$tmp/resources"; rmdir "$tmp"' EXIT
+dest="$tmp/verified.apk"
+trap 'rm -f "$tmp/key.p12" "$tmp/aligned.apk" "$tmp/resources" "$dest" "$dest.idsig"; rmdir "$tmp"' EXIT
 
 if [[ -n "${ANDROID_KEYSTORE_BASE64:-}${ANDROID_KEY_ALIAS:-}${ANDROID_STORE_PASSWORD:-}${ANDROID_KEY_PASSWORD:-}" ]]; then
   : "${ANDROID_KEYSTORE_BASE64:?}" "${ANDROID_KEY_ALIAS:?}" "${ANDROID_STORE_PASSWORD:?}"
@@ -75,3 +75,5 @@ if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
   echo "$marker"
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "identity=$marker" >> "$GITHUB_OUTPUT"; fi
 fi
+# Only expose the APK to the upload step after every verification has passed.
+mv "$dest" "release/LogosHome-$version-android.apk"

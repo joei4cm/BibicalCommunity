@@ -53,21 +53,22 @@ public final class UpgradeTest extends Instrumentation {
             try (java.io.InputStream stream = getContext().getAssets().open("storage.js")) {
                 script = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
             }
+            String state = "";
             for (int i = 0; i < 100; i++) {
                 Thread.sleep(500);
-                String state = evaluate("window.upgradeResult || (document.readyState === 'complete' && " +
-                    "location.origin === 'https://localhost' && document.querySelector('#root > *') ? 'ready' : 'loading')");
+                state = evaluate("window.upgradeResult || (document.readyState === 'complete' && " +
+                    "location.origin === 'https://localhost' && document.querySelector('#root') ? 'ready' : location.origin + ' ' + document.readyState)");
                 if ("\"ready\"".equals(state)) {
                     evaluate("window.upgradeResult='running';window.seedUpgrade=" + seed + ";" + script);
                 } else if ("\"pass\"".equals(state)) {
                     result.putString("upgrade", seed ? "seeded" : "retained");
                     finish(Activity.RESULT_OK, result);
                     return;
-                } else if ("\"fail\"".equals(state)) throw new AssertionError("Storage verification failed");
+                } else if (state != null && state.contains("fail:")) throw new AssertionError(state);
             }
-            throw new AssertionError("WebView did not complete upgrade test");
+            throw new AssertionError("WebView did not complete upgrade test, last state " + state);
         } catch (Throwable e) {
-            result.putString("failure", e.toString());
+            result.putString("failure", android.util.Log.getStackTraceString(e));
             finish(Activity.RESULT_CANCELED, result);
         }
     }

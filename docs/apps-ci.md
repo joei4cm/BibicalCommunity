@@ -19,7 +19,7 @@ PR 不会发布 Release，不读取 FCM 配置，也不提交 EAS 任务。正�
 
 ### 安装入口和离线验证
 
-首页与“我 → 系统”提供下载入口。打开面板时才请求 GitHub 最新版，只展示标签、文件名和下载地址一致的安装包。仅发布桌面包时，Android 手动检查更新会提示保留现有应用。若有 Apple 已开放的外测邀请，可配置仓库变量 `VITE_TESTFLIGHT_URL` 为 `https://testflight.apple.com/join/` 加八位邀请码。重新部署 Pages 后，iOS 和电脑浏览器会显示入口。未配置或链接格式不符时仅显示网页安装说明。
+首页与“我 → 系统”提供下载入口。打开面板时从最近 30 份 GitHub 发布记录中按平台查找稳定版，核对标签、文件名和下载地址。某个平台单独发布不会隐藏其他平台的安装包。GitHub API 限流时，首页会读取上次部署保存的索引。发布后请再部署一次 Pages 以刷新索引。客户端手动检查仅采用实时数据。若有 Apple 已开放的外测邀请，可配置仓库变量 `VITE_TESTFLIGHT_URL` 为 `https://testflight.apple.com/join/` 加八位邀请码。重新部署 Pages 后，iOS 和电脑浏览器会显示入口。未配置或链接格式不符时仅显示网页安装说明。
 
 首次打开网页，待“经文已备好，可离线阅读”出现后再断网。CI 使用真实首页安装，关闭原页面，在新页面离线启动，刷新后验证经文和私有页面登录保护。可在 CI 手动运行时勾选 `check_live_install`，只读验证已部署站点，无需重新部署。
 
@@ -45,8 +45,12 @@ VITE_PACKAGED=1 pnpm --filter @logoshome/web build
 
 Package 在 Android 35 模拟器安装 APK 并检查 WebView，Windows 执行静默安装，macOS 挂载 DMG，Linux 分别从 DEB 和 AppImage 提取并启动客户端，验证离线读经与登录页刷新。iOS 模拟器包仅用于 Xcode。iPhone 可在 Safari 打开网页版，使用分享菜单中的“添加到主屏幕”。
 
-Android 正式分发时，在 GitHub Actions Secrets 中配置 ANDROID_KEYSTORE_BASE64、ANDROID_KEY_ALIAS、ANDROID_STORE_PASSWORD。密钥密码不同时另设 ANDROID_KEY_PASSWORD。只在版本标签或主分支的发布任务使用，私钥和密码需在仓库外安全备份。普通验证构建可回退到一次性签名。发布标签和勾选 create_release 时必须配置固定签名和 FCM_ANDROID_CONFIG，签名后检查 APK 内是否存在 Firebase 资源。旧版如果使用了临时密钥，新签名无法直接覆盖安装。升级前请先备份本机数据和密钥，避免丢失加密消息。
+Android 正式分发时，在 GitHub Actions Variables 中设置公开的 `ANDROID_CERT_SHA256` 证书指纹，格式为 64 位十六进制，不带冒号。在 GitHub Actions Secrets 中配置 ANDROID_KEYSTORE_BASE64、ANDROID_KEY_ALIAS、ANDROID_STORE_PASSWORD。密钥密码不同时另设 ANDROID_KEY_PASSWORD。只在版本标签或主分支的发布任务使用，私钥和密码需在仓库外安全备份。普通验证构建可回退到一次性签名。发布标签和勾选 create_release 时必须配置固定签名和 FCM_ANDROID_CONFIG，签名后检查 APK 内是否存在 Firebase 资源。旧版如果使用了临时密钥，新签名无法直接覆盖安装。升级前请先备份本机数据和密钥，避免丢失加密消息。
 
+
+仅发布 APK 时，从 main 手动运行 Package，勾选 `publish_android` 并填入与客户端版本一致的新标签 `release_tag`。签名与 Android 15 安装验证通过后会上传 APK 和 SHA256SUMS。未配置 Firebase 且未强制推送时，发布说明会标注后台来电不可用。请保留发布说明中由签名任务生成的 HTML 注释，应用内更新会将其中的证书指纹和构建号与系统实际安装信息比对。
+
+PR 的 Android 15 测试额外安装一个仅供验证的测试程序。它会写入阅读位置、加密的聊天和灵修草稿，以及不可导出的 IndexedDB 密钥。断网覆盖安装后，测试会验证阅读记录、解密两份草稿并核对通知权限。测试使用同一代码的两个构建号和一次性证书，不代表能跨签名升级。
 
 ## 提交 iPhone 真机版本
 

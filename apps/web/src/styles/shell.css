@@ -455,3 +455,25 @@
   text-align: center;
   margin-top: 0.35rem;
 }
+
+/* The update row must not take the reader's flexible track. */
+.app-shell:has(> .apk-update-banner) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.app-shell > .apk-update-banner {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  background: var(--lh-accent-soft);
+  color: var(--lh-ink);
+}
+.app-shell > .apk-update-banner .btn {
+  min-height: 44px;
+}
+.app-shell > .apk-update-banner + .app-main {
+  grid-row: 2;
+}
+@media (min-width: 900px) {
+  .app-shell:has(> .apk-update-banner) .tab-bar[data-tabs] {
+    grid-row: 2;
+  }
+}
