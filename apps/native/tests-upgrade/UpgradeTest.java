@@ -61,6 +61,12 @@ public final class UpgradeTest extends Instrumentation {
                 if ("\"ready\"".equals(state)) {
                     evaluate("window.upgradeResult='running';window.seedUpgrade=" + seed + ";" + script);
                 } else if ("\"pass\"".equals(state)) {
+                    if (seed) {
+                        // finish() kills the instrumented process. Give WebView's
+                        // deferred DOM storage writes time to commit while alive.
+                        runOnMainSync(() -> activity.moveTaskToBack(true));
+                        Thread.sleep(8000);
+                    }
                     result.putString("upgrade", seed ? "seeded" : "retained");
                     finish(Activity.RESULT_OK, result);
                     return;

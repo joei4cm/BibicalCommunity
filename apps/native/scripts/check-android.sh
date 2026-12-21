@@ -64,9 +64,7 @@ check_storage() {
     adb logcat -b crash -d -t 30 || true
     exit 1
   fi
-  echo "::notice::Offline storage $2 on Android 15"
-  # Let the WebView flush its DOM storage before stopping the process.
-  sleep 3
+  echo "::notice::Android 15 storage $1 passed ($2)"
 }
 if [[ ${GITHUB_EVENT_NAME:-} == pull_request && $NATIVE_BUILD_NUMBER -gt 1 ]]; then
   test -s "$fixture"
@@ -80,6 +78,10 @@ if [[ -f "$fixture" ]]; then
   adb shell am force-stop app.logoshome.shell
   adb shell svc wifi disable
   adb shell svc data disable
+  # A separate cold start with the old APK proves the writes reached disk.
+  # Do not reinstall or reseed if the source data was lost before the upgrade.
+  check_storage baseline retained
+  adb shell am force-stop app.logoshome.shell
 fi
 adb install --no-streaming -r release/*.apk
 if [[ -f "$fixture" ]]; then

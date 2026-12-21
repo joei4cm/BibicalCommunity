@@ -44,6 +44,7 @@
       localStorage.setItem(name, JSON.stringify({ ciphertext: encode(encrypted), iv: encode(iv) }));
     }
     const stored = JSON.parse(localStorage.getItem(name));
+    if (!stored) throw Error("missing " + kind + " draft");
     const clear = await crypto.subtle.decrypt(
       { ...algorithm, iv: decode(stored.iv) },
       key,
