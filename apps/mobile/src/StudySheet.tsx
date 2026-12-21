@@ -12,6 +12,10 @@ import {
   View,
 } from "react-native";
 import {
+  STUDY_PATHS,
+  pathsForVerse,
+  normalizeStrongsId,
+  type StudyPath,
   STUDY_ART,
   artForVerse,
   type StudyScene,
@@ -35,7 +39,7 @@ import {
 } from "@logoshome/bible";
 import { t } from "@logoshome/shared";
 import asset from "../assets/study-v1.db";
-import { bundledChapter, openBundledDatabase } from "./bundled-bible";
+import { searchBundledText, bundledChapter, openBundledDatabase } from "./bundled-bible";
 import { useLocale } from "./locale";
 
 import boat from "../../web/public/atlas/boat.jpg";
@@ -68,13 +72,38 @@ const artAssets: Record<StudyScene["id"], number> = {
 
 let database: ReturnType<typeof openBundledDatabase> | undefined;
 
-async function read<T>(kind: string, id: string): Promise<T | null> {
+function studyDatabase() {
   database ??= openBundledDatabase("study-v1.db", asset).catch((error) => {
     database = undefined;
     throw error;
   });
+  return database;
+}
+
+async function searchWordIds(query: string) {
+  const exact = normalizeStrongsId(query);
+  if (exact) return [exact];
+  const titles = STUDY_PATHS.filter((p) =>
+    Object.values(p.title).some((name) => name.toLowerCase() === query.toLowerCase()),
+  );
+  const aliases = Object.keys(STRONGS_ZH).filter((id) => STRONGS_ZH[id]!.includes(query));
+  const rows = await (
+    await studyDatabase()
+  ).getAllAsync<{ id: string }>(
+    "SELECT id FROM study WHERE kind='lexicon' AND (instr(lower(json_extract(payload,'$.lemma')),lower(?))>0 OR instr(lower(json_extract(payload,'$.translit')),lower(?))>0 OR instr(lower(json_extract(payload,'$.gloss')),lower(?))>0) ORDER BY lower(json_extract(payload,'$.lemma'))=lower(?) DESC LIMIT 8",
+    query,
+    query,
+    query,
+    query,
+  );
+  return [
+    ...new Set([...titles.flatMap((p) => p.words), ...aliases, ...rows.map((row) => row.id)]),
+  ].slice(0, 8);
+}
+
+async function read<T>(kind: string, id: string): Promise<T | null> {
   const row = await (
-    await database
+    await studyDatabase()
   ).getFirstAsync<{ payload: string }>(
     "SELECT payload FROM study WHERE kind = ? AND id = ?",
     kind,
@@ -95,7 +124,7 @@ type Props = {
 };
 const tabs = [
   ["studyTabCommentary", "artComment"],
-  ["studyTabDict", "artWords"],
+  ["studyTabDict", "lookup"],
   ["studyTabCrossrefs", "artRefs"],
   ["studyArt", "studyArt"],
   ["library", "library"],
@@ -112,6 +141,24 @@ export function StudySheet(props: Props) {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const ref = [book, chapter, verse].join(".");
+  const [raw, setRaw] = useState("");
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(12);
+  const [path, setPath] = useState<StudyPath>();
+  const suggestions = pathsForVerse(ref, verses[index]?.text ?? "", lang);
+  const routes = STUDY_PATHS.filter((p) =>
+    Object.values(p.title).some((s) => s.toLowerCase().includes(query.toLowerCase())),
+  );
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setQuery(raw.trim());
+      setLimit(12);
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [raw]);
+  useEffect(() => {
+    setPath(undefined);
+  }, [ref]);
   const sections = studySections(book, chapter, verses);
   const section = sections.find((row) => row.start <= verse && row.end >= verse);
   const [outline, setOutline] = useState(false);
@@ -167,7 +214,8 @@ export function StudySheet(props: Props) {
         }));
       }
       if (tab === "studyTabDict") {
-        const ids = await read<string[]>("words", ref);
+        if (path) return preview(path.refs);
+        const ids = query ? await searchWordIds(query) : await read<string[]>("words", ref);
         const words = await Promise.all(
           Array.from(new Set(ids ?? [])).map(async (id) => {
             const entry = await read<StrongsEntry>("lexicon", id);
@@ -184,7 +232,21 @@ export function StudySheet(props: Props) {
               : [];
           }),
         );
-        return words.flat();
+        if (!query) return words.flat();
+        const hits = await searchBundledText(query, limit + 1);
+        if (!live) return [];
+        const matches: Item[] = hits.slice(0, limit).map((v) => ({
+          label: getBook(v.book)!.name[lang] + " " + v.chapter + ":" + v.verse + "    ›",
+          text: v.text,
+          open: () => onJump(v.book, v.chapter, v.verse),
+        }));
+        if (hits.length > limit)
+          matches.push({
+            label: t(locale, "reader.lookupMore") + " ›",
+            text: "",
+            open: () => setLimit((count) => count + 12),
+          });
+        return [...words.flat(), ...matches];
       }
       const targets = await read<string[]>("links", ref);
       const refs = Array.from(
@@ -221,7 +283,22 @@ export function StudySheet(props: Props) {
     return () => {
       live = false;
     };
-  }, [tab, book, chapter, verse, ref, lang, locale, retry, onJump, guide, scene]);
+  }, [
+    tab,
+    book,
+    chapter,
+    verse,
+    ref,
+    lang,
+    locale,
+    retry,
+    onJump,
+    guide,
+    scene,
+    path,
+    query,
+    limit,
+  ]);
 
   const nearby = verses.slice(Math.max(index - 2, 0), index + 3);
   const empty =
@@ -269,7 +346,7 @@ export function StudySheet(props: Props) {
             <Pressable
               key={id}
               accessibilityRole="tab"
-              accessibilityLabel={t(locale, "reader." + id)}
+              accessibilityLabel={t(locale, "reader." + (id === "studyTabDict" ? "lookup" : id))}
               accessibilityState={{ selected: id === tab }}
               onPress={() => setTab(id)}
               style={[s.button, { flex: 1 }, id === tab && s.active]}
@@ -289,6 +366,63 @@ export function StudySheet(props: Props) {
           key={ref + tab + (tab === "studyArt" ? (scene?.id ?? "") : "")}
           contentContainerStyle={s.content}
         >
+          {tab === "studyTabCommentary" && suggestions.length > 0 && (
+            <View style={s.topics}>
+              {suggestions.map((item) => (
+                <Pressable
+                  key={item.title.en}
+                  style={[s.topic, s.button]}
+                  onPress={() => {
+                    setPath(item);
+                    setTab("studyTabDict");
+                  }}
+                >
+                  <Text style={s.emphasis}>{item.title[lang]} ›</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+          {tab === "studyTabDict" &&
+            (path ? (
+              <View>
+                <Pressable style={s.button} onPress={() => setPath(undefined)}>
+                  <Text style={s.emphasis}>‹ {t(locale, "reader.lookup")}</Text>
+                </Pressable>
+                <Image source={artAssets[path.art]} style={s.painting} />
+                <Text style={s.title}>{path.title[lang]}</Text>
+                <Text style={s.body}>{path.question[lang]}</Text>
+              </View>
+            ) : (
+              <>
+                <TextInput
+                  style={[s.body, s.row]}
+                  value={raw}
+                  onChangeText={setRaw}
+                  maxLength={100}
+                  autoCapitalize="none"
+                  accessibilityLabel={t(locale, "reader.lookup")}
+                  placeholder={t(locale, "reader.lookupHint")}
+                  placeholderTextColor="#526862"
+                />
+                <ScrollView
+                  horizontal
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={{ gap: 8, marginVertical: 10 }}
+                >
+                  {routes.map((item) => (
+                    <Pressable
+                      key={item.title.en}
+                      onPress={() => setPath(item)}
+                      style={{ width: 105 }}
+                    >
+                      <Image source={artAssets[item.art]} style={s.painting} />
+                      <Text style={s.emphasis}>{item.title[lang]}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+                {!query && <Text style={s.caption}>{t(locale, "reader.studyDictVerse")}</Text>}
+              </>
+            ))}
           {tab === "studyTabCommentary" && section && (sections.length > 1 || section.title) && (
             <>
               <Pressable
@@ -379,7 +513,9 @@ export function StudySheet(props: Props) {
               </Text>
             </View>
           )}
-          {tab === "studyArt" && !scene ? null : failed ? (
+          {tab === "studyTabDict" && !path && query !== raw.trim() ? (
+            <ActivityIndicator />
+          ) : tab === "studyArt" && !scene ? null : failed ? (
             <Pressable style={s.button} onPress={() => setRetry((n) => n + 1)}>
               <Text>
                 {t(locale, "reader.studyLoadError")} · {t(locale, "reader.retry")}
@@ -388,7 +524,15 @@ export function StudySheet(props: Props) {
           ) : !rows ? (
             <ActivityIndicator color="#12685e" />
           ) : rows.length === 0 ? (
-            <Text style={s.caption}>{t(locale, "reader." + empty)}</Text>
+            <Text style={s.caption}>
+              {tab === "studyTabDict"
+                ? query
+                  ? routes.length
+                    ? ""
+                    : t(locale, "reader.searchEmpty")
+                  : t(locale, "reader.lookupHint")
+                : t(locale, "reader." + empty)}
+            </Text>
           ) : (
             rows.map((row, i) => (
               <Pressable key={i} style={s.row} disabled={!row.open} onPress={row.open}>

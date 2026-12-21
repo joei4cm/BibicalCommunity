@@ -78,6 +78,18 @@ try {
   assert.match(await id("study-intro").innerText(), /本章导读/);
   assert.match(await id("reader-study-commentary").innerText(), /中文机器翻译/);
   assert.match(await id("study-art-invite").innerText(), /起初的光/);
+  await tap("clue-Creation");
+  await tap("compare-group");
+  await tap("context-John.1.3");
+  await page.locator(".tray-neighbor").filter({hasText:"生命"}).waitFor();
+  await tap("remove-Col.1.16");
+  const tray = id("compare-dialog");
+  await page.waitForFunction(() =>
+    document.querySelector('[data-testid="compare-dialog"]')?.textContent.includes("创造天地"),
+  );
+  assert.match(await tray.innerText(), /万物/);
+  await tap("compare-close");
+  await tap("reader-study-tab-commentary");
   await tap("study-art-invite");
   await page.waitForFunction(() =>
     document.querySelector(".art-hero img")?.naturalWidth > 0 &&
@@ -156,8 +168,35 @@ try {
   await tap("reader-study-xref-0");
   await page.waitForURL(/\/app\/read\/gen\/1\?verse=1/);
   await tap("reader-quick-search");
-  await id("reader-search-input").fill("https://wd.bible/bible/verse/1jn.4.19.cunps");
-  assert.match(await id("reader-jump").innerText(), /4:19/);
+  await tap("compare-open");
+  assert.equal(await tray.locator(".tray-card").count(), 2);
+  await tap("remove-Gen.1.1");
+  await tap("compare-close");
+  const lookup = id("reader-search-input");
+  await lookup.fill("稀世珍宝");
+  await tap("path-contentment");
+  assert.equal(await id("path-book").getAttribute("href"), null);
+  await tap("lookup-back");
+  await lookup.fill("加利利");
+  await tap("best-path");
+  await page.locator(".lookup-detail").getByTestId("reader-study-easton-Galilee").tap();
+  assert.match(await id("reader-study-easton-focus").innerText(), /Circuit/);
+  await tap("lookup-back");
+  await tap("lookup-back");
+  await id("book-filter").locator("summary").tap();
+  await tap("in-John");
+  assert.ok((await id("results-texts").locator("li").count()) > 0);
+  assert.ok((await id("results-texts").locator("li").allInnerTexts()).every(s=>s.includes("约翰福音")));
+  await lookup.fill("约 3:16-17");
+  await tap("pin-John.3.16-17");
+  await tap("compare-open");
+  await page.waitForFunction(() =>
+    document.querySelector('[data-testid="compare-dialog"]')?.textContent.includes("神爱世人"),
+  );
+  assert.match(await tray.innerText(), /定世人的罪/);
+  await tap("compare-close");
+  await lookup.fill("https://wd.bible/bible/verse/1jn.4.19.cunps");
+  await id("reader-jump").filter({ hasText: "4:19" }).waitFor();
   await id("reader-search-input").fill("太初有道");
   await id("reader-search-panel").locator("li button").first().tap();
   await page.waitForURL(/\/app\/read\/john\/1\?verse=1/);

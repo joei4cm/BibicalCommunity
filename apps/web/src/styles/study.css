@@ -332,17 +332,6 @@
   grid-row: 1/3;
   color: var(--lh-ink-muted);
 }
-.study-definition {
-  margin-top: 1.1rem;
-}
-.study-definition > button {
-  float: right;
-  background: var(--study-wash);
-}
-.study-definition h3 {
-  margin: 0.25rem 0 0.8rem;
-  font: 700 1.55rem/1.4 var(--lh-font-reader);
-}
 .study-sheet .study-action {
   margin-top: 1rem;
   padding: 0 0.9rem;
