@@ -1,5 +1,7 @@
+import { TeamDialog, TaskDialog, type Task } from "../components/MessageDialog";
+import { changeMessage, editText, prepareForward } from "../lib/message-actions";
 import { BoardDialog, JoinGroup, useGroupBoard, type BoardTab } from "../components/GroupBoard";
-import { mayManageGroup, groupInviteToken, type GroupInfo } from "@logoshome/shared";
+import { canPublish, canModerate, type MessageActivity, type ReactionEmoji, writableThread, mayManageGroup, groupInviteToken, type GroupInfo } from "@logoshome/shared";
 import { GroupMembers } from "../components/GroupMembers";
 import { useDrafts, type Envelope } from "../lib/drafts";
 import { useOnline } from "../hooks/useOnline";
@@ -23,6 +25,7 @@ import { api, apiUrl, getToken } from "../lib/api";
 import { decryptChatMessage, encryptChatMessage, ensureRatchet } from "../lib/secure-chat";
 import { decodeStoredChatMessage } from "../lib/chat-decode";
 import {
+  plainKey, forgetPlain,
   readCachedConversations,
   readChatPreviews,
   readPlainSync,
@@ -76,6 +79,7 @@ type Conversation = {
   disappearingTtlSec: number | null;
   createdBy: string;
   createdAt: number;
+  channelRevision?: string;
   group?: GroupInfo;
   subscriberCount?: number;
   memberIds?: string[];
@@ -90,7 +94,7 @@ type Conversation = {
   membership: { id: string; joinedAt?: number; role: string; archived: boolean; lastReadAt?: number | null };
 };
 
-type ChatMessage = {
+type ChatMessage = MessageActivity & {
   id: string;
   senderDeviceId: string;
   senderUserId?: string | null;
@@ -146,6 +150,10 @@ export function ChatPanel({
   function setDraft(value: string | ((prev: string) => string)) {
     if (selectedId) drafts.edit(selectedId, { text: typeof value === "function" ? value(draft) : value });
   }
+  const [teamOpen,setTeamOpen] = useState(false);
+  const [task,setTask] = useState<Task|null>(null);
+  const [picked,setPicked] = useState<string[]>([]);
+  const forwards = useRef(new Map<string,()=>Promise<void>>());
   const [actions, setActions] = useState<{ id: string; x: number; y: number; above?: number } | null>(
     null,
   );
@@ -217,6 +225,7 @@ export function ChatPanel({
   const selectedIdRef = useRef<string | null>(null);
   const onBadgesRef = useRef(onBadgesMaybeChanged);
   onBadgesRef.current = onBadgesMaybeChanged;
+  const changeRef = useRef<number | undefined>(undefined);
   const cursorRef = useRef<MessageCursor | null>(null);
   const oldestRef = useRef<MessageCursor | null>(null);
   const [history, setHistory] = useState<"end" | "available" | "loading" | "failed">("end");
@@ -297,7 +306,7 @@ export function ChatPanel({
   const muted = mutedUntil > clock;
   const alone = selected?.kind === "group" && !selected.peerUserIds?.length;
   const channel = selected?.kind === "channel";
-  const readOnly = channel && selected.membership.role !== "owner";
+  const readOnly = channel && !canPublish(selected.membership.role);
   useThreadViewport(selected?.id ?? null, messagesRef, stickToBottomRef);
 
   const [keyBusy, setKeyBusy] = useState(false);
@@ -608,12 +617,16 @@ export function ChatPanel({
       const initial = loadedThreadRef.current !== conversationId;
       const direction = older ? "before" : "after";
       const qs = new URLSearchParams({ limit: cursor && !older ? "100" : "50" });
+      if (!older && changeRef.current != null) qs.set("sinceChange", String(changeRef.current));
       if (cursor) {
         qs.set(direction, String(cursor.createdAt));
         qs.set(direction + "Id", cursor.id);
       }
       const res = await api<{
         messages: ChatMessage[];
+        updates?: ChatMessage[];
+        messageRevision?: number;
+        channelRevision?: string;
         lastReadAt?: number;
         peerLastReadAt?: number | null;
         boardRevision?: string;
@@ -624,7 +637,9 @@ export function ChatPanel({
       if (signal.aborted || selectedIdRef.current !== conversationId) return;
       const now = Date.now();
       if (res.boardRevision !== undefined) setBoardSignal(conversationId+":"+res.boardRevision+":"+res.groupRevision);
-      if (res.groupRevision !== undefined && res.groupRevision !==
+      if ((res.channelRevision !== undefined && res.channelRevision !==
+        conversationsRef.current.find(row => row.id === conversationId)?.channelRevision) ||
+        res.groupRevision !== undefined && res.groupRevision !==
         conversationsRef.current.find(row => row.id === conversationId)?.group?.revision) {
         void refreshConversations({ force: true, quiet: true });
       }
@@ -657,6 +672,10 @@ export function ChatPanel({
       const incoming = res.messages.filter((m) => m.expiresAt == null || m.expiresAt > now);
       const durableKnown = initialRows.filter((m) => !m.id.startsWith("temp_"));
       const knownIds = new Set(durableKnown.map((m) => m.id));
+      const existing = new Map(initialRows.map(m => [m.id,m]));
+      const updates = new Map((res.updates ?? []).filter(m => knownIds.has(m.id)).map(m => [m.id,m]));
+      for (const row of incoming) updates.delete(row.id);
+      if (!older) changeRef.current = res.messageRevision;
       const fresh = after ? incoming.filter((m) => !knownIds.has(m.id)) : incoming;
       if (!initial && !older && !stickToBottomRef.current) {
         const count = fresh.filter(
@@ -673,12 +692,13 @@ export function ChatPanel({
           incoming.every(
             (m, i) =>
               m.id === initialRows[initialRows.length - incoming.length + i]?.id &&
+              m.changeSeq === initialRows[initialRows.length - incoming.length + i]?.changeSeq &&
               m.ciphertext === initialRows[initialRows.length - incoming.length + i]?.ciphertext &&
               plaintextsRef.current[m.id] &&
               plaintextsRef.current[m.id] !== "[ciphertext]",
           );
       if (
-        unchanged &&
+        !updates.size && unchanged &&
         !hadUnread &&
         !durableKnown.some((m) => m.expiresAt != null && m.expiresAt <= now)
       ) {
@@ -700,7 +720,7 @@ export function ChatPanel({
       if (initial) for (const id of cacheIds.current) startedWith.add(id);
       const mergePage = () =>
         mergeMessagePage(
-          messageRowsRef.current,
+          updates.size ? messageRowsRef.current.map(m => updates.get(m.id) ?? m) : messageRowsRef.current,
           incoming,
           older ? "older" : initial ? "initial" : after ? "incremental" : "refresh",
           Boolean(res.hasMore),
@@ -715,6 +735,7 @@ export function ChatPanel({
             prev.every(
               (m, i) =>
                 m.id === live[i]?.id &&
+                m.changeSeq === live[i]?.changeSeq &&
                 m.createdAt === live[i]?.createdAt &&
                 m.ciphertext === live[i]?.ciphertext,
             )
@@ -748,12 +769,20 @@ export function ChatPanel({
       const convo = conversationsRef.current.find((c) => c.id === conversationId);
       const peer = (convo?.peerUserIds ?? []).find(Boolean) ?? null;
       const prevPt = plaintextsRef.current;
-      const toDecode = after ? fresh : incoming;
+      const toDecode = [...(after ? fresh : incoming), ...updates.values()];
       const decoded: Record<string, string> = {};
       const pending: ChatMessage[] = [];
       for (const m of toDecode) {
+        const prior = existing.get(m.id);
+        const changed = (prior?.editedAt ?? 0) !== (m.editedAt ?? 0);
+        if (m.recalledAt || changed) forgetPlain(plainKey(prior ?? {id:m.id}));
+        if (m.recalledAt) {
+          forgetPlain(plainKey(m));
+          decoded[m.id] = "";
+          continue;
+        }
         const cached =
-          prevPt[m.id] && prevPt[m.id] !== "[ciphertext]" ? prevPt[m.id] : readPlainSync(m.id);
+          !changed && prevPt[m.id] && prevPt[m.id] !== "[ciphertext]" ? prevPt[m.id] : readPlainSync(plainKey(m));
         if (cached) {
           decoded[m.id] = cached;
         } else {
@@ -776,7 +805,7 @@ export function ChatPanel({
           chunk.map(async (m) => {
             const text = await decodeStoredChatMessage({
               conversationId,
-              messageId: m.id,
+              messageId: plainKey(m),
               expiresAt: m.expiresAt,
               ratchetHeader: m.ratchetHeader,
               ciphertext: m.ciphertext,
@@ -821,7 +850,7 @@ export function ChatPanel({
       }
       void writeThread(conversationId, peer, live).catch(() => {});
       const last = live[live.length - 1];
-      const lastText = last ? (decoded[last.id] ?? readPlainSync(last.id)) : null;
+      const lastText = last?.recalledAt ? t("msg.recalled") : last ? (decoded[last.id] ?? readPlainSync(plainKey(last))) : null;
       if (
         last &&
         last.expiresAt == null &&
@@ -950,12 +979,17 @@ export function ChatPanel({
     setSeek("");
     setMembersOpen(false);
     cursorRef.current = null;
+    changeRef.current = undefined;
     oldestRef.current = null;
     anchor.current = null;
     setHistory("end");
     setUnreadStart(null);
     setNewCount(0);
     setSearchOpen(false);
+    setTask(null);
+    setTeamOpen(false);
+    setPicked([]);
+    forwards.current.clear();
     setActions(null);
     setFlash(null);
     loadedThreadRef.current = null;
@@ -982,7 +1016,8 @@ export function ChatPanel({
         cacheIds.current = cached.messages.map((m) => m.id);
         const plains: Record<string, string> = {};
         for (const message of cached.messages) {
-          const text = readPlainSync(message.id);
+          if (message.recalledAt) continue;
+          const text = readPlainSync(plainKey(message));
           if (text) plains[message.id] = text;
         }
         setMessages(
@@ -1455,7 +1490,7 @@ export function ChatPanel({
       }
     } catch (e) {
       if (painted && selectedIdRef.current === conversationId) dropOptimisticMessage(tempId);
-      if (selected?.kind === "group" && ["group_muted","group_changed","forbidden"].includes(normalizeErrorCode(e))) {
+      if ((channel || selected?.kind === "group") && ["channel_changed","group_muted","group_changed","forbidden"].includes(normalizeErrorCode(e))) {
         void refreshConversations({ force: true, quiet: true });
       }
       throw e;
@@ -1478,7 +1513,7 @@ export function ChatPanel({
       await sendEncryptedPayload({ v: 1, kind: "text", text }, attempt.prepare);
       attempt.finish(true);
     } catch (e) {
-      attempt.finish(false, ["group_changed", "group_muted"].includes(normalizeErrorCode(e)));
+      attempt.finish(false, ["channel_changed", "group_changed", "group_muted"].includes(normalizeErrorCode(e)));
       if (selectedIdRef.current === selectedId) {
         const code = normalizeErrorCode(e);
         setNote(isLoadFailureNote(code) ? "send_failed_draft" : code);
@@ -1694,7 +1729,7 @@ export function ChatPanel({
   const renderedMessages = useMemo(
     () => mergeCallRecords(messages.map((message) => ({
       message,
-      payload: parseChatPayload(plaintexts[message.id]),
+      payload: message.recalledAt ? null : parseChatPayload(plaintexts[message.id]),
     }))),
     [messages, plaintexts],
   );
@@ -1715,6 +1750,24 @@ export function ChatPanel({
   );
   const byId = useMemo(() => new Map(visibleText.map((row) => [row.id, row])), [visibleText]);
   const actionItem = actions && byId.get(actions.id);
+  const chosen = visibleText.filter(row => picked.includes(row.id));
+  const mayRecall = (m: ChatMessage) => m.senderUserId === selfUserId ||
+    !!(channel && canModerate(selected.membership.role));
+  const beginTask = (kind: Task["kind"],rows:typeof visibleText) => {
+    forwards.current.clear();
+    setTask({kind,items:rows.map(({message,text}) => ({id:message.id,editedAt:message.editedAt,text}))});
+  };
+  function reloadThread(id:string) {
+    window.dispatchEvent(new CustomEvent("lh:chat-messages",{detail:{conversationId:id}}));
+  }
+  async function reactTo(m:ChatMessage,emoji:ReactionEmoji) {
+    if (!selectedId || muted) return;
+    const mine = m.reactions?.some(r => r.mine && r.emoji === emoji);
+    try {
+      await changeMessage(selectedId,m.id,{action:"react",emoji:mine?null:emoji});
+      reloadThread(selectedId);
+    } catch { setFlash("msg.failed"); }
+  }
   const jump = useCallback((id: string) => {
     const target = document.getElementById("bubble-" + id);
     if (!target) return;
@@ -1784,7 +1837,7 @@ export function ChatPanel({
     return () => clearTimeout(timer);
   }, [flash]);
   useEffect(() => {
-    if (!selectedId || membersOpen || boardTab || joinOpen || sheet !== "none" || actions || openRow) return;
+    if (!selectedId || teamOpen || task || membersOpen || boardTab || joinOpen || sheet !== "none" || actions || openRow) return;
     const menu = document.querySelector<HTMLDetailsElement>(".im-thread .im-more");
     function dismiss(e: PointerEvent) {
       if (menu?.open && !menu.contains(e.target as Node)) menu.open = false;
@@ -1797,7 +1850,8 @@ export function ChatPanel({
         setSearchOpen(true);
       }
       if (e.key === "Escape") {
-        if (menu?.open) menu.open = false;
+        if (picked.length) setPicked([]);
+        else if (menu?.open) menu.open = false;
         else if (searchOpen) setSearchOpen(false);
         else if (emojiOpen) setEmojiOpen(false);
         else if (replyId && selectedId) drafts.edit(selectedId, { replyId: undefined });
@@ -1810,7 +1864,7 @@ export function ChatPanel({
       window.removeEventListener("keydown", key);
       window.removeEventListener("pointerdown", dismiss);
     };
-  }, [selectedId, membersOpen, boardTab, joinOpen, sheet, actions, searchOpen, emojiOpen, replyId, openRow]);
+  }, [selectedId, picked, task, teamOpen, membersOpen, boardTab, joinOpen, sheet, actions, searchOpen, emojiOpen, replyId, openRow]);
 
   // Typing and toggling menus should not rebuild the whole message history.
   const dmPeerBlocked =
@@ -1833,7 +1887,7 @@ export function ChatPanel({
       const grouped =
         previous &&
         !showDate &&
-        prior?.payload?.kind !== "call" &&
+        !previous.recalledAt && prior?.payload?.kind !== "call" &&
         m.id !== unreadStart &&
         previous.senderUserId === m.senderUserId &&
         m.createdAt - previous.createdAt < 5 * 60_000;
@@ -1851,6 +1905,9 @@ export function ChatPanel({
           {m.id === unreadStart && <span className="im-unread">{t("chat.unreadLine")}</span>}
         </>
       );
+      if (m.recalledAt) return <Fragment key={m.id}>{separator}
+        <span className="im-recalled" data-testid="message-recalled">{t("msg.recalled")}</span>
+      </Fragment>;
       if (!loading && payload?.kind === "call") {
         return (
           <Fragment key={m.id}>
@@ -1898,7 +1955,15 @@ export function ChatPanel({
           <div
             id={"bubble-" + m.id}
             className={"chat-bubble" + (mine ? " is-mine" : " is-peer") + (grouped ? " grouped" : "")}
-            {...(unlocked &&
+            data-picked={picked.length && unlocked ? picked.includes(m.id) : undefined}
+            onClickCapture={picked.length && unlocked ? e=>{
+              e.preventDefault();
+              e.stopPropagation();
+              if (picked.includes(m.id)) setPicked(picked.filter(id=>id!==m.id));
+              else if (picked.length>=20) setFlash("msg.limit");
+              else setPicked([...picked,m.id]);
+            }:undefined}
+            {...(!picked.length && unlocked &&
               gesture(
                 "message",
                 readOnly ? undefined : () => reply(m.id),
@@ -1914,13 +1979,16 @@ export function ChatPanel({
               ))}
             onDoubleClick={(e) => {
               if (
-                !readOnly && unlocked &&
+                !picked.length && !readOnly && unlocked &&
                 !(e.target as HTMLElement).closest("a,button,input,audio,video,.voice-track")
               )
                 reply(m.id);
             }}
           >
-            {!readOnly && unlocked && (
+            {picked.length>0 && unlocked && <button type="button" className="im-pick" aria-pressed={picked.includes(m.id)} aria-label={t("msg.select")}>
+              {picked.includes(m.id) && <Icon name="ready"/>}
+            </button>}
+            {!picked.length && !readOnly && unlocked && (
               <span className="swipe-reply" aria-hidden>
                 <Icon name="reply" />
               </span>
@@ -1957,7 +2025,11 @@ export function ChatPanel({
                 className="chat-bubble-text muted"
               />
             )}
+            {!!m.reactions?.length && <div className="im-reactions">{m.reactions.map(r=>
+              <button key={r.emoji} type="button" aria-pressed={r.mine} disabled={!!muted}
+                onClick={()=>void reactTo(m,r.emoji)}>{r.emoji} {r.count}</button>)}</div>}
             <div className="muted im-bubble-meta">
+              {m.editedAt && <span>{t("msg.edited")}</span>}
               {unlocked ? (
                 <button
                   type="button"
@@ -2025,6 +2097,7 @@ export function ChatPanel({
     });
   }, [
     renderedMessages,
+    picked, muted,
     readOnly,
     channel,
     busy,
@@ -2205,8 +2278,14 @@ export function ChatPanel({
                   <Icon name="pin" />
                   {t(pins.includes(selected.id) ? "chat.unpin" : "chat.pin")}
                 </button>
-                {channel && !readOnly && !!selected.subscriberCount && <ChannelInvite id={selected.id} />}
-                {readOnly ? (
+                {channel && selected.membership.role==="owner" && !!selected.subscriberCount && <>
+                  <button type="button" data-testid="channel-team" onClick={e=>{
+                    e.currentTarget.closest("details")?.removeAttribute("open");
+                    setTeamOpen(true);
+                  }}><Icon name="people"/>{t("msg.team")}</button>
+                  <ChannelInvite id={selected.id} />
+                </>}
+                {channel && selected.membership.role!=="owner" ? (
                   <button type="button" className="btn ghost" data-testid="channel-leave"
                     disabled={busy} onClick={() => void unsubscribe(selected.id)}>
                     {t("channel.leave")}
@@ -2373,6 +2452,13 @@ export function ChatPanel({
           {actions && actionItem && (
             <MessageActions
               position={actions}
+              reaction={actionItem.message.reactions?.find(r=>r.mine)?.emoji}
+              react={muted?undefined:emoji=>void reactTo(actionItem.message,emoji)}
+              select={()=>setPicked([actions.id])}
+              edit={!readOnly && !muted && actionItem.message.senderUserId===selfUserId &&
+                parseChatPayload(plaintexts[actions.id])?.kind==="text" ? ()=>beginTask("edit",[actionItem]) : undefined}
+              forward={actionItem.message.expiresAt==null ? ()=>beginTask("forward",[actionItem]):undefined}
+              recall={mayRecall(actionItem.message)?()=>beginTask("recall",[actionItem]):undefined}
               favorite={favoriteIds.has(actions.id)}
               close={() => setActions(null)}
               reply={readOnly ? undefined : () => reply(actions.id)}
@@ -2389,12 +2475,51 @@ export function ChatPanel({
               toggleFavorite={() => void toggleFavoriteMessage(actionItem.message)}
             />
           )}
+          {teamOpen && channel && selected.membership.role==="owner" && <TeamDialog id={selected.id}
+            close={()=>setTeamOpen(false)} refresh={()=>void refreshConversations({force:true,quiet:true})}/>}
+          {task && <TaskDialog task={task} close={()=>{setTask(null);forwards.current.clear()}}
+            targets={conversations.filter(c=>c.id!==selected.id && writableThread(c,selfUserId??"")
+              && (c.kind!=="dm" || !friendsReady || friendIds.has(c.peerUserIds?.[0]??"")))
+              .map(c=>({id:c.id,kind:c.kind,name:convoLabel(c)}))}
+            apply={async(index,text,targetId)=>{
+              const item=task.items[index]!;
+              const m=messageRowsRef.current.find(m=>m.id===item.id);
+              if(!selfUserId || !m || m.recalledAt || m.editedAt!==item.editedAt ||
+                (m.expiresAt!=null && m.expiresAt<=Date.now())) throw new Error("message_changed");
+              const raw=plaintextsRef.current[m.id];
+              if(task.kind==="forward"){
+                const dest=conversationsRef.current.find(c=>c.id===targetId);
+                if(!dest || !raw || raw==="[ciphertext]" || m.expiresAt!=null)throw new Error("message_changed");
+                const send=forwards.current.get(m.id)??await prepareForward(selected.id,raw,dest,selfUserId);
+                forwards.current.set(m.id,send);
+                await send();
+              }else{
+                if(task.kind==="edit"){
+                  const value=await editText(selected,selfUserId,m,raw??"",text);
+                  if(selectedIdRef.current===selected.id)setPlaintexts(prev=>({...prev,[m.id]:value}));
+                }else await changeMessage(selected.id,m.id,{action:"recall"});
+                reloadThread(selected.id);
+              }
+              if(index===task.items.length-1 && selectedIdRef.current===selected.id){
+                setPicked([]);
+                if(task.kind==="forward" && targetId){
+                  setSelectedId(targetId);
+                  void refreshConversations({force:true,quiet:true});
+                }
+              }
+            }}/>}
           <footer className="im-composer">
             {flash && (
               <span role="status" className="im-flash">
                 {t(flash)}
               </span>
             )}
+            {picked.length ? <div className="im-batch">
+              <button type="button" aria-label={t("msg.cancel")} onClick={()=>setPicked([])}><Icon name="close"/></button>
+              <strong>{chosen.length}</strong>
+              <button type="button" data-testid="batch-recall" aria-label={t("msg.recall")} disabled={!chosen.length||!chosen.every(r=>mayRecall(r.message))} onClick={()=>beginTask("recall",chosen)}><Icon name="trash"/></button>
+              <button type="button" data-testid="batch-forward" disabled={!chosen.length||chosen.some(r=>r.message.expiresAt!=null)} onClick={()=>beginTask("forward",chosen)}>{t("msg.forward")} <IconSend/></button>
+            </div>:<>
             {drafts.alternatives[selected.id]?.map((other) => (
               <button type="button" key={other.revision} className="draft-alternative"
                 data-testid="chat-alternative" onClick={() => drafts.choose(selected.id, other.revision)}>
@@ -2434,7 +2559,7 @@ export function ChatPanel({
                 {t("chat.latest")} {newCount > 0 && <b>{newCount > 99 ? "99+" : newCount}</b>}
               </button>
             )}
-            {note === "group_changed" ? <p className="im-banner" role="alert">{t("group.changed")}</p> :
+            {note === "channel_changed" ? <p className="im-banner" role="alert">{t("msg.conflict")}</p> : note === "group_changed" ? <p className="im-banner" role="alert">{t("group.changed")}</p> :
               note && note !== "group_muted" && !(note === "send_failed_draft" && entry?.envelope) && renderNote(note)}
             {muted ? (
               <div className="channel-reading" role="status" data-testid="group-muted">
@@ -2533,6 +2658,7 @@ export function ChatPanel({
                 </button>
               )}
             </div>
+            </>}
             </>}
           </footer>
         </div>

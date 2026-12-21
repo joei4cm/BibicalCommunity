@@ -23,3 +23,5 @@ export * from "./call-link.js";
 export * from "./call-alert.js";
 export * from "./verse-tap.js";
 export * from "./group.js";
+export * from "./message-actions.js";
+export * from "./message-client.js";

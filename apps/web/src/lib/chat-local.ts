@@ -23,7 +23,7 @@ function owner() {
   return typeof localStorage === "undefined" ? null : localStorage.getItem("lh.userId");
 }
 
-export type StoredChatMessage = {
+export type StoredChatMessage = import("@logoshome/shared").MessageActivity & {
   id: string;
   senderDeviceId: string;
   senderUserId?: string | null;
@@ -226,5 +226,18 @@ export async function listThreads(): Promise<StoredThread[]> {
     });
   } finally {
     db.close();
+  }
+}
+
+export function plainKey(m: { id: string; editedAt?: number | null }) {
+  return m.editedAt ? m.id + "." + m.editedAt : m.id;
+}
+
+export function forgetPlain(key: string) {
+  temporary.delete(key);
+  try {
+    localStorage.removeItem(PLAIN_PREFIX + key);
+  } catch {
+    // Storage may be disabled in private browsing.
   }
 }

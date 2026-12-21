@@ -84,7 +84,9 @@ try {
   assert.equal(await id(b, "chat-composer").count(), 0);
   assert.equal(await id(b, "chat-call").count(), 0);
   await b.locator(".im-action-trigger").first().tap();
-  assert.equal(await b.locator(".im-actions button").count(), 2);
+  for (const key of ["message-reply", "message-edit", "message-recall"])
+    assert.equal(await id(b, key).count(), 0);
+  await id(b, "message-forward").waitFor();
   await b.keyboard.press("Escape");
   assert.equal((await api(b, thread + "/messages", "POST", post)).status(), 403);
   assert.equal((await api(b, "chat/calls", "POST", { conversationId: code })).status(), 403);
@@ -127,6 +129,43 @@ try {
   for (const p of [a, b]) await p.locator(".im-thread-title").getByText("2 人订阅").waitFor();
   await shot(b, "subscriber");
   await shot(a, "publisher");
+  await a.locator(".im-more summary").tap();
+  await tap(a, "channel-team");
+  const row = id(a, "team-" + (await b.evaluate(() => localStorage.getItem("lh.userId"))));
+  const boxes = row.getByRole("checkbox");
+  await boxes.first().tap();
+  await boxes.nth(1).waitFor();
+  assert.equal(await id(b, "chat-composer").count(), 0);
+  await boxes.nth(1).tap();
+  await id(b, "chat-composer").waitFor();
+  await shot(a, "team");
+  const news = "小组分享将在周五晚上七点开始。";
+  await send(b, news);
+  for (const reader of [a, c]) await reader.locator(".im-thread").getByText(news).waitFor();
+  await shot(b, "broadcast");
+  await id(b, "chat-attach-input").setInputFiles({
+    name: "聚会安排.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Friday 19:00"),
+  });
+  await c.locator("a.chat-media-file").waitFor();
+  await boxes.nth(1).tap();
+  await id(b, "channel-reading").waitFor();
+  await a.keyboard.press("Escape");
+  // Reopen with no decrypted object URL after revoking both privileges.
+  await a.locator(".im-more summary").tap();
+  await tap(a, "channel-team");
+  await boxes.first().tap();
+  await boxes.nth(1).waitFor({ state: "detached" });
+  await a.keyboard.press("Escape");
+  await open(c, "channel", "晨光每日一读");
+  const attachment = c.locator("a.chat-media-file");
+  await attachment.waitFor();
+  assert.equal(
+    await attachment.evaluate(async (el) => (await fetch(el.href)).text()),
+    "Friday 19:00",
+  );
+  console.log("Admin publishing, encrypted delivery to a non-friend and revocation passed");
   await c.locator(".im-more summary").tap();
   await tap(c, "channel-leave");
   await id(c, "chat-list-empty").waitFor();

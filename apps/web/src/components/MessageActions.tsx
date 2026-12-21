@@ -1,3 +1,5 @@
+import "../styles/message-actions.css";
+import { emojis, type ReactionEmoji } from "@logoshome/shared";
 import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -5,6 +7,12 @@ import { Icon } from "./icons";
 
 export function MessageActions({
   position,
+  reaction,
+  react,
+  edit,
+  select,
+  forward,
+  recall,
   favorite,
   close,
   reply,
@@ -14,6 +22,12 @@ export function MessageActions({
   pinned,
 }: {
   position: { x: number; y: number; above?: number };
+  reaction?: ReactionEmoji;
+  react?: (emoji: ReactionEmoji) => void;
+  edit?: () => void;
+  select: () => void;
+  forward?: () => void;
+  recall?: () => void;
   favorite: boolean;
   close: () => void;
   reply?: () => void;
@@ -71,6 +85,7 @@ export function MessageActions({
       )}
       {reply && (
         <button
+          data-testid="message-reply"
           onClick={() => {
             close();
             reply();
@@ -98,6 +113,45 @@ export function MessageActions({
         <Icon name="star" />
         {t(favorite ? "chat.unfavorite" : "chat.favorite")}
       </button>
+      {react && (
+        <div className="im-emoji-bar" role="group" aria-label={t("msg.react")}>
+          {emojis.map((emoji) => (
+            <button
+              key={emoji}
+              aria-pressed={emoji === reaction}
+              onClick={() => {
+                close();
+                react(emoji);
+              }}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      )}
+      {(
+        [
+          ["edit", "compose", edit],
+          ["forward", "reply", forward],
+          ["select", "ready", select],
+          ["recall", "trash", recall],
+        ] as const
+      ).map(
+        ([key, icon, action]) =>
+          action && (
+            <button
+              data-testid={"message-" + key}
+              key={key}
+              onClick={() => {
+                close();
+                action();
+              }}
+            >
+              <Icon name={icon} />
+              {t("msg." + key)}
+            </button>
+          ),
+      )}
     </dialog>,
     document.body,
   );

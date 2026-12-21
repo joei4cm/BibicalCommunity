@@ -92,7 +92,7 @@ boardRoutes.get(path, async (c) => {
     i.expires_at AS deadline,i.token_ct AS link
     FROM conversations g JOIN conversation_members m ON m.conversation_id=g.id AND m.user_id=?
     LEFT JOIN messages p ON p.id=g.pinned_id AND p.conversation_id=g.id
-      AND p.content_type='msg' AND p.tombstoned=0 AND p.created_at>m.joined_at
+      AND p.content_type='msg' AND p.tombstoned=0 AND p.recalled_at IS NULL AND p.created_at>m.joined_at
       AND (p.expires_at IS NULL OR p.expires_at>?)
     LEFT JOIN group_invites i ON i.conversation_id=g.id AND i.expires_at>? AND m.role IN ('owner','admin')
     WHERE g.kind='group' AND g.id=?`,
@@ -210,7 +210,7 @@ boardRoutes.post(path, async (c) => {
         [data.messageId],
         data.messageId
           ? `AND EXISTS(SELECT 1 FROM messages WHERE id=? AND conversation_id=? AND content_type='msg'
-       AND created_at>? AND tombstoned=0 AND (expires_at IS NULL OR expires_at>?))`
+       AND created_at>? AND tombstoned=0 AND recalled_at IS NULL AND (expires_at IS NULL OR expires_at>?))`
           : "",
         data.messageId ? [data.messageId, id, manager.joinedAt, now] : [],
       ),
