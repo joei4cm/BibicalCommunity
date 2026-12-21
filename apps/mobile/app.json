@@ -1,6 +1,7 @@
 {
   "expo": {
-    "name": "LogosHome",
+    "name": "加利利",
+    "icon": "./assets/icon.png",
     "slug": "logoshome",
     "scheme": "logoshome",
     "version": "0.1.27",
@@ -13,12 +14,16 @@
       "supportsTablet": true,
       "infoPlist": {
         "UIBackgroundModes": ["audio"],
-        "NSCameraUsageDescription": "LogosHome needs the camera for video calls.",
-        "NSMicrophoneUsageDescription": "LogosHome needs the microphone for voice and video calls."
+        "NSCameraUsageDescription": "Galilee needs the camera for video calls.",
+        "NSMicrophoneUsageDescription": "Galilee needs the microphone for voice and video calls."
       }
     },
     "android": {
       "package": "app.logoshome.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive.png",
+        "backgroundColor": "#105653"
+      },
       "permissions": [
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.CAMERA",

@@ -48,7 +48,7 @@ function BackupForm({ account }: { account: string }) {
   const texts = backupRows("chat", chat);
   const notes = backupRows("journal", journal);
   const all = [...texts.rows, ...notes.rows];
-  const filename = "LogosHome-" + new Date().toISOString().slice(0, 10) + ".lh-drafts";
+  const filename = "Galilee-" + new Date().toISOString().slice(0, 10) + ".lh-drafts";
   const [url, setUrl] = useState("");
   useEffect(() => {
     if (!data || restore) {

@@ -152,7 +152,7 @@ jobs:
           set -euo pipefail
           test "$(dpkg-deb -f release/*.deb Version)" = "$(node -p 'require("./package.json").version')"
           dpkg-deb -x release/*.deb "$RUNNER_TEMP/deb"
-          xvfb-run -a npm run smoke -- "$RUNNER_TEMP/deb/opt/LogosHome/LogosHome"
+          xvfb-run -a npm run smoke -- "$RUNNER_TEMP/deb/opt/加利利/LogosHome"
           image=$(realpath release/*.AppImage)
           (cd "$RUNNER_TEMP" && "$image" --appimage-extract >/dev/null)
           xvfb-run -a npm run smoke -- "$RUNNER_TEMP/squashfs-root/LogosHome"
@@ -233,6 +233,8 @@ jobs:
         working-directory: apps/native
         run: |
           npm run sync:android
+          grep -F '<string name="app_name">加利利</string>' android/app/src/main/res/values/strings.xml
+          cmp android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png ../mobile/assets/adaptive.png
           if [[ -n "$FCM_ANDROID_CONFIG" ]]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; fi
           chmod +x android/gradlew
           test -s android/app/src/main/assets/public/corpus/cuvs-v1.pack
@@ -349,6 +351,7 @@ jobs:
           npm run sync:ios
           test -s ios/App/App/public/corpus/cuvs-v1.pack
           plutil -lint ios/App/App/Info.plist
+          test "$(plutil -extract CFBundleDisplayName raw ios/App/App/Info.plist)" = "加利利"
       - name: Build iOS simulator app
         working-directory: apps/native/ios/App
         run: |
@@ -536,7 +539,7 @@ jobs:
           echo "请保留原应用。临时签名版本无法直接覆盖升级，卸载会删除本地资料。" >> notes.md
           if [[ "$HAS_PUSH" != true ]]; then echo "本版本未启用 Firebase 后台来电提醒。" >> notes.md; fi
           echo "$IDENTITY" >> notes.md
-          gh release create "$TAG" --target "$GITHUB_SHA" --title "LogosHome $TAG · Android" \
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "加利利 Galilee $TAG · Android" \
             --notes-file notes.md "$file" SHA256SUMS
 
   desktop-release:
@@ -573,7 +576,7 @@ jobs:
             files+=("$file")
           done
           sha256sum "${files[@]}" > SHA256SUMS
-          gh release create "$tag" --target "$GITHUB_SHA" --title "LogosHome $tag" \
+          gh release create "$tag" --target "$GITHUB_SHA" --title "加利利 Galilee $tag" \
             --notes-file ../docs/desktop-release.md "${files[@]}" SHA256SUMS
 
   release:
@@ -624,11 +627,11 @@ jobs:
         with:
           tag_name: ${{ needs.web-dist.outputs.release_tag }}
           target_commitish: ${{ github.sha }}
-          name: LogosHome ${{ needs.web-dist.outputs.release_tag }}
+          name: 加利利 Galilee ${{ needs.web-dist.outputs.release_tag }}
           draft: false
           body: |
             ${{ needs.mobile-android.outputs.identity }}
-            ### 圣言家 · 安装说明
+            ### 加利利 · 安装说明
 
             - Android 请下载 LogosHome-*-android.apk。旧版若使用了不同签名，无法直接覆盖安装。请先备份本机资料和密钥。
             - Windows 下载 setup.exe 安装，或使用 portable.exe。macOS 提供 Apple 芯片 DMG，Linux 提供 DEB 和 AppImage。

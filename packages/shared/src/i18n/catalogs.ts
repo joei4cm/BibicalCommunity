@@ -1,5 +1,5 @@
 export const zhCN: Record<string, string> = {
-  "app.name": "圣言家",
+  "app.name": "加利利",
   "app.tagline": "读经 · 灵修 · 家",
   "landing.headline": "静心读经，",
   "landing.support": "每天读一段经文，写下所思所感，和弟兄姊妹一起成长。",
@@ -8,7 +8,7 @@ export const zhCN: Record<string, string> = {
   "landing.second": "与主同行。",
   "landing.home": "首页",
   "landing.daily": "每日经文",
-  "landing.about": "认识圣言家",
+  "landing.about": "认识加利利",
   "landing.install": "下载与安装",
   "landing.installWeb": "安装网页应用",
   "landing.installAndroid": "Android 可在 Chrome 菜单中选择“安装应用”或“添加到主屏幕”。",
@@ -263,7 +263,7 @@ export const zhCN: Record<string, string> = {
   "me.shareTypingIndicators": "分享正在输入状态",
   "me.shareLastActive": "分享最近活跃",
   "me.appearance": "外观",
-  "me.gateWelcome": "登录圣言家，同步计划、家与笔记",
+  "me.gateWelcome": "登录加利利，同步计划、家与笔记",
   "plans.resetSteps": "重置步骤",
   "plans.nextStep": "下一步",
   "plans.stepDone": "今日步骤已完成",
@@ -1159,7 +1159,7 @@ export const zhCN: Record<string, string> = {
 };
 
 export const en: Record<string, string> = {
-  "app.name": "LogosHome",
+  "app.name": "Galilee",
   "app.tagline": "Scripture · Devotion · Home",
   "landing.headline": "Find stillness.",
   "landing.support": "Read a passage, keep a journal and grow in faith with your community.",
@@ -1168,7 +1168,7 @@ export const en: Record<string, string> = {
   "landing.second": "Walk with God.",
   "landing.home": "Home",
   "landing.daily": "Verse of the day",
-  "landing.about": "Explore LogosHome",
+  "landing.about": "Explore Galilee",
   "landing.install": "Download the app",
   "landing.installWeb": "Install web app",
   "landing.installAndroid": "On Android, open the Chrome menu and choose Install app or Add to Home screen.",
@@ -2320,7 +2320,7 @@ export const en: Record<string, string> = {
 };
 
 export const ja: Record<string, string> = {
-  "app.name": "ロゴスホーム",
+  "app.name": "ガリラヤ",
   "app.tagline": "聖書 · 黙想 · ホーム",
   "landing.headline": "静かに聖書を読み、",
   "landing.support": "みことばに耳を傾け、感じたことを書き留め、仲間と共に成長しましょう。",
@@ -2329,7 +2329,7 @@ export const ja: Record<string, string> = {
   "landing.second": "主と歩む。",
   "landing.home": "ホーム",
   "landing.daily": "今日の聖句",
-  "landing.about": "聖言家について",
+  "landing.about": "ガリラヤについて",
   "landing.install": "アプリをダウンロード",
   "landing.installWeb": "ウェブアプリをインストール",
   "landing.installAndroid": "Android は Chrome のメニューで「アプリをインストール」または「ホーム画面に追加」を選びます。",

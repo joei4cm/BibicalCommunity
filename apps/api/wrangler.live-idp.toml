@@ -41,7 +41,7 @@ new_sqlite_classes = ["ChatUpdatesDO"]
 crons = ["*/5 * * * *"]
 
 [vars]
-APP_NAME = "LogosHome"
+APP_NAME = "Galilee"
 ENVIRONMENT = "development-live-idp"
 ENDAO_SSO_ENABLED = "true"
 WEREAD_SSO_ENABLED = "true"

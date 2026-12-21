@@ -2,8 +2,8 @@
   "name": "logoshome-desktop",
   "version": "0.1.27",
   "private": true,
-  "description": "Electron shell packaging the LogosHome web build for Linux / macOS / Windows",
-  "author": "LogosHome <dev@logoshome.app>",
+  "description": "Electron shell packaging the Galilee web build for Linux / macOS / Windows",
+  "author": "Galilee <dev@logoshome.app>",
   "homepage": "https://github.com/joei4cm/BibicalCommunity",
   "main": "main.cjs",
   "scripts": {
@@ -18,9 +18,9 @@
   },
   "build": {
     "appId": "app.logoshome.desktop",
-    "productName": "LogosHome",
+    "productName": "加利利",
     "executableName": "LogosHome",
-    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "artifactName": "LogosHome-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "release"
     },
@@ -43,8 +43,8 @@
       ],
       "category": "Education",
       "executableName": "LogosHome",
-      "maintainer": "LogosHome <dev@logoshome.app>",
-      "vendor": "LogosHome",
+      "maintainer": "Galilee <dev@logoshome.app>",
+      "vendor": "Galilee",
       "syncDesktopName": true
     },
     "mac": {
@@ -69,11 +69,11 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "${productName}-${version}-win-${arch}-setup.${ext}"
+      "artifactName": "LogosHome-${version}-win-${arch}-setup.${ext}"
     },
     "icon": "../web/dist/icons/icon-512.png",
     "portable": {
-      "artifactName": "${productName}-${version}-win-${arch}-portable.${ext}"
+      "artifactName": "LogosHome-${version}-win-${arch}-portable.${ext}"
     },
     "publish": null
   },

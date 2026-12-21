@@ -8,7 +8,7 @@ function baseEnv(over: Partial<Env> = {}): Env {
     DB: {} as Env["DB"],
     MEDIA: {} as Env["MEDIA"],
     CALL_ROOM: {} as Env["CALL_ROOM"],
-    APP_NAME: "LogosHome",
+    APP_NAME: "Galilee",
     ENVIRONMENT: "test",
     ENDAO_SSO_ENABLED: "true",
     WEREAD_SSO_ENABLED: "true",

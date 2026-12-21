@@ -249,7 +249,7 @@ export function StudySheet(props: StudyProps) {
                   <aside className="study-question study-intro" data-testid="study-intro">
                     <strong>
                       <Icon name="leaf" />
-                      本章导读 · 圣言家
+                      本章导读 · 加利利
                     </strong>
                     <p>{prompt}</p>
                   </aside>

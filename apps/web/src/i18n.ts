@@ -22,5 +22,10 @@ void i18n.use(initReactI18next).init({
 
 export default i18n;
 
-document.documentElement.lang = i18n.language;
-i18n.on("languageChanged", lng => { document.documentElement.lang = lng; });
+function updateDocumentLanguage() {
+  document.documentElement.lang = i18n.language;
+  document.title = i18n.t("app.name") + " · " + i18n.t("app.tagline");
+}
+
+updateDocumentLanguage();
+i18n.on("languageChanged", updateDocumentLanguage);

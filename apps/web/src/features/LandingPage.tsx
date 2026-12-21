@@ -161,7 +161,7 @@ export function LandingPage() {
       <main>
         <section className="welcome-hero">
           <div className="welcome-width">
-            <div className="hero-kicker">LogosHome</div>
+            <div className="hero-kicker">Galilee</div>
             <h1>
               {t("landing.headline")}
               <br />

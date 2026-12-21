@@ -159,7 +159,7 @@ export async function sendCallPush(
     expires: String(expires),
   };
   if (native && target.callKeyHash) Object.assign(data, { systemCall: "1", video: String(video) });
-  const title = "LogosHome";
+  const title = "加利利";
   const body = "来电 · Incoming call";
   const ttl = Math.min(25, Math.floor((expires - Date.now()) / 1000));
   if (ttl <= 0) return;

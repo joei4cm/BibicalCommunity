@@ -22,7 +22,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     private(set) var token: String?
 
     private override init() {
-        let config = CXProviderConfiguration(localizedName: "LogosHome")
+        let config = CXProviderConfiguration(localizedName: "加利利")
         config.supportedHandleTypes = [.generic]
         config.maximumCallGroups = 1
         config.maximumCallsPerCallGroup = 1
@@ -100,8 +100,8 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         let data = payload.dictionaryPayload
         let id = UUID()
         let update = CXCallUpdate()
-        update.remoteHandle = CXHandle(type: .generic, value: "LogosHome")
-        update.localizedCallerName = data["video"] as? Bool == true ? "LogosHome · 视频来电（语音接听）" : "LogosHome"
+        update.remoteHandle = CXHandle(type: .generic, value: "加利利")
+        update.localizedCallerName = data["video"] as? Bool == true ? "加利利 · 视频来电（语音接听）" : "加利利"
         update.supportsHolding = false
         update.supportsGrouping = false
         update.supportsUngrouping = false

@@ -1,4 +1,4 @@
-# LogosHome
+# 加利利 · Galilee
 
 Bible community app (reader · plans · church home · E2EE chat). Monorepo: `apps/api` (Hono Worker), `apps/web`, `apps/mobile`, `packages/*`.
 

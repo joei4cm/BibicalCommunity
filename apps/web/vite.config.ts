@@ -92,8 +92,8 @@ export default defineConfig({
       includeManifestIcons: false, // Already covered by the glob patterns below.
       manifest: {
         id: "/",
-        name: "圣言家 LogosHome",
-        short_name: "圣言家",
+        name: "加利利",
+        short_name: "加利利",
         description: "读经 · 灵修 · 家 — 端到端加密的圣经与教会社区应用",
         theme_color: "#154e4a",
         background_color: "#f8f7f1",

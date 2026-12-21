@@ -99,6 +99,8 @@ const DEFAULT_PRIVACY: PrivacySettings = {
 
 export function MePage() {
   const { t, i18n } = useTranslation();
+  const platform = nativePlatform();
+  const desktop = (window as Window & { electronAPI?: { platform: string } }).electronAPI;
   const [searchParams, setSearchParams] = useSearchParams();
   const keysPanelRef = useRef<HTMLDivElement | null>(null);
   const [meSection, setMeSection] = useState<MeSection>("personal");
@@ -741,7 +743,7 @@ export function MePage() {
 
             <h3 style={{ marginTop: "1.1rem" }}>{t("me.notifications")}</h3>
             <p className="muted" style={{ marginTop: 0 }}>
-              {t(nativePlatform() ? "me.nativeCallHint" : "me.notifyHint")}
+              {t(platform ? "me.nativeCallHint" : "me.notifyHint")}
             </p>
             <label className="check-row">
               <input
@@ -788,12 +790,17 @@ export function MePage() {
                   <dt>{t("me.versionName")}</dt>
                   <dd>
                     <span className="me-version-brand-zh">{t("app.name")}</span>
-                    <span className="me-version-brand-en">LogosHome</span>
+                    {apiLocale() !== "en" && <span className="me-version-brand-en">Galilee</span>}
                   </dd>
                 </div>
                 <div>
                   <dt>{t("me.versionApp")}</dt>
-                  <dd>@logoshome/web</dd>
+                  <dd>
+                    {platform
+                      ? { android: "Android", ios: "iOS" }[platform]
+                      : ({ darwin: "macOS", win32: "Windows", linux: "Linux" }[desktop?.platform ?? ""] ??
+                        t("landing.webApp"))}
+                  </dd>
                 </div>
                 <div>
                   <dt>{t("me.versionBuild")}</dt>

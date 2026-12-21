@@ -67,7 +67,7 @@ public final class IncomingCallActivity extends Activity implements ServiceConne
                         new int[] {0xff206b66, 0xff102a35, 0xff081823}));
         TextView emblem = label("✦", 54);
         root.addView(emblem);
-        root.addView(label("LogosHome", 32));
+        root.addView(label("加利利", 32));
         status = label(video ? "视频来电 · 以语音接听" : "语音来电", 17);
         root.addView(status);
         root.addView(new Space(this), new LinearLayout.LayoutParams(1, 0, 1));

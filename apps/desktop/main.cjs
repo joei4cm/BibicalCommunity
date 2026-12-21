@@ -37,7 +37,7 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
     },
-    title: "圣言家 LogosHome",
+    title: "加利利",
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
