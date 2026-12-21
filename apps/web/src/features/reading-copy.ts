@@ -26,6 +26,7 @@ const labels = {
   theme: ["主题", "Themes", "テーマ"],
   quick: ["本节线索", "Explore this verse", "この節から"],
   texts: ["经文", "Verses", "聖句"],
+  ubs: ["原文释义", "UBS", "UBS"],
   lexicon: ["原文", "Words", "原語"],
   classics: ["经典", "Classics", "古典"],
   aquifer: ["中文资料", "Chinese", "中国語"],

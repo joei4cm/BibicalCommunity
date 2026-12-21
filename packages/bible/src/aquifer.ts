@@ -1,3 +1,4 @@
+import { studyLens, lensSources, lensCredit } from "./study-lens.js";
 import { BOOK_LIST } from "./books.js";
 import { bookNumberFromId } from "./study-tools.js";
 
@@ -6,6 +7,8 @@ export const aquiferKinds = {
   theme: "主题研读",
   profile: "人物与背景",
   dictionary: "圣经辞典",
+  key: lensSources.key[0],
+  translation: lensSources.translation[0],
 };
 export type AquiferItem = {
   kind: keyof typeof aquiferKinds;
@@ -26,7 +29,13 @@ export type AquiferNote = AquiferArticle & { start: number; end: number };
 export const aquiferCredit =
   "Aquifer Open Study Notes / Aquifer Open Bible Dictionary © 2026 Mission Mutual，改编自 Tyndale Open Study Notes / Tyndale Open Bible Dictionary © 2023 Tyndale House Publishers。加利利将繁体转为简体，整理段落与经文索引。原作与本资料改编均采用 CC BY-SA 4.0。中文条目未标明审校等级，请对照经文阅读。";
 export const aquiferLicense = "https://creativecommons.org/licenses/by-sa/4.0/";
+export function articleCredit(kind: AquiferItem["kind"] | "notes") {
+  return kind === "key" || kind === "translation"
+    ? lensSources[kind][1] + lensCredit
+    : aquiferCredit;
+}
 export function aquiferSource(kind: AquiferItem["kind"] | "notes") {
+  if (kind === "key" || kind === "translation") return lensSources[kind][2];
   const repos = {
     intro: "AquiferOpenStudyNotesBookIntros",
     theme: "AquiferOpenStudyNotesThemes",
@@ -42,14 +51,20 @@ export function aquiferReader(read: <T>(part: string, key: string) => Promise<T>
   let index: Promise<AquiferItem[]> | undefined;
   let current: { book: number; notes: Promise<AquiferNote[]> } | undefined;
   function catalog() {
-    index ??= read<AquiferItem[]>("index", "index").catch((error) => {
-      index = undefined;
-      throw error;
-    });
+    index ??= Promise.all([
+      read<AquiferItem[]>("index", "index"),
+      read<AquiferItem[]>("lens-terms", "terms"),
+    ])
+      .then((rows) => rows.flat())
+      .catch((error) => {
+        index = undefined;
+        throw error;
+      });
     return index;
   }
   return {
     catalog,
+    ...studyLens(read),
     article: (item: AquiferItem) => read<AquiferArticle>(item.part, item.id),
     async book(bookId: string) {
       const book = bookNumberFromId(bookId);
@@ -72,7 +87,12 @@ export function aquiferMatches(items: AquiferItem[], query: string) {
   const term = query.normalize("NFKC").trim().toLowerCase();
   if (!term) return [];
   const kind = Object.entries(aquiferKinds).find(([, label]) => label === term)?.[0];
-  if (kind) return items.filter((x) => x.kind === kind);
+  if (kind)
+    return items.filter(
+      (x) =>
+        x.kind === kind ||
+        (kind === "dictionary" && (x.kind === "key" || x.kind === "translation")),
+    );
   const exact: AquiferItem[] = [],
     other: AquiferItem[] = [];
   for (const item of items) {

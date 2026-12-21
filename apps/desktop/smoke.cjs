@@ -42,6 +42,26 @@ async function smoke() {
     await lastVerse.waitFor({ state: "attached" });
     await page.reload();
     await lastVerse.waitFor({ state: "attached" });
+    // Read the embedded Chinese resources with all HTTP(S) requests denied.
+    const id = (name) => page.getByTestId(name);
+    await page.locator('.verse-inline[data-verse="3"]').click();
+    await id("reader-dock-study").click();
+    await id("lens-note").click();
+    assert.match(await id("lens-note-0").innerText(), /万物/);
+    await id("lens-words").click();
+    await id("lens-open-g1109").click();
+    assert.match(await id("ubs-g1109").innerText(), /形成/);
+    await page.reload();
+    await id("reader-quick-search").click();
+    const query = id("reader-search-input");
+    await query.fill("恩典");
+    await id("aq-result-term-390731").click();
+    assert.match(await id("aq-body-term-390731").innerText(), /施恩/);
+    await id("lookup-back").click();
+    await query.fill("H430");
+    await id("ubs-result-h396").click();
+    assert.match(await id("ubs-h396").textContent(), /天地的创造者/);
+    await id("lookup-close").click();
     await page.locator('a[href="/app/login"]').click();
     await page.getByTestId("login-page").waitFor();
     await page.reload();

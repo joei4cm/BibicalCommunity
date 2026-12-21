@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import {
   aquiferKinds,
-  aquiferCredit,
+  articleCredit,
   aquiferLicense,
   aquiferSource,
   aquiferNotes,
@@ -50,7 +50,7 @@ function Credit({ kind }: { kind: AquiferItem["kind"] | "notes" }) {
       />
       {show && (
         <Text style={s.muted} selectable>
-          {aquiferCredit}
+          {articleCredit(kind)}
           {"\n"}
           {aquiferSource(kind)}
           {"\n"}

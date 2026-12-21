@@ -4,7 +4,7 @@ import {
   aquiferNotes,
   aquiferKinds,
   aquiferLicense,
-  aquiferCredit,
+  articleCredit,
   aquiferSource,
   aquiferPassage,
   type AquiferItem,
@@ -35,7 +35,7 @@ function Attribution({ kind }: { kind: AquiferItem["kind"] | "notes" }) {
   return (
     <details className="aq-credit">
       <summary>来源与授权 · Aquifer · CC BY-SA 4.0</summary>
-      <small>{aquiferCredit}</small>
+      <small>{articleCredit(kind)}</small>
       <div className="desk-chips">
         <a href={aquiferSource(kind)} target="_blank" rel="noopener noreferrer">
           资料原库 ↗

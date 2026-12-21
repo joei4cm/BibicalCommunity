@@ -40,4 +40,5 @@ export * from "./study-paths.js";
 export * from "./study-notes-zh.js";
 export * from "./study-citations.js";
 export * from "./aquifer.js";
+export * from "./study-lens.js";
 export * from "./classics/index.js";

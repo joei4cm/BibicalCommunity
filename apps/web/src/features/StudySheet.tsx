@@ -29,6 +29,7 @@ import {
 } from "@logoshome/bible";
 import { Icon, IconSearch, IconChevronLeft, IconChevronRight } from "../components/icons";
 import { RefList, TrayButton } from "./StudyCompare";
+import { VerseLens } from "./StudyLens";
 import { VerseNotes } from "./Aquifer";
 import { StudyLookup, type StudySelection } from "./StudyLookup";
 import { offlineReferences, passage, readingLabel } from "../lib/reading";
@@ -311,6 +312,18 @@ export function StudySheet(props: StudyProps) {
               )}
               {lang === "zh" && (
                 <VerseNotes key={reference} loc={location} end={verses[index]?.verseEnd} />
+              )}
+              {lang === "zh" && (
+                <VerseLens
+                  key={"lens-" + reference}
+                  loc={location}
+                  end={verses[index]?.verseEnd}
+                  open={(selection) => {
+                    setLookup({ ...selection, verse });
+                    positions.current.dict = 0;
+                    changeTab("dict");
+                  }}
+                />
               )}
               {classics.length > 0 && (
                 <div className="path-clues">
