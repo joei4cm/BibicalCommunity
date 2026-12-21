@@ -43,7 +43,7 @@ try {
   assert.equal(data.readUInt32LE(0), 0x04034b50);
   const digest = createHash("sha256").update(data).digest("hex");
   assert.equal(expected, digest + "  " + file);
-  console.log("Verified public Android download and SHA256SUMS", file, data.length, digest);
+  console.log("::notice::Verified public Android download and SHA256SUMS", file, data.length, digest);
 } finally {
   await browser.close();
 }

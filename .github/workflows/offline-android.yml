@@ -22,7 +22,6 @@ permissions:
 
 jobs:
   verify:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -51,6 +50,11 @@ jobs:
           cd apps/native/release
           echo "$DIGEST  $file" > SHA256SUMS
           sha256sum -c SHA256SUMS
+      - name: Ensure Android Build Tools 35.0.0 are installed
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
+          fi
       - name: Check installed identity, production certificate and offline content
         id: check
         working-directory: apps/native
@@ -73,6 +77,8 @@ jobs:
           retention-days: 1
 
   publish:
+    # Branch runs only exercise the exact APK. Release writes require main.
+    if: github.ref == 'refs/heads/main'
     needs: verify
     runs-on: ubuntu-latest
     permissions:
