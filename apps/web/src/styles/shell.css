@@ -433,3 +433,25 @@
     sans-serif;
   cursor: pointer;
 }
+
+.install-file strong span {
+  font-size: 0.77rem;
+  font-weight: 450;
+  color: var(--lh-ink-muted);
+}
+.android-offer:not(:empty) {
+  margin: 0 0 1rem;
+}
+.android-offer .btn {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 50px;
+}
+.android-offer small {
+  display: block;
+  text-align: center;
+  margin-top: 0.35rem;
+}

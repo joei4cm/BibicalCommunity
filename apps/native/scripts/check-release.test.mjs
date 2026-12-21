@@ -20,6 +20,7 @@ test("Android release requires signing, Firebase and an exact version", () => {
     HAS_ANDROID_KEYSTORE_BASE64: "true",
     HAS_ANDROID_STORE_PASSWORD: "true",
     HAS_ANDROID_KEY_ALIAS: "true",
+    HAS_ANDROID_CERT_SHA256: "true",
     HAS_FCM_ANDROID_CONFIG: "true",
   };
   assert.deepEqual(config(env).errors, []);
@@ -44,4 +45,27 @@ test("iOS signing alone never needs upload credentials and cannot publish", () =
     /ASC_PRIVATE_KEY/,
   );
   assert.match(config({ ...sign, UPLOAD_IOS: "true" }).errors.join(), /separately/);
+});
+
+test("standalone Android publishing checks the pinned key, branch, tag and push policy", () => {
+  const env = {
+    ANDROID_ONLY: "true",
+    RELEASE_TAG: "v0.1.27",
+    HAS_ANDROID_KEYSTORE_BASE64: "true",
+    HAS_ANDROID_STORE_PASSWORD: "true",
+    HAS_ANDROID_KEY_ALIAS: "true",
+    HAS_ANDROID_CERT_SHA256: "true",
+  };
+  assert.deepEqual(config(env).errors, []);
+  assert.match(config({ ...env, REQUIRE_CALL_PUSH: "true" }).errors.join(), /FCM_ANDROID_CONFIG/);
+  for (const entry of [
+    { HAS_ANDROID_CERT_SHA256: "false" },
+    { HAS_ANDROID_KEYSTORE_BASE64: "false" },
+    { GITHUB_REF: "refs/heads/topic" },
+    { RELEASE_TAG: "v0.1.28" },
+    { DESKTOP_ONLY: "true" },
+    { FULL_RELEASE: "true" },
+    { VERIFY_IOS: "true" },
+  ])
+    assert.ok(config({ ...env, ...entry }).errors.length);
 });

@@ -61,7 +61,7 @@ try {
           size: 100,
           browser_download_url: path + "LogosHome-1.0.0-" + suffix,
         }));
-        return route.fulfill({ json: { tag_name: "v1.0.0", assets } });
+        return route.fulfill({ json: [{ tag_name: "v1.0.0", assets }] });
       });
       await p.goto(url);
       const install = p.locator(".install-links");
@@ -136,12 +136,27 @@ try {
       assert.equal(await id("install-open").count(), 0);
       if (platform === "android") {
         await p.route("https://api.github.com/**", (route) =>
-          route.fulfill({ json: { tag_name: "v2.0.0", assets: [] } }),
+          route.fulfill({ json: [{ tag_name: "v2.0.0", assets: [] }] }),
         );
         await id("me-apk-check").click();
         await id("me-apk-missing").waitFor();
         assert.equal(await id("me-apk-latest").count(), 0);
         assert.equal(await id("me-apk-available").count(), 0);
+        let signer = "b".repeat(64);
+        const name = "LogosHome-1.1.0-android.apk";
+        const href = "https://github.com/joei4cm/BibicalCommunity/releases/download/v1.1.0/" + name;
+        await p.route("https://api.github.com/**", route => route.fulfill({ json: [
+          { tag_name:"v2.0.0", assets:[] },
+          { tag_name:"v1.1.0", body:"<!-- logoshome-android:13:" + signer + " -->",
+            assets:[{name, size:1234, browser_download_url:href}] },
+        ] }));
+        await id("me-apk-check").click();
+        await id("me-apk-incompatible").waitFor();
+        assert.equal(await id("me-apk-available").count(), 0);
+        signer = "a".repeat(64);
+        await id("me-apk-check").click();
+        await id("me-apk-available").waitFor();
+        assert.equal(await id("me-apk-available").locator("a").first().getAttribute("href"), href);
       }
       const status = id("call-alert-status");
       await status.filter({ hasText: /not enabled|尚未开启/ }).waitFor();

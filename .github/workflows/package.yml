@@ -18,12 +18,16 @@ on:
         description: "Publish a GitHub Release with APK / desktop / iOS sim / web-dist"
         type: boolean
         default: false
+      publish_android:
+        description: "Publish a signed Android APK only (main and exact release_tag, disclose missing Firebase)"
+        type: boolean
+        default: false
       publish_desktop:
         description: "Publish desktop installers only, with mobile web installation instructions (requires release_tag)"
         type: boolean
         default: false
       release_tag:
-        description: "Match package.json, e.g. v0.1.27. Required for desktop only."
+        description: "Match package.json, e.g. v0.1.27. Required for desktop-only or Android-only releases."
         type: string
         required: false
         default: ""
@@ -68,6 +72,9 @@ jobs:
           cache: pnpm
       - id: version
         env:
+          ANDROID_ONLY: ${{ inputs.publish_android }}
+          REQUIRE_CALL_PUSH: ${{ vars.REQUIRE_CALL_PUSH }}
+          HAS_ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 != '' }}
           DESKTOP_ONLY: ${{ inputs.publish_desktop }}
           FULL_RELEASE: ${{ inputs.create_release }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -192,6 +199,9 @@ jobs:
 
   mobile-android:
     needs: web-dist
+    outputs:
+      identity: ${{ steps.sign.outputs.identity }}
+      push: ${{ steps.push.outputs.enabled }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -216,12 +226,14 @@ jobs:
           javac -d "$RUNNER_TEMP" bridges/CallNotice.java tests/CallNoticeTest.java
           java -ea -cp "$RUNNER_TEMP" app.logoshome.shell.CallNoticeTest
       - name: Generate Android project and verify shell
+        id: push
         env:
           FCM_ANDROID_CONFIG: ${{ github.event_name != 'pull_request' && secrets.FCM_ANDROID_CONFIG || '' }}
           REQUIRE_CALL_PUSH: ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.create_release) && 'true' || (github.event_name != 'pull_request' && vars.REQUIRE_CALL_PUSH) || 'false' }}
         working-directory: apps/native
         run: |
           npm run sync:android
+          if [[ -n "$FCM_ANDROID_CONFIG" ]]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; fi
           chmod +x android/gradlew
           test -s android/app/src/main/assets/public/corpus/cuvs-v1.pack
       # Same source, lower versionCode. Only disposable PR keys may sign this fixture.
@@ -244,20 +256,24 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Sign and verify release APK
+        id: sign
         working-directory: apps/native
         env:
-          REQUIRE_RELEASE_KEY: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.create_release }}
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+          REQUIRE_RELEASE_KEY: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.create_release || inputs.publish_android }}
           REQUIRE_CALL_PUSH: ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.create_release) && 'true' || (github.event_name != 'pull_request' && vars.REQUIRE_CALL_PUSH) || 'false' }}
-          ANDROID_KEYSTORE_BASE64: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
-          ANDROID_KEY_ALIAS: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && secrets.ANDROID_KEY_ALIAS || '' }}
-          ANDROID_STORE_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && secrets.ANDROID_STORE_PASSWORD || '' }}
-          ANDROID_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && secrets.ANDROID_KEY_PASSWORD || '' }}
+          ANDROID_KEYSTORE_BASE64: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (inputs.create_release || inputs.publish_android))) && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEY_ALIAS: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (inputs.create_release || inputs.publish_android))) && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_STORE_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (inputs.create_release || inputs.publish_android))) && secrets.ANDROID_STORE_PASSWORD || '' }}
+          ANDROID_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (inputs.create_release || inputs.publish_android))) && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: bash scripts/sign-apk.sh
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request' && github.run_number > 1
         with:
           name: android-upgrade-fixture
-          path: ${{ runner.temp }}/baseline.apk
+          path: |
+            ${{ runner.temp }}/baseline.apk
+            ${{ runner.temp }}/test.apk
           if-no-files-found: error
           retention-days: 1
       - uses: actions/upload-artifact@v4
@@ -477,6 +493,38 @@ jobs:
         run: eas build --platform ios --profile testflight --non-interactive --no-wait
         continue-on-error: true
 
+  android-release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_android
+    needs: [web-dist, mobile-android, android-install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: installers
+      - name: Publish signed APK and checksum
+        working-directory: installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.web-dist.outputs.release_tag }}
+          IDENTITY: ${{ needs.mobile-android.outputs.identity }}
+          HAS_PUSH: ${{ needs.mobile-android.outputs.push }}
+        run: |
+          set -euo pipefail
+          file="LogosHome-${TAG#v}-android.apk"
+          test -s "$file" && test -n "$IDENTITY" || exit 1
+          sha256sum "$file" > SHA256SUMS
+          echo "Android · [下载 APK](https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$file)" > notes.md
+          echo >> notes.md
+          echo "请保留原应用。临时签名版本无法直接覆盖升级，卸载会删除本地资料。" >> notes.md
+          if [[ "$HAS_PUSH" != true ]]; then echo "本版本未启用 Firebase 后台来电提醒。" >> notes.md; fi
+          echo "$IDENTITY" >> notes.md
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "LogosHome $TAG · Android" \
+            --notes-file notes.md "$file" SHA256SUMS
+
   desktop-release:
     if: github.event_name == 'workflow_dispatch' && inputs.publish_desktop && !inputs.create_release
     needs: [web-dist, desktop, android-install, mobile-ios]
@@ -523,6 +571,7 @@ jobs:
       - web-dist
       - desktop
       - android-install
+      - mobile-android
       - mobile-ios
     runs-on: ubuntu-latest
     permissions:
@@ -564,6 +613,7 @@ jobs:
           name: LogosHome ${{ needs.web-dist.outputs.release_tag }}
           draft: false
           body: |
+            ${{ needs.mobile-android.outputs.identity }}
             ### 圣言家 · 安装说明
 
             - Android 请下载 LogosHome-*-android.apk。旧版若使用了不同签名，无法直接覆盖安装。请先备份本机资料和密钥。

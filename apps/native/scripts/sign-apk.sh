@@ -15,6 +15,7 @@ if [[ -n "${ANDROID_KEYSTORE_BASE64:-}${ANDROID_KEY_ALIAS:-}${ANDROID_STORE_PASS
   : "${ANDROID_KEYSTORE_BASE64:?}" "${ANDROID_KEY_ALIAS:?}" "${ANDROID_STORE_PASSWORD:?}"
   export ANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_STORE_PASSWORD}"
   printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$tmp/key.p12"
+  : "${ANDROID_CERT_SHA256:?Pin the public SHA-256 signer fingerprint before signing}"
   echo "Using configured Android signing key"
 else
   if [[ ${REQUIRE_RELEASE_KEY:-false} == true ]]; then
@@ -39,6 +40,8 @@ sign_apk() {
 }
 if [[ ${GITHUB_EVENT_NAME:-} == pull_request && ${NATIVE_BUILD_NUMBER:-1} -gt 1 ]]; then
   test -z "${ANDROID_KEYSTORE_BASE64:-}"
+  bash scripts/build-upgrade-test.sh "$tools"
+  sign_apk "$RUNNER_TEMP/upgrade-test/test.apk" "$RUNNER_TEMP/test.apk"
   sign_apk "$RUNNER_TEMP/baseline-unsigned.apk" "$RUNNER_TEMP/baseline.apk"
   baseline=$("$tools/aapt" dump badging "$RUNNER_TEMP/baseline.apk")
   grep -F "versionCode='1'" <<< "$baseline"
@@ -59,3 +62,16 @@ if [[ -n ${NATIVE_BUILD_NUMBER:-} ]]; then
 fi
 grep -F "versionName='$version'" <<< "$metadata"
 if grep -q 'application-debuggable' <<< "$metadata"; then exit 1; fi
+
+if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+  : "${NATIVE_BUILD_NUMBER:?}"
+  fingerprint=$("$tools/apksigner" verify --print-certs "$dest" |
+    sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+  if ! [[ "$fingerprint" =~ ^[a-f0-9]{64}$ && "$fingerprint" == "${ANDROID_CERT_SHA256,,}" ]]; then
+    echo "::error::APK signer does not match ANDROID_CERT_SHA256"
+    exit 1
+  fi
+  marker="<!-- logoshome-android:$NATIVE_BUILD_NUMBER:$fingerprint -->"
+  echo "$marker"
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "identity=$marker" >> "$GITHUB_OUTPUT"; fi
+fi
