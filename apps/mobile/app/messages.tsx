@@ -1,3 +1,5 @@
+import { useMessageTools } from "../src/MessageTools";
+import { canPublish,type MessageActivity } from "@logoshome/shared";
 import { JoinGroup, GroupTools, useMobileBoard } from "../src/GroupBoard";
 import InCallManager from "react-native-incall-manager";
 import { toggleCallPush } from "../src/call-alerts";
@@ -40,6 +42,7 @@ type Conversation = {
   id: string;
   kind: string;
   title: string | null;
+  channelRevision?: string;
   group?: GroupInfo;
   peers?: { userId: string; nickname?: string | null; uid?: string | null }[];
   disappearingTtlSec: number | null;
@@ -51,7 +54,7 @@ type Conversation = {
 
 type Friend = { id: string; uid: string; nickname?: string | null };
 
-type ChatMessage = {
+type ChatMessage = MessageActivity & {
   id: string;
   senderDeviceId?: string;
   senderUserId?: string | null;
@@ -208,7 +211,7 @@ export default function MessagesScreen() {
   const muted = mutedUntil > Date.now();
   const alone = selected?.group?.members.length === 1;
   const isChannel = selected?.kind === "channel";
-  const readOnly = isChannel && selected.membership.role !== "owner";
+  const readOnly = isChannel && !canPublish(selected.membership.role);
   const { store: composer, snapshot: draft } = useChatDraft(
     getApiBase(), selfUserId, readOnly ? null : selected?.id ?? null,
   );
@@ -293,12 +296,26 @@ export default function MessagesScreen() {
       if (activeId.current === selectedId) Alert.alert(t(locale, "chat.replyMissing"));
     }
   }
+  const changes = useRef<number | undefined>(undefined);
+  const request = useRef(0);
+  const channelRevision = useRef(selected?.channelRevision);
+  channelRevision.current = selected?.channelRevision;
+  const tools = useMessageTools({
+    locale,selected,threads:conversations,self:selfUserId,messages,plaintexts,muted,refresh,
+    reload: async id => { await loadMessages(id,"incremental"); },open:setSelectedId
+  });
   const loadMessages = useCallback(
     async (conversationId: string, mode: "full" | "incremental" = "full") => {
+      const seq = ++request.current;
+      const prior = new Map(messagesRef.current.map(m=>[m.id,m]));
       const known = mode === "incremental" ? messagesRef.current : [];
       const after = known.length > 0 ? known.reduce((max, m) => Math.max(max, m.createdAt), 0) : 0;
-      const qs = after > 0 ? `?after=${after}&limit=100` : mode === "full" ? "?limit=50" : "?limit=100";
+      let qs = after > 0 ? `?after=${after}&limit=100` : mode === "full" ? "?limit=50" : "?limit=100";
+      if (changes.current != null && after) qs+="&sinceChange="+changes.current;
       const res = await api<{
+        updates?:ChatMessage[];
+        messageRevision?:number;
+        channelRevision?:string;
         boardRevision?: string;
         groupRevision?: string;
         messages: ChatMessage[];
@@ -311,7 +328,10 @@ export default function MessagesScreen() {
         }
         throw e;
       });
-      if (activeId.current !== conversationId) return;
+      if (activeId.current !== conversationId || seq!==request.current) return;
+      changes.current=res.messageRevision;
+      if (res.channelRevision!==undefined && res.channelRevision!==channelRevision.current)
+        void refresh().catch(()=>{});
       if (res.boardRevision !== undefined)
         board.signalChange(conversationId + ":" + res.boardRevision + ":" + res.groupRevision);
       if (res.groupRevision !== undefined && res.groupRevision !== groupRevision.current)
@@ -327,16 +347,18 @@ export default function MessagesScreen() {
       const incoming = res.messages.filter((m) => m.expiresAt == null || m.expiresAt > now);
       const knownIds = new Set(known.map((m) => m.id));
       const fresh = after > 0 ? incoming.filter((m) => !knownIds.has(m.id)) : incoming;
-      if (after > 0 && fresh.length === 0) return;
+      const updates=new Map((res.updates??[]).filter(m=>knownIds.has(m.id)).map(m=>[m.id,m]));
+      if (after > 0 && !fresh.length && !updates.size && known.every(m=>m.expiresAt==null||m.expiresAt>now)) return;
       const live =
         after > 0
-          ? [...known.filter((m) => m.expiresAt == null || m.expiresAt > now), ...fresh].sort(
+          ? [...known.map(m=>updates.get(m.id)??m).filter((m) => m.expiresAt == null || m.expiresAt > now), ...fresh].sort(
               (a, b) => a.createdAt - b.createdAt,
             )
           : incoming;
       messagesRef.current = live;
       setMessages(live);
-      const toDecode = after > 0 ? fresh : live;
+      const toDecode = after > 0 ? [...fresh,...Array.from(updates.values()).filter(m=>
+        m.recalledAt || m.editedAt!==prior.get(m.id)?.editedAt)] : live;
       const decoded: Record<string, string> = {};
       const CONCURRENCY = 8;
       for (let i = 0; i < toDecode.length; i += CONCURRENCY) {
@@ -344,6 +366,8 @@ export default function MessagesScreen() {
         const parts = await Promise.all(
           chunk.map(async (m) => {
             try {
+              const remembered=tools.remembered(m);
+              if(remembered!=null)return [m.id,remembered] as const;
               if (isGroupFanoutHeader(m.ratchetHeader) && selfUserId) {
                 return [
                   m.id,
@@ -368,7 +392,7 @@ export default function MessagesScreen() {
             }
           }),
         );
-        if (activeId.current !== conversationId) return;
+        if (activeId.current !== conversationId || seq!==request.current) return;
         for (const [id, text] of parts) decoded[id] = text;
         if (i + CONCURRENCY < toDecode.length) {
           setPlaintexts((prev) => ({ ...prev, ...Object.fromEntries(parts) }));
@@ -376,7 +400,8 @@ export default function MessagesScreen() {
       }
       setPlaintexts((prev) => {
         for (const [id, text] of Object.entries(decoded)) {
-          if (text === "[ciphertext]" && prev[id]) decoded[id] = prev[id]!;
+          if (text === "[ciphertext]" && prev[id] &&
+            (prior.get(id)?.editedAt??0)===(live.find(m=>m.id===id)?.editedAt??0)) decoded[id] = prev[id]!;
         }
         return after > 0 ? { ...prev, ...decoded } : decoded;
       });
@@ -408,6 +433,7 @@ export default function MessagesScreen() {
   }, [refresh]);
 
   useEffect(() => {
+    changes.current=undefined;
     messagesRef.current = [];
     setMessages([]);
     setPlaintexts({});
@@ -563,7 +589,7 @@ export default function MessagesScreen() {
 
       if (isChannel && !attempt?.pending) {
         const audience = await api<{ peerUserIds: string[] }>("/v1/chat/channels/" + conversationId);
-        peers = audience.peerUserIds;
+        peers = audience.peerUserIds??[];
         if (!peers.length || !selfUserId) throw new Error("channel_empty");
       }
       if (attempt?.pending) {
@@ -607,7 +633,7 @@ export default function MessagesScreen() {
       setPlaintexts((p) => ({ ...p, [tempId]: text }));
       painted = true;
 
-      const res = await api<{ id: string }>(`/v1/chat/conversations/${conversationId}/messages`, {
+      const res = await api<{ id: string; createdAt:number }>(`/v1/chat/conversations/${conversationId}/messages`, {
         method: "POST",
         body: JSON.stringify({ requestId, ratchetHeader, ciphertext, contentType: "msg", expiresAt }),
       });
@@ -616,7 +642,7 @@ export default function MessagesScreen() {
       setMessages((prev) => {
         const rest = prev.filter((m) => m.id !== tempId && m.id !== res.id);
         const base = prev.find((m) => m.id === tempId) ?? optimistic;
-        const next = [...rest, { ...base, id: res.id, ratchetHeader, ciphertext }].sort(
+        const next = [...rest, { ...base, id: res.id, createdAt:res.createdAt, ratchetHeader, ciphertext }].sort(
           (a, b) => a.createdAt - b.createdAt,
         );
         messagesRef.current = next;
@@ -636,7 +662,7 @@ export default function MessagesScreen() {
       void loadMessages(conversationId, "incremental").catch(() => {});
       return true;
     } catch (e) {
-      const changed = e instanceof Error && (e.message === "group_changed" || e.message === "group_muted");
+      const changed = e instanceof Error && (["group_changed","group_muted","channel_changed"].includes(e.message)||(isChannel&&e.message==="forbidden"));
       if (changed && requestId) await composer?.rejectAudience(requestId);
       if (activeId.current !== conversationId) return false;
       if (changed) {
@@ -1245,7 +1271,18 @@ export default function MessagesScreen() {
             </Pressable>
           </View>
           {callNote && <Text style={styles.muted}>{callNote}</Text>}
-          {isChannel && !readOnly && <Pressable style={styles.btnGhost}
+          {tools.dialog}
+          {isChannel && selected.membership.role!=="owner" && (
+            <Pressable style={styles.btnGhost} onPress={() => Alert.alert(t(locale, "channel.leave"), t(locale, "channel.confirm"), [
+              { text: t(locale, "landing.close"), style: "cancel" },
+              { text: t(locale, "channel.leave"), style: "destructive", onPress: () => void subscription(selectedId, false) },
+            ])}><Text style={styles.btnGhostText}>{t(locale, "channel.leave")}</Text></Pressable>
+          )}
+          {isChannel && selected.membership.role==="owner" && !!selected.subscriberCount &&
+            <Pressable style={styles.btnGhost} onPress={()=>tools.manage()}>
+              <Text style={styles.btnGhostText}>{t(locale,"msg.team")}</Text>
+            </Pressable>}
+          {isChannel && selected.membership.role==="owner" && <Pressable style={styles.btnGhost}
             onPress={() => void Share.share({ message: selectedId }).catch(() => Alert.alert(t(locale, "channel.failed")))}>
             <Text style={styles.btnGhostText}>{t(locale, "channel.invite")}</Text>
           </Pressable>}
@@ -1272,7 +1309,9 @@ export default function MessagesScreen() {
           {busy && <ActivityIndicator color="#0f6b5c" />}
           {messages.length === 0 && <Text style={styles.muted}>{t(locale, isChannel ? "channel.noPosts" : "chat.noMessages")}</Text>}
           {messages.map((m) => {
+            if(m.recalledAt)return <Text key={m.id} style={styles.muted}>{t(locale,"msg.recalled")}</Text>;
             const payload = parseChatPayload(plaintexts[m.id]);
+            const unlocked = !m.id.startsWith("temp_") && !!payload && payload.kind!=="call" && plaintexts[m.id]!=="[ciphertext]";
             const mine = Boolean(
               (selfUserId && m.senderUserId && m.senderUserId === selfUserId) ||
                 (selfDeviceId && m.senderDeviceId && m.senderDeviceId === selfDeviceId),
@@ -1280,9 +1319,11 @@ export default function MessagesScreen() {
             const isRead =
               mine && messageReceiptState(m.createdAt, selected?.peerLastReadAt) === "read";
             return (
-              <View key={m.id} onLayout={e => {
+              <Pressable key={m.id} onLongPress={unlocked?()=>tools.openActions(m):undefined}
+                onPress={tools.many&&unlocked?()=>tools.openActions(m):undefined} onLayout={e => {
                 if (m.id === board.data?.pin?.id) pinOffset.current = {id: m.id, y: e.nativeEvent.layout.y};
               }} style={[styles.bubble, mine ? styles.bubbleMine : styles.bubblePeer,
+                tools.ids.has(m.id) && {borderColor:"#287560",borderWidth:2},
                 m.id === board.data?.pin?.id && { borderColor: "#368773", borderWidth: 2 }]}>
                 {payload?.kind === "media" && payload.voice ? (
                   <PlayVoice
@@ -1305,7 +1346,14 @@ export default function MessagesScreen() {
                   </Text>
                 )}
                 <View style={styles.metaRow}>
+                  {unlocked && !tools.many && <Pressable accessibilityLabel={t(locale,"chat.actions")} hitSlop={8}
+                    onPress={()=>tools.openActions(m)}><Text style={styles.btnGhostText}>•••</Text></Pressable>}
+                  {m.reactions?.map(r=><Pressable key={r.emoji} disabled={muted||tools.many} onPress={()=>tools.react(m,r.emoji)}>
+                    <Text style={r.mine?styles.btnGhostText:styles.muted}>{r.emoji} {r.count}</Text></Pressable>)}
+                </View>
+                <View style={styles.metaRow}>
                   <Text style={styles.muted}>
+                    {m.editedAt?t(locale,"msg.edited")+" · ":""}
                     {new Date(m.createdAt).toLocaleString()}
                     {m.expiresAt ? ` · exp ${new Date(m.expiresAt).toLocaleString()}` : ""}
                   </Text>
@@ -1325,17 +1373,13 @@ export default function MessagesScreen() {
                     </Text>
                   ) : null}
                 </View>
-              </View>
+              </Pressable>
             );
           })}
-          {muted ? <Text style={styles.muted}>
+          {tools.many ? tools.bulk : muted ? <Text style={styles.muted}>
             {t(locale, "group.until")} {new Date(mutedUntil).toLocaleString(locale)}
           </Text> : alone ? <Text style={styles.muted}>{t(locale, "group.empty")}</Text> : readOnly ? <>
             <Text style={styles.muted}>{t(locale, "channel.reading")}</Text>
-            <Pressable style={styles.btnGhost} onPress={() => Alert.alert(t(locale, "channel.leave"), t(locale, "channel.confirm"), [
-              { text: t(locale, "landing.close"), style: "cancel" },
-              { text: t(locale, "channel.leave"), style: "destructive", onPress: () => void subscription(selectedId, false) },
-            ])}><Text style={styles.btnGhostText}>{t(locale, "channel.leave")}</Text></Pressable>
           </> : isChannel && !selected.subscriberCount && !draft.pending ? (
             <Text style={styles.muted}>{t(locale, "channel.waiting")}</Text>
           ) : <>

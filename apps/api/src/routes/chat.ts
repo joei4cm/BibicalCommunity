@@ -1,3 +1,5 @@
+import { actionRoutes, reactionsFor } from "./message-actions";
+import { canPublish } from "@logoshome/shared";
 import { boardRoutes } from "./group-board";
 import { groupRoutes, matchesGroupAudience } from "./group-members";
 import { Hono } from "hono";
@@ -19,6 +21,7 @@ chatRoutes.use("*", requireAuth);
 chatRoutes.route("/", boardRoutes);
 chatRoutes.route("/channels", channelRoutes);
 chatRoutes.route("/conversations", groupRoutes);
+chatRoutes.route("/conversations", actionRoutes);
 
 type MemberRow = { userId: string; lastReadAt: number | null };
 
@@ -256,7 +259,7 @@ chatRoutes.get("/conversations", async (c) => {
     const m = membershipByConvo.get(convo.id);
     if (!m) continue;
     const all = membersByConvo.get(convo.id) ?? [];
-    const members = m.role === "subscriber"
+    const members = convo.kind === "channel" && m.role !== "owner"
       ? all.filter((row) => row.userId === userId || row.role === "owner")
       : all;
     const peerUserIds = members.map((row) => row.userId).filter((id) => id !== userId);
@@ -279,6 +282,7 @@ chatRoutes.get("/conversations", async (c) => {
         .filter((p): p is { userId: string; uid: string; nickname: string | null } => Boolean(p)),
       unreadCount: unreadByConvo.get(convo.id) ?? 0,
       lastMessageAt: Math.max(m.joinedAt, lastAtByConvo.get(convo.id) ?? convo.createdAt),
+      channelRevision: convo.kind === "channel" ? convo.groupRevision : undefined,
       subscriberCount: convo.kind === "channel" ? all.length - 1 : undefined,
       peerLastReadAt: convo.kind === "channel" ? null : peerLastReadFast(members),
       membership: {
@@ -442,7 +446,7 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
       .limit(1)
   )[0];
   if (convo?.kind === "channel") {
-    if (member.role !== "owner" || convo.createdBy !== c.get("userId"))
+    if (!canPublish(member.role))
       return c.json({ error: "forbidden" }, 403);
     if (body.ratchetHeader !== "group-fanout:v1" || body.contentType !== "msg")
       return c.json({ error: "invalid_channel_post" }, 400);
@@ -475,12 +479,13 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
   const createdAt = Date.now();
   let rejection = "group_changed";
   const insert = async () => {
-    if (convo?.kind === "group") {
+    if (convo?.kind === "group" || convo?.kind === "channel") {
+      if(convo.kind==="channel")rejection="channel_changed";
       const roster = await db.select().from(schema.conversationMembers)
         .where(eq(schema.conversationMembers.conversationId, conversationId));
       const sender = roster.find(row => row.id === member.id);
       const peers = roster.filter(row => row.id !== member.id).map(row => row.userId);
-      if (!sender) return 0;
+      if (!sender || (convo.kind==="channel" && !canPublish(sender.role))) return 0;
       if ((sender.mutedUntil ?? 0) > createdAt) {
         rejection = "group_muted";
         return 0;
@@ -491,9 +496,9 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
       // A conflicting membership change cannot race a stale recipient list into D1.
       const result = await c.env.DB.prepare(`INSERT INTO messages
         (id,conversation_id,sender_device_id,ratchet_header,ciphertext,content_type,created_at,expires_at)
-        SELECT ?,?,?,?,?,?,?,? FROM conversations WHERE id=? AND kind='group' AND group_revision=?
+        SELECT ?,?,?,?,?,?,?,? FROM conversations WHERE id=? AND kind=? AND group_revision=?
         ON CONFLICT(id) DO NOTHING`).bind(id, conversationId, c.get("deviceId"), body.ratchetHeader,
-          body.ciphertext, body.contentType, createdAt, expiresAt ?? null, conversationId, convo.groupRevision).run();
+          body.ciphertext, body.contentType, createdAt, expiresAt ?? null, conversationId, convo.kind, convo.groupRevision).run();
       return result.meta.changes;
     }
     const result = await db.insert(schema.messages).values({
@@ -518,7 +523,7 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
     }).from(schema.messages).where(and(
       eq(schema.messages.id, id), eq(schema.messages.conversationId, conversationId),
     )).limit(1);
-    if (!original && convo?.kind === "group") {
+    if (!original && (convo?.kind === "group" || convo?.kind === "channel")) {
       return c.json({ error: rejection }, rejection === "group_muted" ? 403 : 409);
     }
     if (!original) return c.json({ error: "message_unavailable" }, 409);
@@ -543,6 +548,7 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
         joinedAt: schema.conversationMembers.joinedAt,
         groupRevision: schema.conversations.groupRevision,
         boardRevision: schema.conversations.boardRevision,
+        messageRevision: schema.conversations.messageRevision,
       })
       .from(schema.conversationMembers)
       .innerJoin(schema.conversations, eq(schema.conversations.id, schema.conversationMembers.conversationId))
@@ -594,10 +600,17 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
     eq(schema.messages.conversationId, conversationId),
     eq(schema.messages.tombstoned, false),
   ];
-  if (member.kind === "group") {
+  if (member.kind === "group" || member.kind === "channel") {
     filters.push(gt(schema.messages.createdAt, member.joinedAt));
     filters.push(sql`EXISTS (SELECT 1 FROM conversation_members WHERE id=${member.id})`);
   }
+  const since = Number(c.req.query("sinceChange")??-1);
+  if (!Number.isSafeInteger(since) || since < -1) return c.json({error:"invalid_cursor"},400);
+  const changed = since>=0 && since<member.messageRevision && !before
+    ? await db.select().from(schema.messages).where(and(...filters,gt(schema.messages.changeSeq,since)))
+        .orderBy(asc(schema.messages.changeSeq)).limit(100) : [];
+  const revision = changed.length===100 ? changed[99]!.changeSeq : member.messageRevision;
+
   // Timestamp alone is ambiguous for simultaneous messages. Legacy clients
   // can still use a bare timestamp for strictly earlier/later pages.
   const { createdAt, id } = schema.messages;
@@ -622,7 +635,9 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
   if (!after) rows.reverse();
 
   // Resolve sender user ids so clients can mark "mine" across devices.
-  const senderDeviceIds = Array.from(new Set(rows.map((m) => m.senderDeviceId)));
+  const combined = [...rows,...changed];
+  const reactions = await reactionsFor(c.env.DB,combined.map(m=>m.id),member.userId);
+  const senderDeviceIds = Array.from(new Set(combined.map((m) => m.senderDeviceId)));
   const senderDevices =
     senderDeviceIds.length > 0
       ? await db
@@ -633,9 +648,12 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
   const senderUserByDevice = new Map(senderDevices.map((d) => [d.id, d.userId]));
 
   // Only expose the subscriber's own delivery envelope, never the audience list.
-  const live = rows.flatMap((m) => {
-    const ciphertext = member.role === "subscriber"
-      ? subscriberEnvelope(m.ciphertext, member.userId)
+  const present = (m: typeof schema.messages.$inferSelect) => {
+    const mine = senderUserByDevice.get(m.senderDeviceId) === member.userId;
+    const restricted = member.kind === "channel" && member.role !== "owner" &&
+      !(mine && canPublish(member.role));
+    const ciphertext = restricted && !m.recalledAt
+      ? mine ? "" : subscriberEnvelope(m.ciphertext, member.userId)
       : m.ciphertext;
     if (ciphertext === null) return [];
     return [{
@@ -644,11 +662,16 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
       senderUserId: senderUserByDevice.get(m.senderDeviceId) ?? null,
       ratchetHeader: m.ratchetHeader,
       ciphertext,
+      editedAt:m.editedAt,
+      recalledAt:m.recalledAt,
+      changeSeq:m.changeSeq,
+      reactions:reactions.get(m.id)??[],
       contentType: m.contentType,
       createdAt: m.createdAt,
       expiresAt: m.expiresAt,
     }];
-  });
+  };
+  const live = rows.flatMap(present);
 
   // Mark read only when something newer than the stored cursor arrived.
   // Idle polls used to write last_read_at every few seconds.
@@ -669,7 +692,7 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
   let peerLastReadAt: number | null = null;
   if (member.kind === "channel") {
     const [count] = await db.select({ n: sql<number>`count(*)` }).from(cm)
-      .where(and(eq(cm.conversationId, conversationId), eq(cm.role, "subscriber")));
+      .where(and(eq(cm.conversationId, conversationId), sql`${cm.role}<>'owner'`));
     subscriberCount = count?.n ?? 0;
   } else {
     const members = await db.select({ userId: cm.userId, lastReadAt: cm.lastReadAt })
@@ -677,7 +700,9 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
     peerLastReadAt = await sharedPeerLastReadAt(db, members, c.get("userId"));
   }
 
-  return c.json({ messages: live, lastReadAt, peerLastReadAt, subscriberCount, hasMore,
+  return c.json({ messages: live, updates:changed.flatMap(present), messageRevision:revision,
+    channelRevision: member.kind==="channel"?member.groupRevision:undefined,
+    lastReadAt, peerLastReadAt, subscriberCount, hasMore,
     boardRevision: member.kind === "group" ? member.boardRevision : undefined,
     groupRevision: member.kind === "group" ? member.groupRevision : undefined });
 });

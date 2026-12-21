@@ -1,6 +1,6 @@
 import { chatPreview } from "./chat-display";
 import { decodeStoredChatMessage } from "./chat-decode";
-import { listThreads, readPlainSync, writeChatPreview } from "./chat-local";
+import { plainKey, listThreads, readPlainSync, writeChatPreview } from "./chat-local";
 
 let started = false;
 
@@ -28,13 +28,14 @@ async function decryptCachedThreads(): Promise<void> {
     let previewAt = 0;
     for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
       const message = thread.messages[i]!;
+      if (message.recalledAt) break;
       if (message.expiresAt != null) continue;
-      let text = readPlainSync(message.id);
+      let text = readPlainSync(plainKey(message));
       if (!text && budget > 0) {
         budget -= 1;
         text = await decodeStoredChatMessage({
           conversationId: thread.conversationId,
-          messageId: message.id,
+          messageId: plainKey(message),
           ratchetHeader: message.ratchetHeader,
           ciphertext: message.ciphertext,
           peerUserId: thread.peerUserId,

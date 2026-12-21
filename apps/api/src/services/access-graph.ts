@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { isOwnedMediaKey } from "@logoshome/shared";
 import * as schema from "../db/schema";
@@ -80,16 +80,21 @@ export async function canFetchPeerKeys(
   if (await areFriends(db, selfId, targetUserId)) return true;
   if (await shareChurch(db, selfId, targetUserId)) return true;
 
-  const rows = await db
-    .select({ conversationId: schema.conversationMembers.conversationId, role: schema.conversationMembers.role })
-    .from(schema.conversationMembers)
-    .where(eq(schema.conversationMembers.userId, selfId));
-  for (const { conversationId, role } of rows.slice(0, 80)) {
-    // Subscribing to the same channel does not establish a peer relationship.
-    if (role === "subscriber") continue;
-    if (await isConversationMember(db, conversationId, targetUserId)) return true;
-  }
-  return false;
+  // Publishing requires every recipient's bundle. A reader may bootstrap
+  // decryption for an actual post even after the author is demoted, without
+  // gaining key access to unrelated readers (including other moderators).
+  const peer = await db.get<{ found: number }>(sql`
+    SELECT 1 AS found FROM conversation_members me
+    JOIN conversations g ON g.id=me.conversation_id
+    JOIN conversation_members other ON other.conversation_id=g.id
+    WHERE me.user_id=${selfId} AND other.user_id=${targetUserId}
+      AND (g.kind<>'channel' OR me.role IN ('owner','publisher') OR EXISTS (
+        SELECT 1 FROM messages p JOIN devices d ON d.id=p.sender_device_id
+        WHERE p.conversation_id=g.id AND d.user_id=other.user_id
+          AND p.created_at>me.joined_at AND p.tombstoned=0 AND p.recalled_at IS NULL
+          AND (p.expires_at IS NULL OR p.expires_at>${Date.now()})
+      )) LIMIT 1`);
+  return Boolean(peer);
 }
 
 /** Parse `media/{ownerUserId}/…` owner; null if key shape is invalid. */

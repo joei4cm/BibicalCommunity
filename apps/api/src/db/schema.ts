@@ -253,6 +253,7 @@ export const forumPostResponses = sqliteTable("forum_post_responses", {
 });
 
 export const conversations = sqliteTable("conversations", {
+  messageRevision: integer("message_revision").notNull().default(0),
   boardRevision: text("board_revision").notNull().default("0"),
   noticeCt: text("notice_ct"),
   pinnedId: text("pinned_id"),
@@ -298,6 +299,9 @@ export const messages = sqliteTable(
     conversationId: text("conversation_id")
       .notNull()
       .references(() => conversations.id),
+    changeSeq: integer("change_seq").notNull().default(0),
+    editedAt: integer("edited_at"),
+    recalledAt: integer("recalled_at"),
     senderDeviceId: text("sender_device_id").notNull(),
     ratchetHeader: text("ratchet_header").notNull(),
     ciphertext: text("ciphertext").notNull(),
@@ -306,7 +310,7 @@ export const messages = sqliteTable(
     expiresAt: integer("expires_at", { mode: "number" }),
     tombstoned: integer("tombstoned", { mode: "boolean" }).notNull().default(false),
   },
-  (t) => [index("messages_conversation_created_idx").on(t.conversationId, t.createdAt)],
+  (t) => [index("message_changes").on(t.conversationId, t.changeSeq), index("messages_conversation_created_idx").on(t.conversationId, t.createdAt)],
 );
 
 /** Sliding-window counters for auth/chat/calls rate limits (beta hardening). */
@@ -500,3 +504,9 @@ export const groupRequests = sqliteTable("group_requests", {
   uniqueIndex("group_request_user").on(t.conversationId,t.userId),
   index("group_queue").on(t.conversationId,t.status,t.createdAt),
 ]);
+
+export const messageReactions = sqliteTable("message_reactions", {
+  messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  emoji: text("emoji").notNull(),
+}, t => [primaryKey({ columns: [t.messageId, t.userId] })]);
