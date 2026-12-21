@@ -139,7 +139,7 @@ export function useMessageTools(opts: {
       await opts.reload(selected.id);
     });
   }
-  function manage(userId?: string, role?: ChannelRole) {
+  function manage(userId?: string, role?: ChannelRole | "remove") {
     void run(async () => {
       if (userId && team) {
         await api(path, {
@@ -231,6 +231,16 @@ export function useMessageTools(opts: {
                           role === r.role,
                           role === r.role,
                         ),
+                      )}
+                      {button(t(locale, "channel.remove"), () =>
+                        Alert.alert(r.nickname || r.uid, t(locale, "channel.removeHint"), [
+                          { text: label("cancel"), style: "cancel" },
+                          {
+                            text: t(locale, "channel.remove"),
+                            style: "destructive",
+                            onPress: () => manage(r.userId, "remove"),
+                          },
+                        ]),
                       )}
                     </View>
                   </View>

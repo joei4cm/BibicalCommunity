@@ -93,25 +93,69 @@ try {
   assert.equal((await api(b, thread, "PATCH", { disappearingTtlSec: 60 })).status(), 403);
   console.log("Subscriber reads posts. Replies, publishing, calls and TTL edits are blocked");
 
+  const more = async (key) => {
+    await a.locator(".im-more summary").tap();
+    await tap(a, key);
+  };
+  const close = async () => tap(a, "board-close");
+  await more("channel-notice");
+  await id(a, "notice-input").fill("每周五 19:00 共读 · 本周请预读约翰福音第一章。");
+  await tap(a, "notice-publish");
+  await id(a, "notice-body").waitFor();
+  await close();
+  await id(b, "notice-banner").waitFor();
+  await a.locator(".im-action-trigger").first().tap();
+  await tap(a, "message-pin");
+  await id(b, "pin-banner").waitFor();
+  await more("channel-invite");
+  await tap(a, "invite-create");
+  const link = await id(a, "board-link").inputValue();
+  assert.match(link, /\/app\/chat#channel=[0-9a-f]{48}$/);
+  await shot(a, "link");
+  await close();
   const { p: c } = await user("远山", 360);
   await c.goto(chat);
   assert.equal((await api(c, topic + "/subscribe", "POST")).status(), 403);
   assert.equal((await api(c, thread + "/messages")).status(), 403);
+  const invitation = "chat/channels/invitation";
+  const token = link.split("#channel=")[1];
+  assert.equal((await api(c, invitation, "POST", { token })).status(), 404);
   const uid = await c.evaluate(() => localStorage.getItem("lh.userId"));
   const req = await (await api(a, "friends/request", "POST", { userId: uid })).json();
   assert.ok((await api(c, "friends/requests/" + req.id + "/accept", "POST")).ok());
+  assert.equal((await api(c, topic + "/subscribe", "POST")).status(), 403);
   await tap(c, "chat-tab-channel");
   await tap(c, "chat-compose-open");
   await tap(c, "channel-join");
-  await id(c, "channel-code").fill(code);
+  await id(c, "channel-code").fill(link);
   await tap(c, "channel-preview");
   await id(c, "channel-subscribe").waitFor();
   await shot(c, "join");
+  await more("channel-invite");
+  await tap(a, "invite-revoke");
+  await id(a, "board-link").waitFor({ state: "detached" });
+  await tap(c, "channel-subscribe");
+  await c.locator(".channel-join [role=alert]").waitFor();
+  await shot(c, "stale");
+  await tap(a, "invite-create");
+  const active = await id(a, "board-link").inputValue();
+  assert.notEqual(active, link);
+  await close();
+  await c.goto(active);
+  await id(c, "channel-card").waitFor();
+  await shot(c, "preview");
   await tap(c, "channel-subscribe");
   await id(c, "channel-reading").waitFor();
   const upload = c.waitForResponse((r) => r.url().endsWith("/v1/keys/bundle") && r.ok());
   await tap(c, "chat-upload-keys-confirm");
   await upload;
+  await id(c, "notice-banner").waitFor();
+  assert.equal(await id(c, "pin-banner").count(), 0);
+  assert.equal(new URL(c.url()).hash, "");
+  await tap(c, "notice-banner");
+  await id(c, "notice-body").waitFor();
+  await shot(c, "notice");
+  await tap(c, "board-close");
   assert.equal((await (await api(c, thread + "/messages")).json()).messages.length, 0);
   assert.ok((await api(c, topic + "/subscribe", "POST")).ok());
   const second = "明早七点，我们一起读约翰福音第一章。";
@@ -127,6 +171,10 @@ try {
     assert.deepEqual(Object.keys(JSON.parse(messages.at(-1).ciphertext).envelopes), [self]);
   }
   for (const p of [a, b]) await p.locator(".im-thread-title").getByText("2 人订阅").waitFor();
+  await a.locator(".im-action-trigger").last().tap();
+  await tap(a, "message-pin");
+  await id(c, "pin-banner").filter({ hasText: second }).waitFor();
+  await shot(c, "newpin");
   await shot(b, "subscriber");
   await shot(a, "publisher");
   await a.locator(".im-more summary").tap();
@@ -166,6 +214,30 @@ try {
     "Friday 19:00",
   );
   console.log("Admin publishing, encrypted delivery to a non-friend and revocation passed");
+  await more("channel-team");
+  await tap(id(a, "team-" + uid), "channel-remove");
+  await shot(a, "remove");
+  await tap(a, "channel-remove-confirm");
+  await id(a, "team-" + uid).waitFor({ state: "detached" });
+  await a.keyboard.press("Escape");
+  await id(c, "im-thread").waitFor({ state: "detached" });
+  await c.goto(active);
+  await c.locator(".channel-form [role=alert]").waitFor();
+  assert.equal((await api(c, thread + "/messages")).status(), 403);
+  await more("channel-invite");
+  await tap(a, "invite-create");
+  await a.waitForFunction(
+    (old) => document.querySelector('[data-testid="board-link"]')?.value !== old,
+    active,
+  );
+  const changed = await id(a, "board-link").inputValue();
+  await close();
+  await c.goto(changed);
+  await tap(c, "channel-subscribe");
+  await id(c, "channel-reading").waitFor();
+  await id(c, "notice-banner").waitFor();
+  assert.equal(await c.locator(".chat-bubble").count(), 0);
+  console.log("Revoked preview, rotation, removal, rejoin and announcement visibility passed");
   await c.locator(".im-more summary").tap();
   await tap(c, "channel-leave");
   await id(c, "chat-list-empty").waitFor();
@@ -181,8 +253,9 @@ try {
   await tap(a, "chat-compose-create");
   await id(a, "channel-refresh").waitFor();
   assert.equal(await id(a, "chat-composer").count(), 0);
-  const codeField = a.locator(".channel-waiting input");
-  assert.match(await codeField.inputValue(), /^convo_[A-Z0-9]{26}$/);
+  await tap(a, "channel-invite");
+  await tap(a, "invite-create");
+  assert.match(await id(a, "board-link").inputValue(), /#channel=[0-9a-f]{48}$/);
   assert.deepEqual(errors, []);
   console.log("Friend join, private audience, future posts and unsubscribe passed");
 } catch (e) {

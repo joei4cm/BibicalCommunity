@@ -13,7 +13,7 @@ import type { VoiceNote } from "../lib/voice-message";
 import { watchChat } from "../lib/chat-updates";
 import { ChatAttachment } from "../components/ChatAttachment";
 import { byMessageTime, mergeMessagePage, type MessageCursor } from "../lib/chat-timeline";
-import { ChannelInvite, ChannelJoin } from "../components/ChannelActions";
+import { ChannelJoin } from "../components/ChannelActions";
 import { MessageActions } from "../components/MessageActions";
 import { MessageSearch } from "../components/MessageSearch";
 import { Fragment, useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -277,20 +277,27 @@ export function ChatPanel({
   const location = useLocation();
   const [joining, setJoining] = useState(false);
   const inviteHash = location.hash.startsWith("#join=") ? location.hash : "";
-  const joinOpen = !!inviteHash || joining;
+  const channelHash = location.hash.startsWith("#channel=") ? location.hash : "";
+  const [joinChannel, setJoinChannel] = useState(false);
+  const joinOpen = !!inviteHash || joining || !!channelHash || joinChannel;
+  const channel = selected?.kind === "channel";
   function closeInvite() {
-    if (inviteHash) setSearchParams(searchParams, { replace: true });
+    setJoinChannel(false);
+    if (inviteHash || channelHash) setSearchParams(searchParams, { replace: true });
     setJoining(false);
   }
   const [boardTab, setBoardTab] = useState<BoardTab | null>(null);
   const [boardSignal, setBoardSignal] = useState("");
   const boardState = useGroupBoard(
-    selected?.group ? selected.id : undefined,
+    selected?.group || channel ? selected.id : undefined,
     selected?.membership.role,
     boardSignal,
   );
   const board = boardState.data;
-  const manager = !!selected?.group && mayManageGroup(selected.membership.role);
+  const manager = channel
+    ? canPublish(selected.membership.role)
+    : !!selected?.group && mayManageGroup(selected.membership.role);
+  const channelOwner = channel && selected.membership.role === "owner";
   const waiting = manager ? (board?.requests?.length ?? 0) : 0;
   const pin = board?.pin;
   const [seek, setSeek] = useState("");
@@ -305,7 +312,7 @@ export function ChatPanel({
   }, [mutedUntil]);
   const muted = mutedUntil > clock;
   const alone = selected?.kind === "group" && !selected.peerUserIds?.length;
-  const channel = selected?.kind === "channel";
+
   const readOnly = channel && !canPublish(selected.membership.role);
   useThreadViewport(selected?.id ?? null, messagesRef, stickToBottomRef);
 
@@ -452,7 +459,7 @@ export function ChatPanel({
       // Share CallProvider's in-flight/fresh snapshot — don't force a second GET.
       const list = (await fetchConversationsList({ force: opts?.force })) as Conversation[];
       const open = conversationsRef.current.find(row => row.id === selectedIdRef.current);
-      if (open?.kind === "group" && !list.some(c => c.membership.id === open.membership.id)) {
+      if ((open?.kind === "group" || open?.kind === "channel") && !list.some(c => c.membership.id === open.membership.id)) {
         setSelectedId(null);
         setMembersOpen(false);
       }
@@ -1195,6 +1202,7 @@ export function ChatPanel({
   }
 
   async function openChannel(id: string) {
+    closeInvite();
     await refreshConversations({ force: true });
     setSheet("none");
     setListTab("channel");
@@ -1797,7 +1805,7 @@ export function ChatPanel({
   async function changePin(messageId: string | null) {
     if (!board || !manager || !selectedId) return;
     const prompt = messageId
-      ? (pin ? t("board.replace") : t("board.pin")) + "\n" + t("board.pinHint")
+      ? (pin ? t("board.replace") : t("board.pin")) + "\n" + t(channel?"channel.pinHint":"board.pinHint")
       : t("board.unpin") + "?";
     if (!window.confirm(prompt)) return;
     try {
@@ -2147,7 +2155,10 @@ export function ChatPanel({
 
   return (
     <div className={`chat-home im-shell${selected ? " is-thread" : ""}`} data-testid="home-chat-panel">
-      {joinOpen && !authBlocked && (
+      {(joinChannel || channelHash) && !authBlocked && (
+        <ChannelJoin initial={channelHash} key={channelHash} close={closeInvite} joined={openChannel}/>
+      )}
+      {(joining || inviteHash) && !authBlocked && (
         <JoinGroup
           key={inviteHash}
           initial={groupInviteToken(inviteHash) || inviteHash}
@@ -2164,8 +2175,9 @@ export function ChatPanel({
 
       {selected ? (
         <div className="im-thread" data-kind={selected.kind} key={selected.id} data-testid="im-thread">
-          {boardTab && selected.group && (manager || boardTab === "notice") && (
+          {boardTab && (selected.group || channel) && (manager || boardTab === "notice") && (
             <BoardDialog
+              channel={channel}
               id={selected.id}
               title={convoLabel(selected)}
               tab={boardTab}
@@ -2278,12 +2290,19 @@ export function ChatPanel({
                   <Icon name="pin" />
                   {t(pins.includes(selected.id) ? "chat.unpin" : "chat.pin")}
                 </button>
-                {channel && selected.membership.role==="owner" && !!selected.subscriberCount && <>
+                {channel && manager && <button type="button" className="btn ghost" data-testid="channel-notice" onClick={e=>{
+                  e.currentTarget.closest("details")?.removeAttribute("open");
+                  setBoardTab("notice");
+                }}><Icon name="channel"/>{t("channel.notice")}</button>}
+                {channelOwner && (!!selected.subscriberCount || !!entry?.envelope) && <>
                   <button type="button" data-testid="channel-team" onClick={e=>{
                     e.currentTarget.closest("details")?.removeAttribute("open");
                     setTeamOpen(true);
                   }}><Icon name="people"/>{t("msg.team")}</button>
-                  <ChannelInvite id={selected.id} />
+                  <button type="button" className="btn ghost" data-testid="channel-invite" onClick={e=>{
+                    e.currentTarget.closest("details")?.removeAttribute("open");
+                    setBoardTab("invite");
+                  }}><Icon name="link"/>{t("channel.manageLink")}</button>
                 </>}
                 {channel && selected.membership.role!=="owner" ? (
                   <button type="button" className="btn ghost" data-testid="channel-leave"
@@ -2359,7 +2378,7 @@ export function ChatPanel({
                   onClick={() => setBoardTab("notice")}
                 >
                   <Icon name="channel" />
-                  <b>{t("board.notice")}</b>
+                  <b>{t(channel ? "channel.notice" : "board.notice")}</b>
                   <span>{board.notice}</span>
                 </button>
               )}
@@ -2574,7 +2593,10 @@ export function ChatPanel({
             ) : channel && !selected.subscriberCount && !entry?.envelope ? (
               <div className="channel-waiting">
                 <strong>{t("channel.waiting")}</strong>
-                <ChannelInvite id={selected.id} />
+                <p>{t("channel.inviteHint")}</p>
+                <button type="button" className="btn" data-testid="channel-invite" onClick={()=>setBoardTab("invite")}>
+                  <Icon name="link"/>{t(board?.invite ? "channel.manageLink" : "board.create")}
+                </button>
                 <button type="button" className="btn ghost" data-testid="channel-refresh"
                   onClick={() => void refreshConversations({ force: true })}>{t("channel.refresh")}</button>
               </div>
@@ -2734,6 +2756,11 @@ export function ChatPanel({
                   ))}
                 </div>
 
+                {listTab === "channel" && (
+                  <button type="button" className="gb-join" data-testid="channel-join-link" onClick={()=>setJoinChannel(true)}>
+                    <Icon name="link"/>{t("channel.join")}
+                  </button>
+                )}
                 {listTab === "group" && (
                   <button
                     type="button"

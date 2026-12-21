@@ -1,104 +1,164 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { channelInvitePath, channelInviteToken, type ChannelPreview } from "@logoshome/shared";
 import { api } from "../lib/api";
+import { MessageDialog } from "./MessageDialog";
 import { Icon } from "./icons";
 
-export function ChannelJoin({ joined }: { joined: (id: string) => Promise<void> }) {
-  const { t } = useTranslation();
-  const [code, setCode] = useState("");
-  const [preview, setPreview] = useState<{ title: string; subscriberCount: number }>();
+export function ChannelJoin({
+  initial = "",
+  close,
+  joined,
+}: {
+  initial?: string;
+  close?: () => void;
+  joined: (id: string) => Promise<void>;
+}) {
+  const { t, i18n } = useTranslation();
+  const [value, setValue] = useState(initial);
+  const [preview, setPreview] = useState<ChannelPreview>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
-
-  async function submit() {
-    const id = code.trim();
-    setError(false);
-    setBusy(true);
-    try {
-      if (!/^convo_[A-Z0-9]{26}$/.test(id)) throw new Error("invalid_code");
-      if (preview) {
-        await api("/v1/chat/channels/" + id + "/subscribe", { method: "POST" });
-        await joined(id);
-      } else {
-        setPreview(await api("/v1/chat/channels/" + id));
+  const [error, setError] = useState("");
+  const token = channelInviteToken(value);
+  const lookup = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!token) {
+        setError("channel.invalid");
+        return;
       }
-    } catch {
-      setError(true);
+      setBusy(true);
+      setError("");
+      try {
+        const data = await api<ChannelPreview>(channelInvitePath, {
+          method: "POST",
+          body: JSON.stringify({ token }),
+          signal,
+        });
+        if (!signal?.aborted) setPreview(data);
+      } catch (e) {
+        if (!signal?.aborted)
+          setError(
+            e instanceof Error && e.message === "invite_invalid"
+              ? "channel.invalid"
+              : "channel.failed",
+          );
+      } finally {
+        if (!signal?.aborted) setBusy(false);
+      }
+    },
+    [token],
+  );
+  useEffect(() => {
+    if (!initial || initial !== value) return;
+    const controller = new AbortController();
+    void lookup(controller.signal);
+    return () => controller.abort();
+  }, [initial, value, lookup]);
+  async function subscribe() {
+    if (!preview || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const id =
+        preview.id ??
+        (
+          await api<{ id: string }>(channelInvitePath, {
+            method: "POST",
+            body: JSON.stringify({ token, apply: true }),
+          })
+        ).id;
+      await joined(id);
+    } catch (e) {
+      if (e instanceof Error && e.message === "invite_invalid") {
+        setPreview(undefined);
+        setError("channel.invalid");
+      } else setError("channel.failed");
     } finally {
       setBusy(false);
     }
   }
-
-  return (
+  const form = (
+    <form
+      className="channel-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!busy) void (preview ? subscribe() : lookup());
+      }}
+    >
+      {!preview ? (
+        <>
+          <p>{t("channel.hint")}</p>
+          <input
+            autoFocus={!initial}
+            data-testid="channel-code"
+            disabled={busy}
+            autoCapitalize="none"
+            spellCheck={false}
+            autoCorrect="off"
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setError("");
+            }}
+            placeholder={t("channel.code")}
+            aria-label={t("channel.code")}
+          />
+        </>
+      ) : (
+        <div className="gb-preview" data-testid="channel-card">
+          <div className="gb-mark">
+            <Icon name="channel" />
+          </div>
+          <h3>{preview.title}</h3>
+          <small>
+            {t("channel.private")} · {t("channel.subscribers", { count: preview.subscriberCount })}
+          </small>
+          <p>{t(preview.id ? "channel.subscribed" : "channel.hint")}</p>
+          <small>
+            {t("board.expires")} {new Date(preview.expiresAt).toLocaleString(i18n.language)}
+          </small>
+        </div>
+      )}
+      {error && <p role="alert">{t(error)}</p>}
+      <button
+        className="btn im-apply"
+        disabled={busy || !value.trim()}
+        data-testid={preview ? "channel-subscribe" : "channel-preview"}
+      >
+        {t(
+          busy
+            ? "common.loading"
+            : preview
+              ? preview.id
+                ? "channel.open"
+                : "channel.subscribe"
+              : "channel.preview",
+        )}
+      </button>
+      {preview && !close && (
+        <button
+          type="button"
+          disabled={busy}
+          className="btn ghost"
+          onClick={() => {
+            setPreview(undefined);
+            setValue("");
+            setError("");
+          }}
+        >
+          {t("msg.cancel")}
+        </button>
+      )}
+    </form>
+  );
+  return close ? (
+    <MessageDialog title={t("channel.join")} busy={busy} close={close}>
+      {form}
+    </MessageDialog>
+  ) : (
     <details className="channel-join">
       <summary data-testid="channel-join">{t("channel.join")}</summary>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        <input
-          data-testid="channel-code"
-          disabled={busy}
-          autoCapitalize="none"
-          autoCorrect="off"
-          value={code}
-          onChange={(e) => {
-            setCode(e.target.value);
-            setPreview(undefined);
-            setError(false);
-          }}
-          placeholder={t("channel.code")}
-          aria-label={t("channel.code")}
-        />
-        {preview && (
-          <strong>
-            {preview.title} · {t("channel.subscribers", { count: preview.subscriberCount })}
-          </strong>
-        )}
-        {error && <span role="alert">{t("channel.invalid")}</span>}
-        <button
-          className="btn"
-          disabled={busy || !code.trim()}
-          data-testid={preview ? "channel-subscribe" : "channel-preview"}
-        >
-          {t(preview ? "channel.subscribe" : "channel.preview")}
-        </button>
-      </form>
+      {form}
     </details>
-  );
-}
-
-export function ChannelInvite({ id }: { id: string }) {
-  const { t } = useTranslation();
-  const [result, setResult] = useState("");
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(id);
-      setResult("reader.copied");
-    } catch {
-      setResult("chat.copyFailed");
-    }
-  }
-  return (
-    <div className="channel-invite">
-      <small>{t("channel.hint")}</small>
-      <input
-        readOnly
-        aria-label={t("channel.code")}
-        value={id}
-        onFocus={(e) => e.target.select()}
-      />
-      <button
-        type="button"
-        className="btn ghost"
-        data-testid="channel-copy"
-        onClick={() => void copy()}
-      >
-        <Icon name="copy" /> {t("channel.copy")}
-      </button>
-      {result && <span role="status">{t(result)}</span>}
-    </div>
   );
 }

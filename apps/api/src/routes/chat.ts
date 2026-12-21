@@ -14,7 +14,7 @@ import { openField } from "../services/field-crypto";
 import { areFriends, isConversationMember } from "../services/access-graph";
 import { mintCallId } from "../services/call-push";
 import { enforceRateLimit } from "../services/rate-limit";
-import { channelRoutes, notifyConversation, subscriberEnvelope, subscriptionId } from "./channels";
+import { channelRoutes, notifyConversation, subscriberEnvelope } from "./channels";
 
 export const chatRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 chatRoutes.use("*", requireAuth);
@@ -120,7 +120,7 @@ chatRoutes.post("/conversations", async (c) => {
     ...members.map((userId) => {
       const subscriber = body.kind === "channel" && userId !== selfId;
       return db.insert(schema.conversationMembers).values({
-        id: subscriber ? subscriptionId(id, userId) : createId("cm"),
+        id: createId("cm"),
         conversationId: id,
         userId,
         role: userId === selfId ? "owner" : subscriber ? "subscriber" : "member",
@@ -703,7 +703,7 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
   return c.json({ messages: live, updates:changed.flatMap(present), messageRevision:revision,
     channelRevision: member.kind==="channel"?member.groupRevision:undefined,
     lastReadAt, peerLastReadAt, subscriberCount, hasMore,
-    boardRevision: member.kind === "group" ? member.boardRevision : undefined,
+    boardRevision: member.kind === "group" || member.kind === "channel" ? member.boardRevision : undefined,
     groupRevision: member.kind === "group" ? member.groupRevision : undefined });
 });
 

@@ -1,19 +1,21 @@
-import { canPublish, channelRoles, type ChannelRole } from "@logoshome/shared";
+import { createId, canPublish, channelRoles, type ChannelRole } from "@logoshome/shared";
 import { z } from "zod";
 import { openField } from "../services/field-crypto";
 import { enforceRateLimit } from "../services/rate-limit";
 import { Hono, type Context } from "hono";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { Env } from "../env";
 import type { AuthVars } from "../middleware/auth";
 import * as schema from "../db/schema";
-import { areFriends } from "../services/access-graph";
+import { sha256Hex } from "../services/crypto";
 
-// Mounted below chatRoutes' requireAuth. A code identifies the channel, not an
-// access credential. Only a friend of its owner can use it to subscribe.
+// Mounted below chatRoutes' requireAuth. Links are private to the owner's friends.
 export const channelRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
-export const subscriptionId = (id: string, user: string) => "sub:" + id + ":" + user;
+channelRoutes.use("*", async (c, next) => {
+  c.header("Cache-Control", "private, no-store");
+  await next();
+});
 
 export function notifyConversation(
   c: Context<{ Bindings: Env; Variables: AuthVars }>,
@@ -40,42 +42,96 @@ export function subscriberEnvelope(ciphertext: string, user: string): string | n
   }
 }
 
-async function accessible(
-  db: ReturnType<typeof drizzle>,
-  id: string,
-  user: string,
-  preview = false,
-) {
-  const [row] = await db
-    .select()
-    .from(schema.conversations)
-    .where(and(eq(schema.conversations.id, id), eq(schema.conversations.kind, "channel")));
-  if (!row) return;
-  if (row.createdBy === user || (await areFriends(db, user, row.createdBy))) return row;
-  // Existing members retain access. Only a friend can create a new subscription.
-  if (!preview) return;
-  const m = schema.conversationMembers;
-  const [existing] = await db
-    .select({ id: m.id })
-    .from(m)
-    .where(and(eq(m.conversationId, id), eq(m.userId, user)));
-  if (existing) return row;
-}
+// Preview and redemption accept a token in the body only. Both use the same
+// eligibility rules, evaluated at the write for concurrent rotation/removal.
+const invitation = z
+  .object({
+    token: z.string().regex(/^[a-f0-9]{48}$/),
+    apply: z.boolean().optional(),
+  })
+  .strict();
+const eligible = `
+  FROM group_invites i JOIN conversations g ON g.id=i.conversation_id AND g.kind='channel'
+  LEFT JOIN conversation_members m ON m.conversation_id=g.id AND m.user_id=?1
+  WHERE i.token_hash=?2 AND i.expires_at>?3
+  AND NOT EXISTS (SELECT 1 FROM group_requests r WHERE r.conversation_id=g.id
+    AND r.user_id=?1 AND r.status='removed')
+  AND (m.id IS NOT NULL OR EXISTS (SELECT 1 FROM friendships f
+    WHERE f.user_a_id=min(?1,g.created_by) AND f.user_b_id=max(?1,g.created_by)))`;
+
+channelRoutes.post("/invitation", async (c) => {
+  const db = c.env.DB;
+  const user = c.get("userId");
+  const input = invitation.safeParse(await c.req.json().catch(() => null));
+  if (!input.success) return c.json({ error: "invite_invalid" }, 400);
+  const { token, apply } = input.data;
+  if (
+    !(
+      await enforceRateLimit(
+        db,
+        "channel:" + (apply ? "join:" : "preview:") + user,
+        apply ? 12 : 60,
+        60000,
+      )
+    ).ok
+  )
+    return c.json({ error: "rate_limited" }, 429);
+  const hash = await sha256Hex(token);
+  const now = Date.now();
+  if (apply) {
+    // A fresh membership ID also invalidates watches from a prior subscription.
+    const added = await db
+      .prepare(
+        `INSERT INTO conversation_members(id,conversation_id,user_id,role,joined_at,last_read_at)
+   SELECT ?4,g.id,?1,'subscriber',?3,?3 ${eligible} AND m.id IS NULL RETURNING conversation_id AS id`,
+      )
+      .bind(user, hash, now, createId("cm"))
+      .first<{ id: string }>();
+    if (added) {
+      notifyConversation(c, added.id);
+      return c.json({ id: added.id });
+    }
+  }
+  const row = await db
+    .prepare(
+      `SELECT g.id,g.title,i.expires_at AS expiresAt,m.id AS member,
+    (SELECT count(*) FROM conversation_members WHERE conversation_id=g.id AND role<>'owner') AS subscriberCount ${eligible}`,
+    )
+    .bind(user, hash, now)
+    .first<{
+      id: string;
+      title: string;
+      expiresAt: number;
+      subscriberCount: number;
+      member: string | null;
+    }>();
+  if (!row || (apply && !row.member)) return c.json({ error: "invite_invalid" }, 404);
+  return c.json({
+    id: row.member ? row.id : undefined,
+    title: row.title,
+    expiresAt: row.expiresAt,
+    subscriberCount: row.subscriberCount,
+  });
+});
 
 channelRoutes.get("/:id", async (c) => {
-  const db = drizzle(c.env.DB);
   const user = c.get("userId");
-  const channel = await accessible(db, c.req.param("id"), user, true);
-  if (!channel) return c.json({ error: "forbidden" }, 403);
-  const people = await db
-    .select({ id: schema.conversationMembers.userId, role: schema.conversationMembers.role })
-    .from(schema.conversationMembers)
-    .where(eq(schema.conversationMembers.conversationId, channel.id));
-  const publish = canPublish(people.find((p) => p.id === user)?.role);
+  const { results } = await c.env.DB.prepare(
+    `SELECT g.title,me.role,other.user_id AS peer
+    FROM conversations g JOIN conversation_members me ON me.conversation_id=g.id AND me.user_id=?
+    JOIN conversation_members other ON other.conversation_id=g.id
+    WHERE g.kind='channel' AND g.id=?`,
+  )
+    .bind(user, c.req.param("id"))
+    .all<{ title: string; role: string; peer: string }>();
+  const me = results[0];
+  if (!me) return c.json({ error: "forbidden" }, 403);
   return c.json({
-    title: channel.title,
-    subscriberCount: people.length - 1,
-    peerUserIds: publish ? people.filter((p) => p.id !== user).map((p) => p.id) : undefined,
+    title: me.title,
+    subscriberCount: results.length - 1,
+    peerUserIds: canPublish(me.role)
+      ? results.filter((r) => r.peer !== user).map((r) => r.peer)
+      : undefined,
   });
 });
 
@@ -110,7 +166,7 @@ channelRoutes.get("/:id/team", async (c) => {
 const grant = z
   .object({
     userId: z.string().min(1).max(128),
-    role: z.enum(channelRoles),
+    role: z.enum([...channelRoles, "remove"]),
     revision: z.string().min(1).max(128),
   })
   .strict();
@@ -131,6 +187,30 @@ channelRoutes.patch("/:id/team", async (c) => {
     return c.json({ error: "forbidden" }, 403);
   if (!(await enforceRateLimit(db, "channel:team:" + user, 60, 60000)).ok)
     return c.json({ error: "rate_limited" }, 429);
+  if (role === "remove") {
+    // A personal exclusion lasts for this link only. Keep the link usable by
+    // other friends. Rotation clears exclusions in the same batch as the link.
+    const guard = `FROM conversation_members m JOIN conversations g ON g.id=m.conversation_id
+     WHERE g.id=? AND m.user_id=? AND m.role<>'owner' AND g.kind='channel'
+       AND g.created_by=? AND g.group_revision=?`;
+    const args = [id, userId, user, revision];
+    const [, removed] = await db.batch([
+      db
+        .prepare(
+          `INSERT INTO group_requests(id,conversation_id,user_id,status,created_at)
+       SELECT ?,g.id,m.user_id,'removed',? ${guard} AND EXISTS
+        (SELECT 1 FROM group_invites WHERE conversation_id=g.id)
+       ON CONFLICT(conversation_id,user_id) DO UPDATE SET status='removed'`,
+        )
+        .bind(createId("join"), Date.now(), ...args),
+      db
+        .prepare(`DELETE FROM conversation_members WHERE id IN (SELECT m.id ${guard})`)
+        .bind(...args),
+    ]);
+    if (!removed?.meta.changes) return c.json({ error: "channel_changed" }, 409);
+    notifyConversation(c, id);
+    return c.json({ ok: true });
+  }
   const result = await db
     .prepare(
       `UPDATE conversation_members SET role=? WHERE conversation_id=? AND user_id=? AND role<>'owner'
@@ -143,27 +223,16 @@ channelRoutes.patch("/:id/team", async (c) => {
   return c.json({ ok: true });
 });
 
+// Legacy clients can confirm an existing membership, never create one by ID.
 channelRoutes.post("/:id/subscribe", async (c) => {
-  const db = drizzle(c.env.DB);
-  const user = c.get("userId");
-  const channel = await accessible(db, c.req.param("id"), user);
-  if (!channel) return c.json({ error: "forbidden" }, 403);
-  if (channel.createdBy !== user) {
-    const added = await db
-      .insert(schema.conversationMembers)
-      .values({
-        id: subscriptionId(channel.id, user),
-        userId: user,
-        conversationId: channel.id,
-        role: "subscriber",
-        lastReadAt: Date.now(),
-        joinedAt: Date.now(),
-      })
-      .onConflictDoNothing()
-      .returning({ id: schema.conversationMembers.id });
-    if (added.length) notifyConversation(c, channel.id);
-  }
-  return c.json({ id: channel.id });
+  const id = c.req.param("id");
+  const member = await c.env.DB.prepare(
+    `SELECT m.id FROM conversation_members m JOIN conversations g
+   ON g.id=m.conversation_id WHERE g.id=? AND g.kind='channel' AND m.user_id=?`,
+  )
+    .bind(id, c.get("userId"))
+    .first();
+  return member ? c.json({ id }) : c.json({ error: "forbidden" }, 403);
 });
 
 channelRoutes.delete("/:id/subscribe", async (c) => {
@@ -175,7 +244,7 @@ channelRoutes.delete("/:id/subscribe", async (c) => {
         eq(m.userId, c.get("userId")),
         eq(m.conversationId, c.req.param("id")),
         inArray(m.role, [...channelRoles]),
-        eq(m.id, subscriptionId(c.req.param("id"), c.get("userId"))),
+        sql`EXISTS(SELECT 1 FROM conversations WHERE id=${c.req.param("id")} AND kind='channel')`,
       ),
     )
     .returning({ id: m.id });
