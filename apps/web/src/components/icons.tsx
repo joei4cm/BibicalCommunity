@@ -181,6 +181,8 @@ export function IconCheckRead(props: IconProps) {
 }
 
 const paths = {
+  grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  enlarge: "M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6",
   link: "M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2m3 6a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2",
   download: "M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4",
   ready: "M22 12A10 10 0 1 1 2 12a10 10 0 0 1 20 0ZM7 12l3 3 7-7",

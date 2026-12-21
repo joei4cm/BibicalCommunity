@@ -111,11 +111,11 @@
   gap: 0.65rem;
   background: var(--pine);
   color: var(--lh-on-accent);
-  min-height: 52px;
+  min-height: calc(var(--action-height) + 2px);
   font-weight: 600;
   font-size: 1.04rem;
   border-radius: 999px;
-  padding: 0.7rem 1.75rem;
+  padding: 0.36rem 1.4rem;
   transition:
     transform 0.18s,
     box-shadow 0.18s;
@@ -124,8 +124,8 @@
   margin: 0;
 }
 .welcome-bar .welcome-button {
-  min-height: 41px;
-  padding: 0.45rem 1.55rem;
+  min-height: var(--action-height);
+  padding: 0.3rem 1.3rem;
   font-size: 0.97rem;
 }
 .welcome .secondary {
@@ -420,7 +420,7 @@
 }
 .login-card .field input {
   font-size: 1rem;
-  min-height: 48px;
+  min-height: var(--action-height);
   width: 100%;
   border: 1px solid var(--lh-border);
   border-radius: 11px;
@@ -555,8 +555,8 @@
   }
   .hero-actions .welcome-button {
     font-size: 0.9rem;
-    padding: 0.55rem 1rem;
-    min-height: 46px;
+    padding: 0.32rem 1rem;
+    min-height: var(--action-height);
     gap: 0.45rem;
   }
   .welcome .secondary {
@@ -627,7 +627,7 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  min-height: 48px;
+  min-height: var(--action-height);
   margin-top: 1rem;
   border-top: 1px solid var(--lh-border);
   text-decoration: none;

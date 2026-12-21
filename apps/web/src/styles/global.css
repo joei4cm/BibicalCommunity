@@ -1,5 +1,11 @@
 @import "../../../../packages/ui/src/tokens.css";
 
+/* Compact visible actions, with room for a finger on touch devices. */
+:root { --action-height: 34px; }
+@media (any-pointer: coarse) {
+  :root { --action-height: 40px; }
+}
+
 :root {
   --lh-glass-blur: blur(22px) saturate(1.2);
   --lh-control-radius: 12px;
@@ -1481,7 +1487,8 @@ body:has(.app-folio) {
   appearance: none;
   border: 0;
   border-radius: var(--lh-control-radius);
-  padding: 0.62rem 1.15rem;
+  padding: 0.36rem 1rem;
+  min-height: var(--action-height);
   background: color-mix(in srgb, var(--lh-accent) 94%, #0a1a20);
   color: var(--lh-on-accent, #f7f5f1);
   font-weight: 600;

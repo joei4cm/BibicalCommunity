@@ -77,17 +77,54 @@ try {
   assert.match(await id("reader-study-commentary").innerText(), /1:1–5/);
   assert.match(await id("study-intro").innerText(), /本章导读/);
   assert.match(await id("reader-study-commentary").innerText(), /中文机器翻译/);
+  assert.match(await id("study-art-invite").innerText(), /起初的光/);
+  await tap("study-art-invite");
+  await page.waitForFunction(() =>
+    document.querySelector(".art-hero img")?.naturalWidth > 0 &&
+    document.querySelector('[data-testid="art-ref-preview-0"]')?.textContent?.includes("光"),
+  );
+  await tap("art-all");
+  assert.equal(await id("art-index").locator("button").count(), 12);
+  await tap("art-boat");
+  await tap("art-zoom");
+  await id("art-close").waitFor();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Escape");
+  await id("art-close").waitFor({ state: "hidden" });
+  assert.equal(await id("art-detail").locator("h3").innerText(), "井旁的对话");
+  await tap("art-all");
+  assert.ok(await id("art-well").evaluate((el) => el === document.activeElement));
+  await tap("art-well");
+  await page.waitForFunction(() =>
+    document.querySelector('[data-testid="art-ref-preview-2"]')?.textContent?.includes("水罐"),
+  );
+  const pages = page.locator(".study-pages");
+  const offset = await pages.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop;
+  });
+  assert.ok(offset > 0);
+  await tap("reader-study-tab-dict");
+  await tap("reader-study-tab-art");
+  assert.equal(await pages.evaluate((el) => el.scrollTop), offset);
+  await tap("reader-study-tab-commentary");
   const outline = id("study-outline").locator("summary");
   assert.match(await outline.innerText(), /1:1-18/);
   await outline.tap();
   await tap("study-section-19");
   assert.match(await id("reader-study-panel").locator("h2").innerText(), /1:19/);
+  await tap("reader-study-tab-art");
+  await id("art-index").waitFor();
+  await tap("reader-study-tab-commentary");
   await outline.tap();
   await tap("study-section-1");
   await tap("study-next");
   await tap("study-next");
   await tap("study-context");
-  assert.equal(await page.locator(".study-lines p").count(),5);
+  assert.equal(await page.locator(".study-lines p").count(), 5);
+  await tap("context-4");
+  assert.match(await id("reader-study-panel").locator("h2").innerText(), /1:4/);
+  await tap("context-3");
   await tap("study-context");
   await tap("reader-study-tab-library");
   for (const site of ["study-weread", "study-endao"]) {

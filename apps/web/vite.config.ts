@@ -137,7 +137,7 @@ export default defineConfig({
         // alongside the reader so even their first lookup works offline.
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         globPatterns: [
-          "**/*.{js,css,html,svg,png,webp,ico,woff2}",
+          "**/*.{js,css,html,svg,png,jpg,webp,ico,woff2}",
           "corpus/*.pack",
           "corpus/NOTICE.txt",
           "study/**/*.json",

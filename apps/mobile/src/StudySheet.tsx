@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Linking,
   Modal,
   Pressable,
@@ -11,6 +12,9 @@ import {
   View,
 } from "react-native";
 import {
+  STUDY_ART,
+  artForVerse,
+  type StudyScene,
   STUDY_GUIDES,
   CHAPTER_GUIDES_ZH,
   bundledCommentaryLanguage,
@@ -33,6 +37,34 @@ import { t } from "@logoshome/shared";
 import asset from "../assets/study-v1.db";
 import { bundledChapter, openBundledDatabase } from "./bundled-bible";
 import { useLocale } from "./locale";
+
+import boat from "../../web/public/atlas/boat.jpg";
+import bread from "../../web/public/atlas/bread.jpg";
+import city from "../../web/public/atlas/city.jpg";
+import dawn from "../../web/public/atlas/dawn.jpg";
+import desert from "../../web/public/atlas/desert.jpg";
+import lamp from "../../web/public/atlas/lamp.jpg";
+import manger from "../../web/public/atlas/manger.jpg";
+import pasture from "../../web/public/atlas/pasture.jpg";
+import river from "../../web/public/atlas/river.jpg";
+import seed from "../../web/public/atlas/seed.jpg";
+import vine from "../../web/public/atlas/vine.jpg";
+import well from "../../web/public/atlas/well.jpg";
+
+const artAssets: Record<StudyScene["id"], number> = {
+  boat,
+  bread,
+  city,
+  dawn,
+  desert,
+  lamp,
+  manger,
+  pasture,
+  river,
+  seed,
+  vine,
+  well,
+};
 
 let database: ReturnType<typeof openBundledDatabase> | undefined;
 
@@ -61,7 +93,13 @@ type Props = {
   onJump: (book: string, chapter: number, verse: number) => void;
   onClose: () => void;
 };
-const tabs = ["studyTabCommentary", "studyTabDict", "studyTabCrossrefs", "library"] as const;
+const tabs = [
+  ["studyTabCommentary", "artComment"],
+  ["studyTabDict", "artWords"],
+  ["studyTabCrossrefs", "artRefs"],
+  ["studyArt", "studyArt"],
+  ["library", "library"],
+] as const;
 type Item = { label: string; text: string; open?: () => void };
 
 export function StudySheet(props: Props) {
@@ -69,7 +107,7 @@ export function StudySheet(props: Props) {
   const lang = locale === "zh-CN" ? "zh" : locale;
   const { book, chapter, verse, title, verses, onVerse, onJump, onClose } = props;
   const index = verses.findIndex((v) => v.verse === verse);
-  const [tab, setTab] = useState<(typeof tabs)[number]>("studyTabCommentary");
+  const [tab, setTab] = useState<(typeof tabs)[number][0]>("studyTabCommentary");
   const [rows, setRows] = useState<Item[]>();
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -78,6 +116,13 @@ export function StudySheet(props: Props) {
   const section = sections.find((row) => row.start <= verse && row.end >= verse);
   const [outline, setOutline] = useState(false);
   const prompt = lang === "zh" ? CHAPTER_GUIDES_ZH[book + "." + chapter] : undefined;
+  const relatedArt = artForVerse(book, chapter, verse);
+  const [artChoice, setArtChoice] = useState<{ ref: string; scene: StudyScene | null }>();
+  const scene = artChoice?.ref === ref ? artChoice.scene : (relatedArt ?? null);
+  function chooseArt(scene: StudyScene | null) {
+    setArtChoice({ ref, scene });
+    setTab("studyArt");
+  }
   const relatedGuide = guideForVerse(ref);
   const [choice, setChoice] = useState<{ ref: string; index: number }>();
   const guide =
@@ -87,6 +132,7 @@ export function StudySheet(props: Props) {
     setFailed(false);
     setRows(undefined);
     async function load(): Promise<Item[]> {
+      if (tab === "studyArt") return scene ? preview(scene.refs) : [];
       if (tab === "library") {
         const sources = [
           { title: t(locale, "reader.external.endao") + " · " + guide.title, url: guide.url },
@@ -175,7 +221,7 @@ export function StudySheet(props: Props) {
     return () => {
       live = false;
     };
-  }, [tab, book, chapter, verse, ref, lang, locale, retry, onJump, guide]);
+  }, [tab, book, chapter, verse, ref, lang, locale, retry, onJump, guide, scene]);
 
   const nearby = verses.slice(Math.max(index - 2, 0), index + 3);
   const empty =
@@ -219,21 +265,28 @@ export function StudySheet(props: Props) {
           <Text style={s.quoteText}>{verses[index]?.text}</Text>
         </ScrollView>
         <View style={s.tabs}>
-          {tabs.map((id) => (
+          {tabs.map(([id, label]) => (
             <Pressable
               key={id}
               accessibilityRole="tab"
+              accessibilityLabel={t(locale, "reader." + id)}
               accessibilityState={{ selected: id === tab }}
               onPress={() => setTab(id)}
               style={[s.button, { flex: 1 }, id === tab && s.active]}
             >
-              <Text style={[s.caption, id === tab && s.emphasis]}>{t(locale, "reader." + id)}</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={[s.caption, id === tab && s.emphasis]}
+              >
+                {t(locale, "reader." + label)}
+              </Text>
             </Pressable>
           ))}
         </View>
         <ScrollView
           keyboardShouldPersistTaps="handled"
-          key={ref + tab}
+          key={ref + tab + (tab === "studyArt" ? (scene?.id ?? "") : "")}
           contentContainerStyle={s.content}
         >
           {tab === "studyTabCommentary" && section && (sections.length > 1 || section.title) && (
@@ -266,6 +319,22 @@ export function StudySheet(props: Props) {
                   </Pressable>
                 ))}
             </>
+          )}
+          {tab === "studyArt" && <ArtPanel scene={scene} choose={chooseArt} />}
+          {tab === "studyTabCommentary" && relatedArt && (
+            <Pressable
+              accessibilityRole="button"
+              style={[s.row, s.invite]}
+              onPress={() => chooseArt(relatedArt)}
+            >
+              <Image source={artAssets[relatedArt.id]} style={s.thumbnail} />
+              <View style={{ flex: 1 }}>
+                <Text style={s.caption}>
+                  {t(locale, "reader.studyArt")} · {t(locale, "reader.study.readTogether")}
+                </Text>
+                <Text style={s.emphasis}>{relatedArt.title[lang]} ›</Text>
+              </View>
+            </Pressable>
           )}
           {tab === "studyTabCommentary" && relatedGuide && (
             <Pressable
@@ -310,7 +379,7 @@ export function StudySheet(props: Props) {
               </Text>
             </View>
           )}
-          {failed ? (
+          {tab === "studyArt" && !scene ? null : failed ? (
             <Pressable style={s.button} onPress={() => setRetry((n) => n + 1)}>
               <Text>
                 {t(locale, "reader.studyLoadError")} · {t(locale, "reader.retry")}
@@ -349,6 +418,81 @@ export function StudySheet(props: Props) {
         </ScrollView>
       </View>
     </Modal>
+  );
+}
+
+function ArtPanel({
+  scene,
+  choose,
+}: {
+  scene: StudyScene | null;
+  choose: (item: StudyScene | null) => void;
+}) {
+  const { locale } = useLocale();
+  const lang = locale === "zh-CN" ? "zh" : locale;
+  if (!scene)
+    return (
+      <>
+        <Text style={s.caption}>
+          {t(locale, "reader.artIndex")} · {t(locale, "reader.artNote")}
+        </Text>
+        <View style={s.gallery}>
+          {STUDY_ART.map((item) => (
+            <Pressable
+              key={item.id}
+              accessibilityRole="button"
+              style={{ width: "48%" }}
+              onPress={() => choose(item)}
+            >
+              <Image source={artAssets[item.id]} style={s.painting} />
+              <Text style={s.emphasis}>{item.title[lang]}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </>
+    );
+  const index = STUDY_ART.indexOf(scene);
+  const turn = (by: number) =>
+    choose(STUDY_ART[(index + by + STUDY_ART.length) % STUDY_ART.length]!);
+  return (
+    <>
+      <View style={s.artBar}>
+        <Pressable
+          accessibilityRole="button"
+          style={[s.button, { flex: 1, alignItems: "flex-start" }]}
+          onPress={() => choose(null)}
+        >
+          <Text style={s.emphasis}>{t(locale, "reader.artIndex")}</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          style={s.button}
+          accessibilityLabel={t(locale, "reader.artPrevious")}
+          onPress={() => turn(-1)}
+        >
+          <Text style={s.title}>‹</Text>
+        </Pressable>
+        <Text style={s.caption}>
+          {index + 1} / {STUDY_ART.length}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          style={s.button}
+          accessibilityLabel={t(locale, "reader.artNext")}
+          onPress={() => turn(1)}
+        >
+          <Text style={s.title}>›</Text>
+        </Pressable>
+      </View>
+      <Image source={artAssets[scene.id]} style={s.painting} />
+      <Text style={[s.title, { marginTop: 10 }]}>{scene.title[lang]}</Text>
+      <Text selectable style={[s.body, { marginBottom: 12 }]}>
+        {scene.question[lang]}
+      </Text>
+      <Text style={s.caption}>
+        {t(locale, "reader.study.readTogether")} · {t(locale, "reader.artNote")}
+      </Text>
+    </>
   );
 }
 
@@ -409,6 +553,17 @@ function LinkImport({ onJump }: Pick<Props, "onJump">) {
 }
 
 const s = StyleSheet.create({
+  artBar: { flexDirection: "row", alignItems: "center", marginBottom: 4 },
+  invite: { flexDirection: "row", alignItems: "center", gap: 10 },
+  thumbnail: { width: 90, height: 60, borderRadius: 9 },
+  gallery: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    rowGap: 14,
+    marginTop: 10,
+  },
+  painting: { width: "100%", aspectRatio: 1.5, borderRadius: 10 },
   topics: { flexDirection: "row", flexWrap: "wrap", gap: 5, marginVertical: 10 },
   topic: { borderRadius: 10, paddingHorizontal: 7, backgroundColor: "#eaf2ef", flexGrow: 1 },
   selected: { backgroundColor: "#12685e" },
@@ -416,19 +571,19 @@ const s = StyleSheet.create({
   header: {
     flexDirection: "row",
     paddingHorizontal: 10,
-    paddingTop: 16,
+    paddingTop: 8,
     alignItems: "center",
     backgroundColor: "#eaf2ef",
   },
-  button: { minHeight: 46, minWidth: 44, justifyContent: "center", alignItems: "center" },
-  title: { fontSize: 21, fontWeight: "700", color: "#153d35" },
+  button: { minHeight: 40, minWidth: 44, justifyContent: "center", alignItems: "center" },
+  title: { fontSize: 19, fontWeight: "700", color: "#153d35" },
   quote: { maxHeight: "25%", flexGrow: 0, backgroundColor: "#eaf2ef" },
   quoteText: {
     fontSize: 19,
     lineHeight: 32,
     paddingHorizontal: 22,
     paddingTop: 6,
-    paddingBottom: 20,
+    paddingBottom: 8,
     color: "#18322c",
   },
   tabs: {
@@ -440,7 +595,7 @@ const s = StyleSheet.create({
   active: { borderBottomWidth: 3, borderColor: "#12685e" },
   caption: { fontSize: 14, lineHeight: 22, color: "#596965" },
   emphasis: { color: "#12685e", fontSize: 15, fontWeight: "600", lineHeight: 24 },
-  row: { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: "#c6d7cf", paddingVertical: 13 },
+  row: { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: "#c6d7cf", paddingVertical: 9 },
   body: { fontSize: 17, lineHeight: 30, color: "#18322c", marginTop: 6 },
   content: { paddingHorizontal: 22, paddingTop: 12, paddingBottom: 52 },
   context: { paddingTop: 24 },

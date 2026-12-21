@@ -153,6 +153,46 @@ try {
   await page.mouse.move(x - 12, y, { steps: 4 });
   await page.mouse.up();
   assert.ok((await selected()).length >= 2);
+  // A swipe on a painting changes the illustration without jumping chapters or opening zoom.
+  await open();
+  await verse(3).tap();
+  const id = (key) => page.getByTestId(key);
+  await id("reader-dock-study").tap();
+  await id("study-art-invite").tap();
+  const hero = await id("art-zoom").boundingBox();
+  const swipe = async (dx, dy) => {
+    const point = (step) => ({
+      x: hero.x + hero.width / 2 + step * dx,
+      y: hero.y + hero.height / 2 + step * dy,
+    });
+    await touch("touchStart", point(0));
+    for (const step of [0.15, 0.4, 0.7, 1]) await touch("touchMove", point(step));
+    await touch("touchEnd");
+    await page.waitForTimeout(160);
+    assert.equal(await id("art-close").isVisible(), false);
+    assert.match(page.url(), /\/john\/1$/);
+  };
+  await swipe(-100, 5);
+  const scene = id("art-detail").locator("h3");
+  assert.equal(await scene.innerText(), "旷野的日粮");
+  const middle = { x: hero.x + hero.width / 2, y: hero.y + hero.height / 2, id: 0 };
+  const second = { ...middle, x: middle.x + 60, id: 1 };
+  await touch("touchStart", middle);
+  await touch("touchStart", middle, second);
+  await touch("touchMove", { ...middle, x: middle.x - 100 }, { ...second, x: second.x - 100 });
+  await touch("touchEnd");
+  assert.equal(await scene.innerText(), "旷野的日粮");
+  assert.equal(await id("art-close").isVisible(), false);
+  // The first tap during inertial scrolling only stops the fling in Chromium.
+  await page.locator(".study-pages").evaluate((el) => {
+    el.addEventListener("scrollend", () => { window.studyScrolled = true; }, { once: true });
+  });
+  await swipe(-10, -90);
+  await page.waitForFunction(() => window.studyScrolled);
+  assert.ok(await page.locator(".study-pages").evaluate((el) => el.scrollTop > 0));
+  assert.equal(await scene.innerText(), "旷野的日粮");
+  await id("art-ref-0").tap();
+  await page.waitForURL(/\/exod\/16\?verse=4/);
   assert.deepEqual(failures, []);
   console.log("Reader scroll, cancellation, swipe, tap, range and keyboard passed");
 } catch (error) {
