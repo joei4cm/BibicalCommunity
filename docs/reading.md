@@ -49,6 +49,22 @@ Android、iOS 和桌面安装包已包含这些资源。PWA 首次安装需要�
 
 随包内容含 16,923 条注释、66 篇导论、299 篇主题、124 篇人物与背景资料、1,263 条辞典词条。网页、桌面与 Capacitor 按需解压 `study/aquifer-*.pack`，Expo 在构建时转成 SQLite。首次安装后无需在线请求原站。维护者仅在重建资料时需要安装 `opencc==1.1.9`，运行 `python3 scripts/prepare-aquifer.py <缓存目录>`。脚本固定上游提交和源文件校验值。升级内容时要同步变更原生研经库版本，避免设备沿用旧数据。
 
+## 在经文中查原文、译注和问答
+
+简体界面选择经节进入「研经」。中文研读注释下方按本节实际资料显示原文、译注、背景和问答。先读约翰福音 1:1，点 λόγος，在「本节」义项中比较 1:14。查「恩典」可以并读三个来源的词条。「查资料」还支持中文释义、原文词头（可省略元音点或重音）、词典标注的编号，如 H430、G3056。
+
+| 资料 | 随包范围 | 使用提示 |
+| --- | --- | --- |
+| [Biblica Study Notes](https://github.com/BibleAquifer/BiblicaStudyNotes) | 751 篇，涉及 66 卷 | 段落背景内可打开关联的关键词 |
+| [unfoldingWord Translation Notes](https://github.com/BibleAquifer/UWTranslationNotes) | 28,073 条，涉及 14 卷 | 原文表达、文化背景与译法建议，部分卷仅覆盖少数经节 |
+| [unfoldingWord Translation Questions](https://github.com/BibleAquifer/UWTranslationQuestions) | 15,210 条，涉及 66 卷 | 先自己观察经文，点问题核对参考答案 |
+| [Biblica Key Terms](https://github.com/BibleAquifer/BiblicaStudyNotesKeyTerms) 和 [Translation Words](https://github.com/BibleAquifer/UWTranslationWords) | 551 + 961 条 | 与原有词典共 2,775 条，保留不同来源的同名解释 |
+| UBS [希伯来语](https://github.com/BibleAquifer/UBSHebrewDictionary)及[新约希腊语](https://github.com/BibleAquifer/UBSGreekNTDictionary)词典 | 13,068 个词头，24,488 个中文义项 | 以 UBS 各义项的经文索引关联 31,080 个经节，可从同一义项的用例跳转或选取前六处对读 |
+
+原文卡按词典词头排列，不代表和合本逐词对齐或完整形态分析。先显示 UBS 对本节标注的义项，同一经节可能有多种用法。编号供检索，多词头与多个编号可以互相关联。旧约从希伯来经节编号转换到和合本，跳过独立题注和越界引用。中文条目的上游审校等级为 None，释义和译法代表作者观点，未逐条经过神学校审。开放内容依 CC BY-SA 4.0 共享，完整版权、改编和许可说明见[资料声明](../apps/web/public/study/NOTICE.txt)。
+
+新资料包约 10.7 MB，按书卷和词典分片。Web 首次安装需等离线缓存完成，Capacitor 和桌面端随安装包携带。Expo 随包生成只读 SQLite，升级不改动用户笔记或经文。维护者可用 Python 3.10+ 和 opencc==1.1.9 运行 `python3 scripts/prepare-lens.py <缓存目录>`。脚本按固定提交和 SHA-256 核对 JSON 和 SIL 经节表。常规编译直接使用已提交的压缩包，不下载上游资料。新增资料须更新原生研经库文件版本，并运行 `apps/web/src/lib/study-lens.test.ts` 和断网回归测试。
+
 ## 教会经典
 
 简体中文界面的「查资料」提供四组离线读物。可按目录翻篇、按编号查问答，或从经文进入对应读物。例如，读约翰福音 1:3 时打开《尼西亚－君士坦丁堡信经》，在「对照经文」按整组对读，比较同章的 1:1–3 和 1:14。关联覆盖选段里的每一节。出处链接需要联网。
@@ -97,7 +113,7 @@ python3 scripts/prepare-study.py cross_references.txt
 
 `apps/mobile` 单独构建。顶部点章节标题切换书卷和章节，点译本或 Aa 展开设置。轻点选中单节，再点一次取消。笔记同步和其他译本下载需要联网。
 
-原生阅读页选节后点「研经」，可读随包注释和前后文、查本节原文词义、预览串珠或前往外部书房。原生端可查 Aquifer 中文资料标题，尚未接入网页端的 Easton 英文百科全文搜索与在线扩展注释。研经数据库 `assets/study-v2.db` 与经文数据库分开，按需导入。更新研经数据时同步升级打包脚本、`.gitignore` 和 `src/StudySheet.tsx` 中的研经数据库文件名。
+原生阅读页选节后点「研经」，可读随包注释和前后文、查本节原文词义、预览串珠或前往外部书房。原生端可查 Aquifer 中文资料标题，尚未接入网页端的 Easton 英文百科全文搜索与在线扩展注释。研经数据库 `assets/study-v3.db` 与经文数据库分开，按需导入。更新研经数据时同步升级打包脚本、`.gitignore` 和 `src/StudySheet.tsx` 中的研经数据库文件名。
 
 Metro 启动时使用 Python 3 标准库，从下述资源生成 `assets/cuvs-v1.db` 并随应用打包。首次读和合本时 Expo SQLite 导入本地数据库，按章查询。旧版演示章节不再参与和合本读取，其他译本仍保存在 AsyncStorage。更换随包正文或表结构时须同步升级打包脚本和 `src/bundled-bible.ts` 中的数据库文件名，以便已安装的设备导入新版。
 

@@ -40,7 +40,7 @@ test("offline Aquifer articles, ranges and verse links resolve against the bundl
     }
   }
   const index = await shelf.catalog();
-  assert.equal(index.length, 1752);
+  assert.equal(index.length, 3264);
   for (const entry of index) check(await shelf.article(entry));
   for (const book of BOOK_LIST) {
     const { notes, intro } = await shelf.book(book.id);
@@ -55,7 +55,7 @@ test("offline Aquifer articles, ranges and verse links resolve against the bundl
         );
     }
   }
-  assert.equal(seen.size, 18675);
+  assert.equal(seen.size, 20187);
 });
 test("rank exact Chinese titles and specific notes first, include cross-chapter context", async () => {
   const index = await shelf.catalog();

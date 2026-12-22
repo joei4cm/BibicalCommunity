@@ -15,6 +15,7 @@ import {
 import {
   STUDY_PATHS,
   type Classic,
+  type WordSelection,
   classicLabel,
   searchClassics,
   classicsForVerse,
@@ -50,10 +51,11 @@ import {
   type StrongsEntry,
 } from "@logoshome/bible";
 import { t } from "@logoshome/shared";
-import asset from "../assets/study-v2.db";
+import asset from "../assets/study-v3.db";
 import { searchBundledText, bundledChapter, openBundledDatabase } from "./bundled-bible";
 import { CompareButton, ComparisonPane, Pin, useComparison } from "./StudyComparison";
 import { passageCard } from "./study-comparison";
+import { VerseLens, WordReader } from "./StudyLens";
 import { ClassicGrid, ClassicReader } from "./Classics";
 import { OpenNotes, OpenArticle } from "./Aquifer";
 import { useLocale } from "./locale";
@@ -89,7 +91,7 @@ const artAssets: Record<StudyScene["id"], number> = {
 let database: ReturnType<typeof openBundledDatabase> | undefined;
 
 function studyDatabase() {
-  database ??= openBundledDatabase("study-v2.db", asset).catch((error) => {
+  database ??= openBundledDatabase("study-v3.db", asset).catch((error) => {
     database = undefined;
     throw error;
   });
@@ -162,6 +164,7 @@ const tabs = [
 type Item = {
   entry?: AquiferItem;
   classic?: Classic;
+  lexeme?: string;
   label: string;
   text: string;
   citation?: string;
@@ -183,10 +186,10 @@ export function StudySheet(props: Props) {
   const [limit, setLimit] = useState(12);
   const [path, setPath] = useState<StudyPath>();
   const tray = useComparison();
-  const [article, setArticle] = useState<AquiferItem | Classic>();
+  const [article, setArticle] = useState<AquiferItem | Classic | WordSelection>();
   const covered = tray.visible || !!article;
   const closeArticle = () => setArticle(undefined);
-  function openArticle(item: AquiferItem | Classic) {
+  function openArticle(item: AquiferItem | Classic | WordSelection) {
     Keyboard.dismiss();
     setArticle(item);
   }
@@ -281,20 +284,35 @@ export function StudySheet(props: Props) {
           const found = aquiferMatches(await shelf.catalog(), query);
           const browse = Object.values(aquiferKinds).includes(query);
           const size = browse ? limit : Math.max(3, limit - 9);
-          for (const item of found.slice(0, size))
+          const articleLimit = Math.max(5, size);
+          for (const item of found.slice(0, articleLimit))
             articles.push({
               label: item.title + "    ›",
               text: aquiferKinds[item.kind] + " · Aquifer",
               entry: item,
               open: () => openArticle(item),
             });
-          if (found.length > size)
+          if (found.length > articleLimit)
             articles.push({
               label: "更多中文资料 · " + found.length + " ›",
               text: "",
               open: () => setLimit((n) => n + 12),
             });
           if (browse) return articles;
+          const hits = await shelf.search(query);
+          for (const [lexeme, lemma, gloss, codes] of hits.slice(0, size))
+            articles.push({
+              lexeme,
+              label: lemma + " · " + codes.join(" · ") + "    ›",
+              text: "UBS 原文释义 · " + gloss,
+              open: () => openArticle({ lexeme }),
+            });
+          if (hits.length > size)
+            articles.push({
+              label: "更多原文释义 · " + hits.length + " ›",
+              text: "",
+              open: () => setLimit((n) => n + 12),
+            });
           const classics = searchClassics(query);
           for (const classic of classics.slice(0, size))
             articles.push({
@@ -629,6 +647,17 @@ export function StudySheet(props: Props) {
                 open={openArticle}
               />
             )}
+            {tab === "studyTabCommentary" && lang === "zh" && (
+              <VerseLens
+                key={"lens-" + ref}
+                reader={shelf}
+                book={book}
+                chapter={chapter}
+                verse={verse}
+                end={verses[index]?.verseEnd}
+                open={openArticle}
+              />
+            )}
             {tab === "studyTabCommentary" &&
               lang === "zh" &&
               classicsForVerse(ref).map((classic) => (
@@ -738,13 +767,15 @@ export function StudySheet(props: Props) {
                     disabled={!row.open}
                     onPress={row.open}
                     testID={
-                      row.classic
-                        ? "classic-result-" + row.classic.id
-                        : row.entry
-                          ? "aq-result-" + row.entry.id
-                          : row.citation
-                            ? "jump-" + row.citation
-                            : undefined
+                      row.lexeme
+                        ? "ubs-result-" + row.lexeme
+                        : row.classic
+                          ? "classic-result-" + row.classic.id
+                          : row.entry
+                            ? "aq-result-" + row.entry.id
+                            : row.citation
+                              ? "jump-" + row.citation
+                              : undefined
                     }
                   >
                     <Text style={s.emphasis}>{row.label}</Text>
@@ -777,7 +808,16 @@ export function StudySheet(props: Props) {
           </ScrollView>
         </View>
         {article &&
-          ("series" in article ? (
+          ("lexeme" in article ? (
+            <WordReader
+              key={article.lexeme}
+              selection={article}
+              reader={shelf}
+              jump={onJump}
+              tray={tray}
+              close={closeArticle}
+            />
+          ) : "series" in article ? (
             <ClassicReader
               key={article.id}
               item={article}

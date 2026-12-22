@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import {
   searchClassics,
   type Classic,
+  type WordSelection,
+  type WordHit,
   aquiferKinds,
   aquiferMatches,
   type AquiferItem,
@@ -34,13 +36,14 @@ import {
 } from "../lib/study-search";
 import { copy } from "./reading-copy";
 import { CompareGroup, Pin, RefList, TrayButton, type StudyLocation } from "./StudyCompare";
+import { WordReader, WordResult } from "./StudyLens";
 import { Classics, ClassicResult, ClassicReader } from "./Classics";
 import { shelf, ShelfArticle, ShelfResult } from "./Aquifer";
 import { useOnline } from "../hooks/useOnline";
 import "../styles/lookup.css";
 
 const groups = ["place", "person", "theme"] as const;
-const kinds = ["texts", "aquifer", "classics", "trails", "lexicon", "entries"] as const;
+const kinds = ["texts", "aquifer", "ubs", "classics", "trails", "lexicon", "entries"] as const;
 type Kind = (typeof kinds)[number];
 type Trail = {
   title: StudyPath["title"];
@@ -52,6 +55,7 @@ type Trail = {
   words: string[];
 };
 type Detail =
+  | WordSelection
   | { classic: Classic }
   | { item: AquiferItem }
   | { path: Trail }
@@ -89,7 +93,12 @@ async function dictionary() {
   return { words, map, easton, find: makeLexicon(words) };
 }
 let resources: ReturnType<typeof dictionary> | undefined;
-export type StudySelection = ({ path: StudyPath } | { classic: Classic }) & { verse: number };
+export type StudySelection = (
+  | { path: StudyPath }
+  | { classic: Classic }
+  | WordSelection
+  | { item: AquiferItem }
+) & { verse: number };
 type Props = {
   loc: StudyLocation;
   initial?: StudySelection;
@@ -239,9 +248,11 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
   useEffect(() => {
     if (initial) {
       setStack([
-        "classic" in initial
-          ? { classic: initial.classic }
-          : { path: { ...initial.path, source: initial.path.title.en } },
+        "lexeme" in initial || "item" in initial
+          ? initial
+          : "classic" in initial
+            ? { classic: initial.classic }
+            : { path: { ...initial.path, source: initial.path.title.en } },
       ]);
       history.current = [];
     }
@@ -350,9 +361,27 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
     () => (lang === "zh" ? aquiferMatches(catalog, search) : []),
     [catalog, search, lang],
   );
+  const [words, setWords] = useState<{ q: string; hits: WordHit[] }>();
+  useEffect(() => {
+    if (lang !== "zh" || !search) return;
+    let live = true;
+    shelf
+      .search(search)
+      .then((hits) => {
+        if (live) setWords({ q: search, hits });
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [lang, search, attempt]);
+  const ubs = lang === "zh" && words?.q === search ? words.hits : [];
   const classicHits = useMemo(() => (lang === "zh" ? searchClassics(search) : []), [lang, search]);
   const count = {
     classics: classicHits.length,
+    ubs: ubs.length,
     aquifer: matches.length,
     texts: hits.length,
     trails: matched.length,
@@ -495,7 +524,7 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
         )}
         {children}
         {!count[kind] && <p className="study-muted">{r("noMatch")}</p>}
-        {count[kind] > (filter ? limit : 3) && (
+        {count[kind] > (filter ? limit : kind === "aquifer" ? 5 : 3) && (
           <button
             type="button"
             className="more-found"
@@ -571,7 +600,11 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
             </button>
             {kinds
               .filter((k) =>
-                k === "classics" ? classicHits.length > 0 : lang === "zh" || k !== "aquifer",
+                k === "ubs"
+                  ? ubs.length > 0
+                  : k === "classics"
+                    ? classicHits.length > 0
+                    : lang === "zh" || k !== "aquifer",
               )
               .map((kind) => (
                 <button
@@ -597,6 +630,7 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
             <IconChevronLeft />
             {r("backList")}
           </button>
+          {"lexeme" in detail && <WordReader key={detail.lexeme} selection={detail} loc={loc} />}
           {"classic" in detail && (
             <ClassicReader
               key={detail.classic.id}
@@ -745,9 +779,17 @@ export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: 
             {section(
               "aquifer",
               matches
-                .slice(0, size)
+                .slice(0, filter ? size : 5)
                 .map((item) => (
                   <ShelfResult key={item.id} item={item} open={() => open({ item })} />
+                )),
+            )}
+            {section(
+              "ubs",
+              ubs
+                .slice(0, size)
+                .map((hit) => (
+                  <WordResult key={hit[0]} hit={hit} open={() => open({ lexeme: hit[0] })} />
                 )),
             )}
             {section(

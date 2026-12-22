@@ -74,3 +74,66 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+加利利 · 原文与释经 / Chinese study collection (aquifer-lens-*.pack)
+Chinese material distributed through Bible Aquifer. Galilee's adapted data
+remains available under CC BY-SA 4.0, separately from the software.
+https://creativecommons.org/licenses/by-sa/4.0/
+No endorsement is implied. Upstream review_level is None. The editorial
+explanations, suggestions for translators and study questions should not be
+confused with the text of a Bible translation.
+
+Biblica Study Notes and Biblica Study Notes (Key Terms) / Biblica Bible
+Dictionary © 2023 Biblica, Inc. https://www.biblica.com/
+unfoldingWord® Translation Notes, unfoldingWord® Translation Questions and
+unfoldingWord® Translation Words © 2022 unfoldingWord https://unfoldingword.org/
+Adapted by Mission Mutual under CC BY-SA 4.0. Galilee converted zht to
+Simplified Chinese with OpenCC, normalized formatting and an accidental
+duplicated character, selected verse-specific notes, separated questions
+from answers and linked selected terms and references. Translation Words uses zhs.
+https://github.com/BibleAquifer/BiblicaStudyNotes
+https://github.com/BibleAquifer/BiblicaStudyNotesKeyTerms
+https://github.com/BibleAquifer/UWTranslationNotes
+https://github.com/BibleAquifer/UWTranslationQuestions
+https://github.com/BibleAquifer/UWTranslationWords
+
+UBS Dictionary of Biblical Hebrew © United Bible Societies 2023. Adapted
+from Semantic Dictionary of Biblical Hebrew © 2000–2023 United Bible Societies.
+UBS Dictionary of the Greek New Testament © United Bible Societies 2023.
+Adapted from Semantic Dictionary of Biblical Greek © United Bible Societies
+2018–2023, adapted from Greek-English Lexicon of the New Testament: Based
+on Semantic Domains, eds. J P Louw and Eugene Albert Nida © United Bible
+Societies 1988, 1989. Both dictionaries licensed under CC BY-SA 4.0.
+https://github.com/ubsicap/ubs-open-license/tree/main/dictionaries
+https://github.com/BibleAquifer/UBSHebrewDictionary
+https://github.com/BibleAquifer/UBSGreekNTDictionary
+Galilee selected Chinese glosses and definitions (zhs), retained available
+author names and lexical identifiers, omitted missing content and editorial
+placeholders, labeled two grammatical markers, normalized numbers and
+indexed usage references by sense and verse. Hebrew verse numbering
+converted using SIL's eng.vrs.txt. References do not imply a word-by-word
+alignment to the CUV. Pinned sources and digests in scripts/prepare-lens.py.
+
+SIL versification data
+https://github.com/sillsdev/libpalaso/blob/a977360528a8fb27722d88a625eef7b126448238/SIL.Scripture/Resources/eng.vrs.txt
+The MIT License (MIT)
+
+Copyright (c) 2007-2026 SIL Global
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
