@@ -1,3 +1,4 @@
+import { parallelReader, translationIndex } from "./parallel.js";
 import { studyLens, lensSources, lensCredit } from "./study-lens.js";
 import { BOOK_LIST } from "./books.js";
 import { bookNumberFromId } from "./study-tools.js";
@@ -65,6 +66,8 @@ export function aquiferReader(read: <T>(part: string, key: string) => Promise<T>
   return {
     catalog,
     ...studyLens(read),
+    parallel: parallelReader(read),
+    translations: translationIndex(read),
     article: (item: AquiferItem) => read<AquiferArticle>(item.part, item.id),
     async book(bookId: string) {
       const book = bookNumberFromId(bookId);

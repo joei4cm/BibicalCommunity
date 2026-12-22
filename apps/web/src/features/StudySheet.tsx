@@ -1,3 +1,4 @@
+import { Parallel } from "./Parallel";
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -5,6 +6,7 @@ import {
   artForVerse,
   pathsForVerse,
   type StudyScene,
+  type ParallelMode,
   STUDY_COMMENTARIES,
   STUDY_SITES,
   STUDY_GUIDES,
@@ -61,6 +63,7 @@ export function StudySheet(props: StudyProps) {
   const { book, chapter, index, lang, verses, onSelect, onClose, localOnly, online } = props;
   const { t } = useTranslation();
   const r = copy(lang);
+  const [parallel, changeParallel] = useState<ParallelMode>(null);
   const [tab, setTab] = useState<(typeof tabs)[number]>("commentary");
 
   const [guideChoice, setGuideChoice] = useState<{ verse: number; id: string }>();
@@ -309,6 +312,24 @@ export function StudySheet(props: StudyProps) {
                     </button>
                   ))}
                 </details>
+              )}
+              {lang === "zh" && (
+                <Parallel
+                  key={"parallel-" + reference}
+                  book={book}
+                  chapter={chapter}
+                  verse={verse}
+                  end={verses[index]?.verseEnd}
+                  mode={parallel}
+                  change={changeParallel}
+                  go={(ch, v) => {
+                    const i = verses.findIndex(
+                      (row) => row.verse <= v && v <= (row.verseEnd ?? row.verse),
+                    );
+                    if (ch === chapter && i >= 0) onSelect(i);
+                    else props.onJump(book, ch, v);
+                  }}
+                />
               )}
               {lang === "zh" && (
                 <VerseNotes key={reference} loc={location} end={verses[index]?.verseEnd} />

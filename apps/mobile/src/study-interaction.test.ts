@@ -105,6 +105,17 @@ test("native lookup → cross-book comparison → restore → full chapter", asy
     await act(async () => await wait(230));
   };
   await mount();
+  await press("parallel-text");
+  assert.match(JSON.stringify(tree.toJSON()), /万物都是借着祂造的/);
+  await press("parallel-find");
+  await act(async () => id("parallel-input").props.onChangeText("１：３"));
+  await press("parallel-hit-ccb-43-1");
+  await press("parallel-filter-1");
+  assert.ok(id("parallel-hit-188905"));
+  await press("parallel-filter-0");
+  await act(async () => id("parallel-input").props.onChangeText("吞灭"));
+  assert.ok(id("parallel-hit-ccb-43-2"));
+  await press("parallel-find");
   await press("lens-note");
   assert.match(JSON.stringify(tree.toJSON()), /万物是藉/);
   await press("lens-question");

@@ -8,6 +8,10 @@ import {
   aquiferPassage,
   BOOK_LIST,
   lensBody,
+  findNotes,
+  parallelPassage,
+  parallelReader,
+  noteRange,
   lensSummary,
   orderSenses,
   type WordHit,
@@ -106,4 +110,82 @@ test("search by Chinese gloss, unpointed Hebrew, Greek or Strong's number and pr
   assert.ok((await reader.verse("Joel", 2, 28)).words.some((w) => w[2].includes("灵")));
   assert.equal(aquiferMatches(await reader.catalog(), "圣经辞典").length, 2775);
   assert.equal(aquiferMatches(await reader.catalog(), "翻译词典").length, 961);
+});
+
+test("parallel text preserves all chapter slots, bridges and verifiable notes across the 52-book gap", async () => {
+  let gaps = 0,
+    added = 0,
+    slots = 0,
+    bridges = 0,
+    ccb = 0,
+    uw = 0,
+    original = 0;
+  for (const book of BOOK_LIST) {
+    const data = await reader.parallel(book.id);
+    assert.equal(data.chapters.length, book.chapters);
+    for (const [i, chapter] of data.chapters.entries()) {
+      let expected = 1;
+      for (const [a, z, t] of chapter) {
+        assert.equal(a, expected);
+        assert.ok(z >= a && t.trim().length > 0);
+        assert.doesNotMatch(t, /<[^>]*>|[\x00-\x1f]/);
+        if (z > a) bridges++;
+        slots += z - a + 1;
+        expected = z + 1;
+      }
+      assert.equal(expected - 1, verseCount(book.id, i + 1));
+    }
+    const full = await reader.translations(book.id, data);
+    assert.equal(full.length, new Set(full.map((n) => n.id)).size);
+    original += full.length - data.notes.length;
+    if (!data.translated.length) {
+      gaps++;
+      added += data.notes.length;
+      assert.ok(data.notes.length > 0, book.id);
+    }
+    for (const n of data.notes) {
+      if (n.id.startsWith("ccb-")) ccb++;
+      else uw++;
+      assert.ok(
+        n.text &&
+          n.start <= n.end &&
+          n.start % 1000 >= 1 &&
+          n.end % 1000 <= verseCount(book.id, Math.floor(n.end / 1000)),
+      );
+      assert.ok(parallelPassage(data, Math.floor(n.end / 1000), n.end % 1000).notes.includes(n));
+    }
+  }
+  assert.deepEqual(
+    [gaps, added, slots, bridges, ccb, uw, original],
+    [52, 620, 31104, 134, 880, 96, 28073],
+  );
+});
+test("book search respects overlapping notes, full-width digits, verse ranges and order", async () => {
+  const ps = await reader.parallel("Ps");
+  assert.match(findNotes(ps.notes, "７４：１８")[0]!.text, /鸽子/);
+  assert.equal(noteRange(findNotes(ps.notes, "74:19")[0]!), "74:18–19");
+  assert.equal(parallelPassage(ps, 9, 1).notes.length, 0);
+  const across = [{ id: "test", start: 1001, end: 2001, text: "诗篇" }];
+  assert.equal(findNotes(across, "1:999", ps).length, 0);
+  assert.equal(findNotes(across, "1:6", ps).length, 1);
+  const row = await reader.parallel("Gen");
+  assert.deepEqual(parallelPassage(row, 13, 4).rows[0]!.slice(0, 2), [3, 4]);
+  assert.equal(parallelPassage(row, 13, 3, 4).rows.length, 1);
+  const lam = await reader.parallel("Lam");
+  assert.match(findNotes(lam.notes, "3:22")[0]!.text, /抄本/);
+  assert.equal(findNotes((await reader.parallel("3John")).notes, "旅途")[0]!.start, 1006);
+  const john = await reader.parallel("John");
+  assert.ok(
+    findNotes(await reader.translations("John", john), "万物").some((n) => n.kind === "note"),
+  );
+});
+test("retry a failed parallel read and reuse the in-flight book for the next verse", async () => {
+  let count = 0;
+  const read = parallelReader(async <T>() => {
+    if (++count === 1) throw new Error("missing");
+    return {} as T;
+  });
+  await assert.rejects(read("Ps"), /missing/);
+  await Promise.all([read("Ps"), read("Ps")]);
+  assert.equal(count, 2);
 });

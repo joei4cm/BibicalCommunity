@@ -568,3 +568,21 @@
   overflow-wrap: anywhere;
 }
 .verse-lens p, .word-reader p { white-space: pre-line; line-height: 1.85; }
+
+.parallel {
+  margin: 0 0 0.75rem;
+  padding: 0.2rem 0.8rem;
+  background: var(--study-wash);
+  border-radius: 1rem;
+}
+.parallel-tabs { display: flex; align-items: center; justify-content: space-between; gap: 0.25rem; flex-wrap: wrap; }
+.parallel-tabs button { min-height: 38px; }
+.parallel-tabs button span { background: var(--study-paper); padding: 0.1rem 0.42rem; font-size: 0.78rem; border-radius: 0.5rem; }
+.parallel-tabs button[aria-expanded="true"] { color: var(--lh-ink); }
+.parallel .parallel-line { font: 1.1rem/1.8 var(--lh-font-reader); }
+.parallel sup, .parallel-find strong { color: var(--lh-accent); }
+.parallel-find input { appearance: none; width: 100%; min-width: 0; padding: 0.55rem 0.75rem; border: 1px solid var(--lh-border); border-radius: 0.75rem; font: inherit; background: var(--study-paper); color: inherit; }
+.parallel-find .desk-chips { margin: 0.45rem 0; }
+.parallel-find details { padding: 0.55rem 0; border-top: 1px solid var(--lh-border); }
+.parallel-find details summary { color: var(--lh-ink); font-weight: 400; line-height: 1.6; }
+.parallel-find p { white-space: pre-line; }
