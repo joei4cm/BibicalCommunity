@@ -12,7 +12,7 @@ WEB = MOBILE.parent / "web"
 CORPUS = WEB / "public/corpus"
 TARGET = MOBILE / "assets/cuvs-v1.db"
 STUDY = WEB / "public/study"
-STUDY_DB = MOBILE / "assets/study-v3.db"
+STUDY_DB = MOBILE / "assets/study-v4.db"
 
 
 def chapters():

@@ -46,6 +46,13 @@ async function smoke() {
     const id = (name) => page.getByTestId(name);
     await page.locator('.verse-inline[data-verse="3"]').click();
     await id("reader-dock-study").click();
+    await id("parallel-text").click();
+    assert.match(await id("parallel-reading").innerText(), /万物都是借着祂造的/);
+    await id("parallel-find").click();
+    await id("parallel-input").fill("吞灭");
+    await id("parallel-hit-ccb-43-2").locator("summary").click();
+    assert.match(await id("parallel-hit-ccb-43-2").innerText(), /明白/);
+    await id("parallel-find").click();
     await id("lens-note").click();
     assert.match(await id("lens-note-0").innerText(), /万物/);
     await id("lens-words").click();

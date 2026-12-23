@@ -137,3 +137,18 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+加利利 · 译本对照与注释选读 (aquifer-parallel-*.pack)
+Biblica® Open Chinese Contemporary Bible 2023 (Simplified), also known
+as Biblica® 圣经当代译本开放资源 © 2023 Biblica, Inc. https://biblica.com/
+https://github.com/BibleAquifer/BiblicaOpenChineseContemporary2023Simplified
+Selected text and verse footnotes via Bible Aquifer. Galilee removed titles,
+paragraph markup and two Psalm superscription notes, retained verse bridges
+and arranged the text and footnotes by canonical verse number.
+unfoldingWord® Translation Notes © 2022 unfoldingWord https://unfoldingword.org/
+https://github.com/BibleAquifer/UWTranslationNotes
+Additional Chinese selections condensed and translated with AI by Galilee
+from the English text. Source identifiers are in scripts/uw-selections.tsv.
+Not individually reviewed by a theological editor. No endorsement implied.
+Both sources and adaptations licensed under CC BY-SA 4.0
+https://creativecommons.org/licenses/by-sa/4.0/

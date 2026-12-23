@@ -1,3 +1,4 @@
+import { Parallel } from "./Parallel";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -32,6 +33,7 @@ import {
   STUDY_ART,
   artForVerse,
   type StudyScene,
+  type ParallelMode,
   STUDY_GUIDES,
   CHAPTER_GUIDES_ZH,
   bundledCommentaryLanguage,
@@ -51,7 +53,7 @@ import {
   type StrongsEntry,
 } from "@logoshome/bible";
 import { t } from "@logoshome/shared";
-import asset from "../assets/study-v3.db";
+import asset from "../assets/study-v4.db";
 import { searchBundledText, bundledChapter, openBundledDatabase } from "./bundled-bible";
 import { CompareButton, ComparisonPane, Pin, useComparison } from "./StudyComparison";
 import { passageCard } from "./study-comparison";
@@ -91,7 +93,7 @@ const artAssets: Record<StudyScene["id"], number> = {
 let database: ReturnType<typeof openBundledDatabase> | undefined;
 
 function studyDatabase() {
-  database ??= openBundledDatabase("study-v3.db", asset).catch((error) => {
+  database ??= openBundledDatabase("study-v4.db", asset).catch((error) => {
     database = undefined;
     throw error;
   });
@@ -176,6 +178,7 @@ export function StudySheet(props: Props) {
   const lang = locale === "zh-CN" ? "zh" : locale;
   const { book, chapter, verse, title, verses, onVerse, onJump, onClose } = props;
   const index = verses.findIndex((v) => v.verse === verse);
+  const [parallel, changeParallel] = useState<ParallelMode>(null);
   const [tab, setTab] = useState<(typeof tabs)[number][0]>("studyTabCommentary");
   const [rows, setRows] = useState<Item[]>();
   const [failed, setFailed] = useState(false);
@@ -634,6 +637,25 @@ export function StudySheet(props: Props) {
                     </Pressable>
                   ))}
               </>
+            )}
+            {tab === "studyTabCommentary" && lang === "zh" && (
+              <Parallel
+                key={"parallel-" + ref}
+                reader={shelf}
+                book={book}
+                chapter={chapter}
+                verse={verse}
+                end={verses[index]?.verseEnd}
+                mode={parallel}
+                change={changeParallel}
+                go={(ch, v) => {
+                  const i = verses.findIndex(
+                    (row) => row.verse <= v && v <= (row.verseEnd ?? row.verse),
+                  );
+                  if (ch === chapter && i >= 0) onVerse(verses[i]!.verse);
+                  else props.onJump(book, ch, v);
+                }}
+              />
             )}
             {tab === "studyTabCommentary" && lang === "zh" && (
               <OpenNotes
