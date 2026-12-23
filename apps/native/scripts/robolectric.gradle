@@ -1,0 +1,19 @@
+// Resolve SDKs through Gradle (Maven Central, normal build cache) before
+// launching Robolectric. The sandbox must not fetch a runtime per test.
+// These are the API 28, 34 and 35 coordinates used by Robolectric 4.14.1.
+def sdkVersions = ['9-robolectric-4913185-2', '14-robolectric-10818077', '15-robolectric-12650502']
+def sdkDir = layout.buildDirectory.dir('robolectric-sdks')
+def prepareRuntimes = tasks.register('prepareRobolectricSdks', Sync) {
+    into sdkDir
+    sdkVersions.each { version ->
+        // One configuration per API prevents Gradle from evicting older versions.
+        def artifact = dependencies.create("org.robolectric:android-all:${version}@jar")
+        from configurations.detachedConfiguration(artifact)
+    }
+}
+tasks.withType(Test).configureEach {
+    dependsOn prepareRuntimes
+    systemProperty 'robolectric.dependency.dir', sdkDir.get().asFile.absolutePath
+    systemProperty 'robolectric.usePreinstrumentedJars', 'false'
+    maxHeapSize = '1536m'
+}
