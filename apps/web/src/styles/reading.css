@@ -1216,3 +1216,6 @@ body:has(.bible-reader) .tab-bar a.active {
   font-size: .85rem;
 }
 .backup-stats strong { display: block; font: bold 1.6rem/1.4 var(--lh-font-reader); color: var(--lh-accent); }
+.epub-sources {padding:.5rem .8rem;border-radius:.7rem;background:var(--lh-accent-soft);color:var(--lh-ink);max-height:27dvh;overflow:auto}
+.epub-sources summary {cursor:pointer;color:var(--lh-accent)}
+.epub-sources p {white-space:pre-wrap;overflow-wrap:anywhere}

@@ -56,6 +56,29 @@ export function sqliteBooks(scope: string): EpubStore {
       );
       return rows.map((r) => JSON.parse(r.data) as EpubBook);
     },
+    async marks(id) {
+      const db = await database();
+      const rows = await db.getAllAsync<{ data: string }>(
+        "SELECT data FROM volumes WHERE scope=? AND id=? AND rowKey BETWEEN 'z' AND 'z~'",
+        scope,
+        id,
+      );
+      return rows.map((row) => JSON.parse(row.data)).filter(Boolean);
+    },
+    async pages(id, start, count) {
+      const db = await database();
+      const keys = Array.from({ length: count }, (_, i) => "p" + (start + i));
+      const rows = await db.getAllAsync<{ rowKey: string; data: string }>(
+        "SELECT rowKey,data FROM volumes WHERE scope=? AND id=? AND rowKey IN (" +
+          keys.map(() => "?").join(",") +
+          ")",
+        scope,
+        id,
+        ...keys,
+      );
+      const map = new Map(rows.map((row) => [row.rowKey, row.data]));
+      return keys.map((k) => JSON.parse(map.get(k)!));
+    },
     async get<T>(id: string, key: string) {
       const db = await database();
       const row = await db.getFirstAsync<{ data: string }>(

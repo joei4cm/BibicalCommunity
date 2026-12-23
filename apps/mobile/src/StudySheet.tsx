@@ -1,4 +1,4 @@
-import { PersonalBooks, useBooks } from "./PersonalBooks";
+import { PersonalBooks, useBooks, BookReaderModal } from "./PersonalBooks";
 import { Parallel } from "./Parallel";
 import { useEffect, useState } from "react";
 import {
@@ -514,6 +514,7 @@ export function StudySheet(props: Props) {
             {personalShelf && (tab === "library" || tab === "studyTabCommentary") && (
               <PersonalBooks
                 shelf={personalShelf}
+                jump={onJump}
                 library={tab === "library"}
                 label={title + ":" + formatVerseNumLabel(verse, verses[index]?.verseEnd)}
               />
@@ -838,6 +839,15 @@ export function StudySheet(props: Props) {
             )}
           </ScrollView>
         </View>
+        {personalShelf && (
+          <BookReaderModal
+            shelf={personalShelf}
+            label={title + ":" + formatVerseNumLabel(verse, verses[index]?.verseEnd)}
+            verses={verses}
+            verse={verse}
+            select={onVerse}
+          />
+        )}
         {article &&
           ("lexeme" in article ? (
             <WordReader

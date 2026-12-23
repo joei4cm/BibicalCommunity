@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { getBook, getTranslation } from "@logoshome/bible";
+import { localBooks } from "../lib/epub-library";
+import { getBook, getTranslation, readMarks, citation, onVerse } from "@logoshome/bible";
 import { Icon } from "../components/icons";
 import { api } from "../lib/api";
 import { encryptJson } from "../lib/note-crypto";
@@ -121,6 +122,70 @@ type EditorProps = {
   onSaved?: () => void;
 };
 
+function RelatedMarks({
+  id,
+  append,
+  disabled,
+}: {
+  id: string;
+  append: (text: string) => void;
+  disabled: boolean;
+}) {
+  const [sources, set] = useState<string[]>([]);
+  useEffect(() => {
+    const ref = verseSource(id);
+    const scope = localStorage.getItem("lh.userId");
+    if (!scope || !ref) return;
+    let active = true;
+    const store = localBooks(scope);
+    void store
+      .list()
+      .then(async (books) => {
+        const marks = await readMarks(store, books);
+        if (active && localStorage.getItem("lh.userId") === scope) {
+          set(
+            marks
+              .filter((m) =>
+                onVerse(m, {
+                  book: ref.book,
+                  chapter: ref.chapter,
+                  verse: ref.verseStart,
+                  end: ref.verseEnd,
+                }),
+              )
+              .map((m) => citation(m, books.find((b) => m.id === b.id)!)),
+          );
+        }
+      })
+      .catch(() => {
+        /* Lack of book storage must not prevent journaling. */
+      });
+    return () => {
+      active = false;
+    };
+  }, [id]);
+  if (!sources.length) return null;
+  return (
+    <details className="epub-sources">
+      <summary>引用本节划线与批注 · {sources.length}</summary>
+      {sources.map((source, i) => (
+        <div key={i}>
+          <p>{source}</p>
+          <button
+            type="button"
+            className="btn"
+            data-testid="epub-append"
+            disabled={disabled}
+            onClick={() => append(source)}
+          >
+            附到笔记末尾
+          </button>
+        </div>
+      ))}
+    </details>
+  );
+}
+
 export function NoteSheet({
   id,
   reference,
@@ -221,9 +286,7 @@ export function NoteSheet({
             <Icon name="close" />
           </button>
         </header>
-        {(excerpt || context) && (
-          <blockquote tabIndex={0}>{excerpt || context}</blockquote>
-        )}
+        {(excerpt || context) && <blockquote tabIndex={0}>{excerpt || context}</blockquote>}
         <OtherVersions journal={journal} />
         <textarea
           ref={input}
@@ -235,6 +298,17 @@ export function NoteSheet({
           value={journal.text}
           onChange={(e) => journal.edit(e.target.value)}
         />
+        {verse && lang === "zh" && (
+          <RelatedMarks
+            key={id}
+            id={id}
+            disabled={!journal.ready || journal.busy}
+            append={(text) => {
+              journal.edit([journal.text, text].filter(Boolean).join("\n\n"));
+              input.current?.focus();
+            }}
+          />
+        )}
         {journal.failed && <p role="alert">{t("draft.warning")}</p>}
         {!journal.canSave && <p role="alert">{t("draft.noReference")}</p>}
         {journal.status === "failed" && <p role="alert">{t("draft.retryNote")}</p>}

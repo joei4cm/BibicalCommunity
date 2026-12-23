@@ -264,6 +264,8 @@ export function StudySheet(props: StudyProps) {
             {lang === "zh" && (
               <PersonalBooks
                 at={{ book, chapter, verse, end: current?.verseEnd }}
+                parallel={{verses,index,select:onSelect,edition:props.edition}}
+                jump={props.onJump}
                 label={reference}
                 tab={tab}
               />

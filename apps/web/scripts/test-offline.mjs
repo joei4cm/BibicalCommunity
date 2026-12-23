@@ -108,6 +108,28 @@ try {
     name: "同行.epub", mimeType: "application/epub+zip", buffer: Buffer.from(sample),
   });
   await id("epub-open").waitFor();
+  await id("epub-query").fill("万物");
+  await tap("epub-search");
+  await tap("epub-result");
+  assert.equal(await id("epub-line-2").getAttribute("aria-pressed"),"true");
+  await tap("epub-split");
+  assert.match(await id("epub-bible").innerText(),/万物/);
+  await tap("epub-verse-4");
+  await id("epub-link").filter({hasText:"1:4"}).waitFor();
+  await tap("epub-verse-3");
+  await id("epub-link").filter({hasText:"1:3"}).waitFor();
+  await tap("epub-mark");
+  await id("epub-note").fill("起初的应许");
+  await page.getByRole("button",{name:"松绿",exact:true}).tap();
+  await id("epub-reader").getByText("已存本机").waitFor();
+  await tap("epub-done");
+  await tap("epub-close");
+  await id("epub-query").fill("应许");
+  await tap("epub-search");
+  await tap("epub-mark-hit");
+  await id("epub-line-2").locator('[data-ink="green"]').waitFor();
+  await tap("epub-close");
+  await tap("epub-clear");
   await tap("reader-study-tab-commentary");
   await tap("epub-hit");
   assert.equal(await id("epub-line-1").getAttribute("aria-pressed"), "true");

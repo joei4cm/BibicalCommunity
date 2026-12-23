@@ -1,6 +1,16 @@
+import {
+  BookDesk,
+  Scripture,
+  MarkEditor,
+  InkText,
+  markSelection,
+  type ParallelProps,
+} from "./BookStudy";
 import { useState, useEffect, useRef, useSyncExternalStore, useLayoutEffect } from "react";
 import {
   PersonalShelf,
+  pageMark,
+  onVerse,
   EPUB_LIMIT,
   EpubError,
   matchNames,
@@ -19,12 +29,14 @@ function Volume({
   shelf,
   reading,
   label,
+  parallel,
 }: {
   shelf: PersonalShelf;
   reading: EpubReading;
+  parallel: ParallelProps;
   label: string;
 }) {
-  const { hits, busy, message } = shelf.snapshot();
+  const { hits, busy, message, marks, markError } = shelf.snapshot();
   const { book, page, index, line } = reading;
   const dialog = useRef<HTMLDialogElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -32,6 +44,9 @@ function Volume({
   const [contents, setContents] = useState(false);
   const [query, filter] = useState("");
   const [size, resize] = useState(18);
+  const [split, compare] = useState(false);
+  const [editing, edit] = useState(false);
+  const mark = pageMark(marks, reading);
   const match = readingHit(reading, hits);
   useLayoutEffect(() => {
     const el = dialog.current!;
@@ -45,18 +60,32 @@ function Volume({
     visiblePage.current = contents ? null : index;
     el.scrollTop = contents ? 0 : Math.max(0, (el.children[line] as HTMLElement)?.offsetTop - 32);
   }, [index, line, contents, book.id, query]);
+  useLayoutEffect(() => {
+    const box = scroll.current;
+    if (!box || contents) return;
+    let width = box.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (box.clientWidth === width) return;
+      width = box.clientWidth;
+      const target = box.children[line] as HTMLElement | undefined;
+      if (target) box.scrollTop = Math.max(0, target.offsetTop - 32);
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [line, contents]);
   const [limit, more] = useState(40);
   const list = matchingChapters(book, query);
   return (
     <dialog
-      className="personal-reader"
+      className={"personal-reader" + (split && !contents ? " is-split" : "")}
       ref={dialog}
       aria-label={book.title}
       data-testid="epub-reader"
       onCancel={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (contents) setContents(false);
+        if (editing) edit(false);
+        else if (contents) setContents(false);
         else shelf.close();
       }}
     >
@@ -66,7 +95,24 @@ function Volume({
             ‹ 返回
           </button>
           <strong>{book.title}</strong>
-          <button type="button" data-testid="epub-toc" onClick={() => setContents(!contents)}>
+          {!contents && (
+            <button
+              type="button"
+              data-testid="epub-split"
+              aria-pressed={split}
+              onClick={() => compare(!split)}
+            >
+              {split ? "收起" : "对读"}
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="epub-toc"
+            onClick={() => {
+              edit(false);
+              setContents(!contents);
+            }}
+          >
             {contents ? "正文" : "目录"}
           </button>
         </div>
@@ -100,51 +146,81 @@ function Volume({
             </button>
           </div>
         )}
-        <div ref={scroll} className="epub-paper" tabIndex={0} style={{ fontSize: size }}>
-          {contents ? (
-            <>
-              {list.slice(0, limit).map(([n, t]) => (
+        <div className="epub-columns">
+          {split && !contents && <Scripture {...parallel} label={label} />}
+          <div ref={scroll} className="epub-paper" tabIndex={0} style={{ fontSize: size }}>
+            {contents ? (
+              <>
+                {list.slice(0, limit).map(([n, t]) => (
+                  <button
+                    className="epub-title"
+                    type="button"
+                    key={n}
+                    onClick={() => {
+                      void shelf.open(book, n).then(() => setContents(false));
+                    }}
+                  >
+                    {t} <small>{n + 1}</small>
+                  </button>
+                ))}
+                {!list.length && <small>没有匹配的章节</small>}
+                {list.length > limit && (
+                  <button type="button" onClick={() => more(limit + 40)}>
+                    更多章节 · {limit} / {list.length} ↓
+                  </button>
+                )}
+              </>
+            ) : (
+              page.lines.map((text, i) => (
                 <button
-                  className="epub-title"
                   type="button"
-                  key={n}
-                  onClick={() => {
-                    void shelf.open(book, n).then(() => setContents(false));
+                  key={i}
+                  className="epub-line"
+                  data-testid={"epub-line-" + i}
+                  aria-pressed={i === line}
+                  onClick={(e) => {
+                    if (
+                      window.getSelection()?.isCollapsed !== false ||
+                      !e.currentTarget.contains(window.getSelection()?.anchorNode ?? null)
+                    ) {
+                      edit(false);
+                      void shelf.open(book, index, i);
+                    }
                   }}
                 >
-                  {t} <small>{n + 1}</small>
+                  <InkText text={text} mark={pageMark(marks, reading, i)} />
                 </button>
-              ))}
-              {!list.length && <small>没有匹配的章节</small>}
-              {list.length > limit && (
-                <button type="button" onClick={() => more(limit + 40)}>
-                  更多章节 · {limit} / {list.length} ↓
-                </button>
-              )}
-            </>
-          ) : (
-            page.lines.map((text, i) => (
-              <button
-                type="button"
-                key={i}
-                className="epub-line"
-                data-testid={"epub-line-" + i}
-                aria-pressed={i === line}
-                onClick={() => void shelf.open(book, index, i)}
-              >
-                {text}
-              </button>
-            ))
-          )}
+              ))
+            )}
+          </div>
         </div>
+        {markError && !editing && (
+          <button type="button" onClick={() => void shelf.retryMarks()}>
+            批注未保存 · 重试
+          </button>
+        )}
         {message && <small role="status">{message}</small>}
-        {!contents && (
+        {editing && mark && (
+          <MarkEditor shelf={shelf} reading={reading} label={label} done={() => edit(false)} />
+        )}
+        {!contents && !(editing && mark) && (
           <>
             <div className="epub-bar epub-link">
-              <small>{match >= 0 ? matchNames[hits[match]!.link[4]] : "点段落选取"}</small>
+              <button
+                type="button"
+                data-testid="epub-mark"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  markSelection(shelf, reading, label, scroll.current);
+                  edit(true);
+                }}
+              >
+                {mark ? "✎ 查看批注" : "✎ 划线批注"}
+              </button>
               <button
                 type="button"
                 disabled={!!busy}
+                title={match >= 0 ? matchNames[hits[match]!.link[4]] : "将当前段落关联到所选经文"}
                 data-testid="epub-link"
                 onClick={() => void shelf.link()}
               >
@@ -215,11 +291,23 @@ function Passage({ shelf, hit }: { shelf: PersonalShelf; hit: EpubHit }) {
   );
 }
 
-export function PersonalBooks({ at, label, tab }: { at: EpubRef; label: string; tab: string }) {
+export function PersonalBooks({
+  at,
+  label,
+  tab,
+  parallel,
+  jump,
+}: {
+  parallel: ParallelProps;
+  jump: (book: string, ch: number, verse: number) => void;
+  at: EpubRef;
+  label: string;
+  tab: string;
+}) {
   const [shelf] = useState(
     () => new PersonalShelf(localBooks(localStorage.getItem("lh.userId") || "guest")),
   );
-  const { books, hits, busy, message, reading } = useSyncExternalStore(
+  const { books, hits, busy, message, reading, marks, saving, markError } = useSyncExternalStore(
     shelf.subscribe,
     shelf.snapshot,
   );
@@ -227,12 +315,18 @@ export function PersonalBooks({ at, label, tab }: { at: EpubRef; label: string; 
   const [limit, more] = useState(2);
   const input = useRef<HTMLInputElement>(null);
   const { book, chapter, verse, end } = at;
+  useEffect(() => () => shelf.clearSearch(), [shelf]);
   useEffect(() => {
     more(2);
     void shelf.locate({ book, chapter, verse, end });
   }, [shelf, book, chapter, verse, end]);
   const library = tab === "library";
-  if (!library && (tab !== "commentary" || (!hits.length && !busy && !reading))) return null;
+  if (
+    !library &&
+    (tab !== "commentary" ||
+      (!hits.length && !busy && !reading && !marks.some((m) => onVerse(m, at))))
+  )
+    return null;
   return (
     <section className="personal-books" data-testid="epub-shelf">
       {library && (
@@ -258,7 +352,7 @@ export function PersonalBooks({ at, label, tab }: { at: EpubRef; label: string; 
             />
             <button
               type="button"
-              disabled={!!busy}
+              disabled={!!busy || saving || markError}
               data-testid="epub-import"
               onClick={() => input.current?.click()}
             >
@@ -269,6 +363,7 @@ export function PersonalBooks({ at, label, tab }: { at: EpubRef; label: string; 
         </>
       )}
       {(busy || (library && message)) && <p role="status">{busy || message}</p>}
+      <BookDesk shelf={shelf} library={library} jump={jump} />
       {library &&
         books.map((b) => (
           <div className="epub-item" key={b.id}>
@@ -289,21 +384,21 @@ export function PersonalBooks({ at, label, tab }: { at: EpubRef; label: string; 
                 type="button"
                 aria-label={"移除 " + b.title}
                 data-testid="epub-remove"
-                disabled={!!busy}
+                disabled={!!busy || saving || markError}
                 onClick={() => ask(b.id)}
               >
                 移除
               </button>
             ) : (
               <div className="epub-bar">
-                <small>同时移除本机进度和关联？</small>
+                <small>同时删除本机划线、批注、关联和进度？</small>
                 <button type="button" onClick={() => ask("")}>
                   取消
                 </button>
                 <button
                   type="button"
                   data-testid="epub-confirm"
-                  disabled={!!busy}
+                  disabled={!!busy || saving || markError}
                   onClick={() => {
                     ask("");
                     void shelf.remove(b);
@@ -330,7 +425,7 @@ export function PersonalBooks({ at, label, tab }: { at: EpubRef; label: string; 
           )}
         </>
       )}
-      {reading && <Volume shelf={shelf} reading={reading} label={label} />}
+      {reading && <Volume parallel={parallel} shelf={shelf} reading={reading} label={label} />}
     </section>
   );
 }
