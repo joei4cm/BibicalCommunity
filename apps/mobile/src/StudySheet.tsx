@@ -1,3 +1,4 @@
+import { PersonalBooks, useBooks } from "./PersonalBooks";
 import { Parallel } from "./Parallel";
 import { useEffect, useState } from "react";
 import {
@@ -189,6 +190,7 @@ export function StudySheet(props: Props) {
   const [limit, setLimit] = useState(12);
   const [path, setPath] = useState<StudyPath>();
   const tray = useComparison();
+  const personalShelf = useBooks(lang === "zh", { book, chapter, verse, end: verses[index]?.verseEnd });
   const [article, setArticle] = useState<AquiferItem | Classic | WordSelection>();
   const covered = tray.visible || !!article;
   const closeArticle = () => setArticle(undefined);
@@ -509,6 +511,13 @@ export function StudySheet(props: Props) {
             key={ref + tab + (tab === "studyArt" ? (scene?.id ?? "") : (path?.title.en ?? ""))}
             contentContainerStyle={s.content}
           >
+            {personalShelf && (tab === "library" || tab === "studyTabCommentary") && (
+              <PersonalBooks
+                shelf={personalShelf}
+                library={tab === "library"}
+                label={title + ":" + formatVerseNumLabel(verse, verses[index]?.verseEnd)}
+              />
+            )}
             {tab === "studyTabCommentary" && suggestions.length > 0 && (
               <View style={s.topics}>
                 {suggestions.map((item) => (

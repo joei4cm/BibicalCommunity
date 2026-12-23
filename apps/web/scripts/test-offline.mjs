@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { strToU8, zipSync } from "fflate";
 import { preview } from "vite";
 
 const packaged = process.env.PACKAGED_DIST;
@@ -96,6 +97,40 @@ try {
   await tap("study-prev");
   await id("parallel-reading").filter({hasText:"万物"}).waitFor();
   await tap("parallel-text");
+  // Import and edit a personal EPUB without leaving the offline reader.
+  await tap("reader-study-tab-library");
+  const sample = zipSync({
+    "META-INF/container.xml": strToU8('<container><rootfile full-path="b.opf"/></container>'),
+    "b.opf": strToU8('<package><title>同行</title><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><itemref idref="a"/></package>'),
+    "a.xhtml": strToU8('<html><body><h1>起初</h1><p>参约翰福音 1:3</p><p>万物</p><img src="https://example.org/external.jpg"/></body></html>'),
+  });
+  await id("epub-file").setInputFiles({
+    name: "同行.epub", mimeType: "application/epub+zip", buffer: Buffer.from(sample),
+  });
+  await id("epub-open").waitFor();
+  await tap("reader-study-tab-commentary");
+  await tap("epub-hit");
+  assert.equal(await id("epub-line-1").getAttribute("aria-pressed"), "true");
+  await tap("epub-link");
+  await id("epub-link").filter({ hasText: "关联本段" }).waitFor();
+  await tap("epub-line-2");
+  await id("epub-reader").locator('[aria-pressed=true]').filter({ hasText: "万物" }).waitFor();
+  await tap("epub-link");
+  await id("epub-link").filter({ hasText: "解除关联" }).waitFor();
+  await tap("epub-close");
+  await id("epub-hit").filter({ hasText: "手动关联" }).waitFor();
+  await tap("reader-study-tab-library");
+  await tap("epub-open");
+  assert.equal(await id("epub-line-2").getAttribute("aria-pressed"), "true");
+  await tap("epub-toc");
+  await page.getByRole("searchbox", {name:"查找目录标题"}).fill("起初");
+  await page.locator(".epub-title").tap();
+  await id("epub-reader").locator('[aria-pressed=true]').filter({ hasText: "起初" }).waitFor();
+  await tap("epub-close");
+  await tap("epub-remove");
+  await tap("epub-confirm");
+  await id("epub-open").waitFor({ state: "detached" });
+  await tap("reader-study-tab-commentary");
   await tap("lens-note");
   assert.match(await id("lens-note-0").innerText(), /万物/);
   await tap("lens-question");
