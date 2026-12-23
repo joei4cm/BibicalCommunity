@@ -28,6 +28,7 @@ function Volume({
   const { book, page, index, line } = reading;
   const dialog = useRef<HTMLDialogElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const visiblePage = useRef<number | null>(null);
   const [contents, setContents] = useState(false);
   const [query, filter] = useState("");
   const [size, resize] = useState(18);
@@ -39,7 +40,9 @@ function Volume({
   }, []);
   useLayoutEffect(() => {
     const el = scroll.current;
-    if (!el) return;
+    // Only scroll on navigation. Selecting a visible paragraph must keep it under the finger.
+    if (!el || (!contents && visiblePage.current === index)) return;
+    visiblePage.current = contents ? null : index;
     el.scrollTop = contents ? 0 : Math.max(0, (el.children[line] as HTMLElement)?.offsetTop - 32);
   }, [index, line, contents, book.id, query]);
   const [limit, more] = useState(40);
@@ -106,8 +109,7 @@ function Volume({
                   type="button"
                   key={n}
                   onClick={() => {
-                    setContents(false);
-                    void shelf.open(book, n);
+                    void shelf.open(book, n).then(() => setContents(false));
                   }}
                 >
                   {t} <small>{n + 1}</small>

@@ -137,9 +137,14 @@ function paragraphs(bytes: Uint8Array) {
     title = "",
     inTitle = false,
     heading = false,
+    h1 = false,
+    firstTitle = "",
     id = "";
   function flush() {
     const value = text.replace(/\s+/g, " ").trim();
+    // A series label or subtitle may precede the actual chapter title.
+    if (h1 && !firstTitle) firstTitle = value;
+    h1 = false;
     for (let p = 0; p < value.length; p += 1800) {
       limit(lines.length < 50000);
       lines.push({ text: value.slice(p, p + 1800), heading, id });
@@ -170,6 +175,7 @@ function paragraphs(bytes: Uint8Array) {
       if (!body) return;
       if (block.test(tag)) {
         flush();
+        h1 = tag === "h1";
         heading = /^h[1-6]$/.test(tag) || a.class === "tag";
         id = a.id ?? "";
       }
@@ -193,10 +199,13 @@ function paragraphs(bytes: Uint8Array) {
   );
   return {
     lines,
-    title: (lines.find((l) => l.heading)?.text || title.trim() || lines[0]?.text || "").slice(
-      0,
-      88,
-    ),
+    title: (
+      firstTitle ||
+      lines.find((l) => l.heading)?.text ||
+      title.trim() ||
+      lines[0]?.text ||
+      ""
+    ).slice(0, 88),
   };
 }
 

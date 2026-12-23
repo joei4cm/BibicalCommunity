@@ -61,6 +61,9 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.epub-hit span:first-child {
+  text-wrap: balance;
+}
 .epub-hit b {
   font-size: 0.76rem;
   margin-right: 0.45rem;

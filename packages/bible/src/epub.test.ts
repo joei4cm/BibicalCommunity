@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { zipSync, strToU8 } from "fflate";
 import { epubReferences } from "./epub-refs.js";
-import { parseEpub, PersonalShelf, type EpubStore, type EpubRows, type EpubBook } from "./epub.js";
+import {
+  parseEpub,
+  matchingChapters,
+  PersonalShelf,
+  type EpubStore,
+  type EpubRows,
+  type EpubBook,
+} from "./epub.js";
 
 const counts = JSON.parse(
   readFileSync(new URL("../../../apps/web/src/lib/cuvs-counts.json", import.meta.url), "utf8"),
@@ -54,6 +61,13 @@ test("spine order and chapter anchors, merged verses, no scripts or hidden text"
     [1003, 1003, 0, 1, 3],
     [1002, 1003, 1, 1, 2],
   ]);
+});
+test("chapter search prefers the question over a series label", async () => {
+  const { book } = await parseEpub(
+    sample('<p class="tag">问答 · 1</p><h1>生与死中唯一的安慰是什么？</h1>'),
+    counts,
+  );
+  assert.deepEqual(matchingChapters(book, "唯一的安慰"), [[1, "生与死中唯一的安慰是什么？"]]);
 });
 test("rejects broken, encrypted, unsafe and oversized inputs", async () => {
   await assert.rejects(parseEpub(strToU8("broken"), counts), /未能读取/);
