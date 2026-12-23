@@ -1,4 +1,5 @@
 import { Parallel } from "./Parallel";
+import { PersonalBooks } from "./PersonalBooks";
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -260,6 +261,13 @@ export function StudySheet(props: StudyProps) {
             ))}
           </nav>
           <div className="study-pages" ref={body} tabIndex={0}>
+            {lang === "zh" && (
+              <PersonalBooks
+                at={{ book, chapter, verse, end: current?.verseEnd }}
+                label={reference}
+                tab={tab}
+              />
+            )}
             <div hidden={tab !== "commentary"}>
               {suggested.length > 0 && (
                 <div className="path-clues">

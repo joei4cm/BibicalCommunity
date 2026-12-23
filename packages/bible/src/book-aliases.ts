@@ -215,7 +215,7 @@ const ZH_ABBR_TO_OSIS: Record<string, string> = {
   啟示錄: "Rev",
 };
 
-const ZH_ABBR_KEYS = Object.keys(ZH_ABBR_TO_OSIS).sort((a, b) => b.length - a.length);
+export const ZH_ABBR_KEYS = Object.keys(ZH_ABBR_TO_OSIS).sort((a, b) => b.length - a.length);
 
 /** Exact Chinese abbr / full-name → OSIS, or null. */
 export function osisFromZhToken(raw: string): string | null {

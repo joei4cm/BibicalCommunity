@@ -27,18 +27,54 @@ require.extensions[".jpg"] = require.extensions[".db"] = (module) => {
 };
 native("react-native", {
   ...Object.fromEntries(
-    "View Text Image TextInput Pressable ScrollView ActivityIndicator Modal"
+    "View Text Image TextInput Pressable ScrollView ActivityIndicator Modal SafeAreaView"
       .split(" ")
       .map((k) => [k, k]),
   ),
   Keyboard: { dismiss() {} },
   StyleSheet: { create: (s) => s, hairlineWidth: 1 },
 });
+native("expo-document-picker", {
+  getDocumentAsync: async () => ({ canceled: false, assets: [{ uri: "file:///sample.epub" }] }),
+});
+native("expo-file-system/next", {
+  Paths: { cache: { uri: "file:///cache/" } },
+  File: class {
+    size = 1000;
+    constructor(public uri: string) {}
+    bytes() {
+      return execFileSync("python3", [
+        "-c",
+        `
+import sys,zipfile
+with zipfile.ZipFile(sys.stdout.buffer,"w") as z:
+ z.writestr("META-INF/container.xml",'<container><rootfile full-path="b.opf"/></container>')
+ z.writestr("b.opf",'<package><title>同行</title><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><itemref idref="a"/></package>')
+ z.writestr("a.xhtml",'<html><body><h1>约翰福音 1:3</h1><p>万物</p></body></html>')
+`,
+      ]);
+    }
+  },
+});
 native("expo-sqlite", {
   importDatabaseFromAssetAsync: async () => {},
   openDatabaseAsync: async (name: string) => {
-    const db = new DatabaseSync("assets/" + name, { readOnly: true });
+    const db =
+      name === "personal-books-v1.db"
+        ? new DatabaseSync(":memory:")
+        : new DatabaseSync("assets/" + name, { readOnly: true });
     return {
+      runAsync: async (sql, ...args) => db.prepare(sql).run(...args),
+      async withExclusiveTransactionAsync(run) {
+        db.exec("BEGIN");
+        try {
+          await run(this);
+          db.exec("COMMIT");
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      },
       execAsync: async (sql) => db.exec(sql),
       getFirstAsync: async (sql, ...args) => db.prepare(sql).get(...args),
       getAllAsync: async (sql, ...args) => db.prepare(sql).all(...args),
@@ -231,6 +267,22 @@ test("native lookup → cross-book comparison → restore → full chapter", asy
   await press("pin-Gen.1.1");
   assert.equal(pinned().at(-1), "Gen.1.1");
   await press("study-tab-library");
+  await press("epub-import");
+  await press("study-tab-studyTabCommentary");
+  await press("epub-hit");
+  assert.equal(id("epub-line-0").props.accessibilityState.selected, true);
+  await press("epub-line-1");
+  await press("epub-link");
+  await press("epub-close");
+  await press("study-tab-library");
+  await press("epub-open");
+  assert.equal(id("epub-line-1").props.accessibilityState.selected, true);
+  await press("epub-close");
+  const { sqliteBooks } = require("./epub-library");
+  assert.equal((await sqliteBooks("other").list()).length, 0);
+  await press("epub-remove");
+  await press("epub-confirm");
+  assert.equal(tree.root.findAllByProps({ testID: "epub-open" }).length, 0);
   assert.ok(id("compare-group"));
   await press("compare-open");
   await press("read-John.3.16-17");
