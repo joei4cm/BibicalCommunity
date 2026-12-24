@@ -1,6 +1,6 @@
-import {randomUUID as draftId} from "expo-crypto";
-import {comparisonKey} from "../../src/study-owner";
-import {studyVault} from "../../src/study-vault";
+import { randomUUID as draftId } from "expo-crypto";
+import { comparisonKey } from "../../src/study-owner";
+import { studyVault } from "../../src/study-vault";
 import { verseOffset } from "../../src/verse-offset";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -355,18 +355,40 @@ export default function BibleScreen() {
     }
   }
 
-  async function storeVerseDraft(){
-    if(selectedVerse==null||!noteText.trim())return;
+  async function storeVerseDraft() {
+    if (selectedVerse == null || !noteText.trim()) return;
     setAnnBusy(true);
-    try{
-      const vault=studyVault(await comparisonKey());
-      if(!vault){setAnnMsg("login_required");return}
-      const revision=draftId();
-      await vault.remember([{id:"draft."+revision,revision,updatedAt:Date.now(),translationId,
-        ref:{book:bookId,chapter:chapterNum,verse:selectedVerse,end:selectedVerse},text:noteText,
-        journalId:["verse",translationId,bookId,chapterNum,selectedVerse,selectedVerse].join(".")}]);
+    try {
+      const vault = studyVault(await comparisonKey());
+      if (!vault) {
+        setAnnMsg("login_required");
+        return;
+      }
+      const revision = draftId();
+      await vault.remember([
+        {
+          id: "draft." + revision,
+          revision,
+          updatedAt: Date.now(),
+          translationId,
+          ref: { book: bookId, chapter: chapterNum, verse: selectedVerse, end: selectedVerse },
+          text: noteText,
+          journalId: [
+            "verse",
+            translationId,
+            bookId,
+            chapterNum,
+            selectedVerse,
+            selectedVerse,
+          ].join("."),
+        },
+      ]);
       setAnnMsg("已加密保存到书房的研经手记");
-    }catch{setAnnMsg("未保存，请检查设备空间。")}finally{setAnnBusy(false)}
+    } catch {
+      setAnnMsg("未保存，请检查设备空间。");
+    } finally {
+      setAnnBusy(false);
+    }
   }
 
   async function saveNote() {
@@ -376,8 +398,8 @@ export default function BibleScreen() {
       if (!(await requireAuth())) return;
       if (selectedVerse == null || !noteText.trim()) return;
       const { ciphertext, iv } = await encryptJson({ text: noteText.trim() }, "note");
-      const vault=studyVault(await comparisonKey());
-      const receipt=await api<{id:string}>("/v1/annotations", {
+      const vault = studyVault(await comparisonKey());
+      const receipt = await api<{ id: string }>("/v1/annotations", {
         method: "POST",
         body: JSON.stringify({
           translationId,
@@ -392,9 +414,19 @@ export default function BibleScreen() {
           iv,
         }),
       });
-      if(receipt.id)await vault?.remember([{id:receipt.id,text:noteText.trim(),updatedAt:Date.now(),translationId,
-       ref:{book:bookId,chapter:chapterNum,verse:selectedVerse,end:selectedVerse}}]).catch(()=>{});
-      setNoteDrafts(rows => rows[noteKey] === noteText ? { ...rows, [noteKey]: "" } : rows);
+      if (receipt.id)
+        await vault
+          ?.remember([
+            {
+              id: receipt.id,
+              text: noteText.trim(),
+              updatedAt: Date.now(),
+              translationId,
+              ref: { book: bookId, chapter: chapterNum, verse: selectedVerse, end: selectedVerse },
+            },
+          ])
+          .catch(() => {});
+      setNoteDrafts((rows) => (rows[noteKey] === noteText ? { ...rows, [noteKey]: "" } : rows));
       setAnnMsg("saved");
       await refreshAnnotations();
     } catch (e) {
@@ -409,7 +441,7 @@ export default function BibleScreen() {
     setAnnMsg(null);
     try {
       if (!(await requireAuth())) return;
-      const vault=studyVault(await comparisonKey());
+      const vault = studyVault(await comparisonKey());
       await api(`/v1/annotations/${id}`, { method: "DELETE" });
       await vault?.forget(id);
       setAnnMsg("deleted");
@@ -490,24 +522,47 @@ export default function BibleScreen() {
       ? t(locale, "reader.external.endao")
       : t(locale, "reader.external.weread");
 
-  const [localNotes,showLocal]=useState<AnnotationRow[]>([]);
-  useEffect(()=>{
-    let current=true;
+  const [localNotes, showLocal] = useState<AnnotationRow[]>([]);
+  useEffect(() => {
+    let current = true;
     showLocal([]);
-    if(studying)return;
-    void comparisonKey().then(async scope=>{
-      const entries=await studyVault(scope)?.list()??[];
-      if(!current||scope!==await comparisonKey()||!current)return;
-      showLocal(entries
-       .filter(n=>!n.revision&&n.translationId===translationId&&n.ref)
-       .map(n=>({id:n.id,kind:"note",book:n.ref!.book,chapter:n.ref!.chapter,verseStart:n.ref!.verse,color:null,notePreview:n.text})));
-    }).catch(()=>{});
-    return ()=>{current=false};
-  },[studying,translationId,annotations]);
-  const chapterAnnotations = annotations.filter(
-    (a) => a.book === bookId && a.chapter === chapterNum,
-  ).map(a=>a.kind==="note"&&!a.notePreview?localNotes.find(n=>n.id===a.id)??a:a);
-  for(const note of localNotes)if(note.book===bookId&&note.chapter===chapterNum&&!chapterAnnotations.some(a=>a.id===note.id))chapterAnnotations.push(note);
+    if (studying) return;
+    void comparisonKey()
+      .then(async (scope) => {
+        const entries = (await studyVault(scope)?.list()) ?? [];
+        const sameAccount = scope === (await comparisonKey());
+        if (!current || !sameAccount) return;
+        showLocal(
+          entries
+            .filter((n) => !n.revision && n.translationId === translationId && n.ref)
+            .map((n) => ({
+              id: n.id,
+              kind: "note",
+              book: n.ref!.book,
+              chapter: n.ref!.chapter,
+              verseStart: n.ref!.verse,
+              color: null,
+              notePreview: n.text,
+            })),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [studying, translationId, annotations]);
+  const chapterAnnotations = annotations
+    .filter((a) => a.book === bookId && a.chapter === chapterNum)
+    .map((a) =>
+      a.kind === "note" && !a.notePreview ? (localNotes.find((n) => n.id === a.id) ?? a) : a,
+    );
+  for (const note of localNotes)
+    if (
+      note.book === bookId &&
+      note.chapter === chapterNum &&
+      !chapterAnnotations.some((a) => a.id === note.id)
+    )
+      chapterAnnotations.push(note);
   const passageTitle = `${currentBook?.name[bookNameLocale] ?? bookId} ${chapterNum}`;
   const prevCursor = useMemo(() => adjacentChapter(bookId, chapterNum, -1), [bookId, chapterNum]);
   const nextCursor = useMemo(() => adjacentChapter(bookId, chapterNum, 1), [bookId, chapterNum]);
@@ -1044,9 +1099,15 @@ export default function BibleScreen() {
                 >
                   <Text style={styles.btnText}>{t(locale, "reader.saveNote")}</Text>
                 </Pressable>
-                {studyLang==="zh"&&<Pressable style={[styles.btn,styles.btnGhost]} disabled={annBusy||!noteText.trim()} onPress={()=>void storeVerseDraft()}>
-                  <Text style={styles.btnGhostText}>另存本机加密草稿</Text>
-                </Pressable>}
+                {studyLang === "zh" && (
+                  <Pressable
+                    style={[styles.btn, styles.btnGhost]}
+                    disabled={annBusy || !noteText.trim()}
+                    onPress={() => void storeVerseDraft()}
+                  >
+                    <Text style={styles.btnGhostText}>另存本机加密草稿</Text>
+                  </Pressable>
+                )}
               </>
             )}
             {annMsg && (
@@ -1060,24 +1121,26 @@ export default function BibleScreen() {
                       {a.kind} · {a.book} {a.chapter}:{a.verseStart ?? "?"}
                       {a.notePreview ? ` — ${a.notePreview}` : ""}
                     </Text>
-                    {annotations.some(row=>row.id===a.id)&&<Pressable
-                      style={[
-                        styles.btn,
-                        styles.btnGhost,
-                        styles.btnDelete,
-                        annBusy && styles.btnDisabled,
-                      ]}
-                      disabled={annBusy}
-                      onPress={() => void deleteAnnotation(a.id)}
-                    >
-                      <Text style={styles.btnGhostText}>
-                        {locale.startsWith("zh")
-                          ? "删除"
-                          : locale.startsWith("ja")
-                            ? "削除"
-                            : "Delete"}
-                      </Text>
-                    </Pressable>}
+                    {annotations.some((row) => row.id === a.id) && (
+                      <Pressable
+                        style={[
+                          styles.btn,
+                          styles.btnGhost,
+                          styles.btnDelete,
+                          annBusy && styles.btnDisabled,
+                        ]}
+                        disabled={annBusy}
+                        onPress={() => void deleteAnnotation(a.id)}
+                      >
+                        <Text style={styles.btnGhostText}>
+                          {locale.startsWith("zh")
+                            ? "删除"
+                            : locale.startsWith("ja")
+                              ? "削除"
+                              : "Delete"}
+                        </Text>
+                      </Pressable>
+                    )}
                   </View>
                 ))}
               </View>

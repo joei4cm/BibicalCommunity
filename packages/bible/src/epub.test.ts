@@ -507,6 +507,8 @@ test("multi-part original, notes-only and combined migration are authenticated a
   const copy = (await target.list()).find((b) => b.id !== inventory.books[0]!.id)!;
   assert.deepEqual(await next.original(copy), data);
   await assert.rejects(b.remember([{ ...entry, text: "不同内容" }]), /冲突/);
+  await assert.rejects(b.remember([{ ...entry, id: "book" }]), /笔记内容/);
+  assert.equal((await target.list()).length, 2);
   await b.forget(entry.id);
   assert.deepEqual(await b.list(), []);
 });

@@ -40,6 +40,7 @@ export function studyEntry(row: StudyEntry): StudyEntry {
   requireValue(
     typeof id === "string" &&
       validId.test(id) &&
+      (revision === undefined ? id.startsWith("ann_") : id.startsWith("draft.")) &&
       typeof text === "string" &&
       text.length > 0 &&
       text.length <= 1000000,

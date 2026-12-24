@@ -118,6 +118,7 @@ native("./api", {
   getApiBase: () => "example",
 });
 native("expo-crypto", {
+  randomUUID: () => crypto.randomUUID(),
   getRandomBytes: (n) => crypto.getRandomValues(new Uint8Array(n)),
   CryptoDigestAlgorithm: { SHA256: "sha256" },
   digestStringAsync: async (_, v) => "stamp" + v.length,
@@ -475,6 +476,35 @@ test("native journal uses the WebCrypto envelope, survives rekeying and stays pr
   await shelf.restore(await shelf.inspect(archive, pass), random);
   assert.equal((await vault.list())[0]?.text, "新的默想");
   assert.ok(!(await next.dump("journal")).get("ann_1").includes("新的默想"));
+  const { LibraryTransfer } = require("./LibraryTransfer");
+  let tree, jumped;
+  await act(async () => {
+    tree = create(
+      React.createElement(LibraryTransfer, {
+        shelf,
+        jump: (...args) => {
+          jumped = args;
+        },
+      }),
+    );
+  });
+  const field = (testID) => tree.root.findByProps({ testID });
+  const press = (testID) =>
+    act(async () => {
+      await field(testID).props.onPress();
+    });
+  await press("study-notes");
+  await press("jump-ann_1");
+  assert.deepEqual(jumped, ["John", 1, 3]);
+  await press("edit-ann_1");
+  assert.equal(field("study-editor").props.value, "新的默想");
+  await act(async () => field("study-editor").props.onChangeText("接续昨天的灵修"));
+  await press("study-copy");
+  assert.deepEqual(
+    (await vault.list()).map((n) => n.text).sort(),
+    ["新的默想", "接续昨天的灵修"].sort(),
+  );
+  await act(async () => tree.unmount());
   token = "";
   await assert.rejects(vault.list(), /账号/);
 });

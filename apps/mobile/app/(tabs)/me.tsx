@@ -1,4 +1,4 @@
-import {clearJournalKey} from "../../src/study-vault";
+import { clearJournalKey } from "../../src/study-vault";
 import { sqliteBooks } from "../../src/epub-library";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -87,7 +87,10 @@ type SearchHit = { id: string; uid: string; nickname: string | null };
 
 async function clearLocalStorage(): Promise<void> {
   const scope = await comparisonKey();
-  if (scope !== "lh.study.compare.guest") {await sqliteBooks(scope).wipe(); await clearJournalKey(scope);}
+  if (scope !== "lh.study.compare.guest") {
+    await sqliteBooks(scope).wipe();
+    await clearJournalKey(scope);
+  }
   await wipeSecureSecrets([...KNOWN_SECRET_KEYS, NOTE_KEY_STORAGE]);
   await clearBibleLocalDb();
   const keys = await AsyncStorage.getAllKeys();
