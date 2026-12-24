@@ -35,6 +35,7 @@ import {
 } from "@logoshome/bible";
 import counts from "../../web/src/lib/cuvs-counts.json";
 import { comparisonKey } from "./study-owner";
+import { LibraryTransfer } from "./LibraryTransfer";
 import { sqliteBooks, pickEpub } from "./epub-library";
 
 export function useBooks(enabled: boolean, { book, chapter, verse, end }: EpubRef) {
@@ -652,6 +653,7 @@ export function PersonalBooks({
             />
           </View>
           <Text style={s.hint}>仅存本机 · 支持未加密的文字版 EPUB</Text>
+          <LibraryTransfer shelf={shelf} />
           <Desk shelf={shelf} library jump={jump} />
           {books.map((book) => (
             <View key={book.id}>

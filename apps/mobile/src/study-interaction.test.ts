@@ -37,6 +37,8 @@ native("react-native", {
   Keyboard: { dismiss() {} },
   StyleSheet: { create: (s) => s, hairlineWidth: 1 },
 });
+let shared: Uint8Array;
+native("expo-sharing", { isAvailableAsync: async () => true, shareAsync: async () => {} });
 native("expo-document-picker", {
   getDocumentAsync: async () => ({ canceled: false, assets: [{ uri: "file:///sample.epub" }] }),
 });
@@ -45,7 +47,12 @@ native("expo-file-system/next", {
   File: class {
     size = 1000;
     constructor(public uri: string) {}
+    create() {}
+    write(data: Uint8Array) {
+      shared = data;
+    }
     bytes() {
+      if (shared) return shared;
       return execFileSync("python3", [
         "-c",
         `
@@ -108,6 +115,7 @@ native("./api", {
   getApiBase: () => "example",
 });
 native("expo-crypto", {
+  getRandomBytes: (n) => crypto.getRandomValues(new Uint8Array(n)),
   CryptoDigestAlgorithm: { SHA256: "sha256" },
   digestStringAsync: async (_, v) => "stamp" + v.length,
 });
@@ -301,14 +309,49 @@ test("native lookup → cross-book comparison → restore → full chapter", asy
   await press("epub-close");
   const { sqliteBooks } = require("./epub-library");
   assert.equal((await sqliteBooks("other").list()).length, 0);
+  const secret = "端到端换机密语-2026";
+  await press("library-transfer");
+  await act(async () => id("library-password").props.onChangeText(secret));
+  await act(async () => id("library-confirm").props.onChangeText(secret));
+  await press("library-run");
+  assert.equal(Buffer.from(shared).subarray(0, 8).toString(), "GLBOOK01");
   await press("epub-remove");
   await press("epub-confirm");
   assert.equal(tree.root.findAllByProps({ testID: "epub-open" }).length, 0);
+  await press("library-transfer");
+  await act(async () => id("library-password").props.onChangeText(secret));
+  await press("library-run");
+  assert.equal(tree.root.findAllByProps({ testID: "epub-open" }).length, 0);
+  await press("library-restore");
+  await press("epub-open");
+  assert.equal(id("epub-line-1").props.accessibilityState.selected, true);
+  await press("epub-mark");
+  assert.equal(id("epub-note").props.value, "从创造想到感恩");
+  await press("epub-close");
   assert.ok(id("compare-group"));
   await press("compare-open");
   await press("read-John.3.16-17");
   assert.deepEqual(jumped, ["John", 3, 16]);
   await act(async () => tree.unmount());
+  const owner = sqliteBooks(await comparisonKey());
+  const [book] = await owner.list();
+  const rows = await owner.dump(book.id);
+  const other = sqliteBooks("other");
+  await other.insert(book.id, rows);
+  await assert.rejects(
+    other.restore(
+      new Map([
+        ["added", rows],
+        [book.id, rows],
+      ]),
+    ),
+  );
+  assert.equal((await other.list()).length, 1);
+  await owner.wipe();
+  await assert.rejects(owner.insert(book.id, rows));
+  assert.deepEqual(await owner.list(), []);
+  assert.deepEqual(await owner.marks(book.id), []);
+  assert.equal((await other.list()).length, 1);
 });
 test("every route resolves on the offline edition, including context and merged verses", async () => {
   for (const path of STUDY_PATHS)

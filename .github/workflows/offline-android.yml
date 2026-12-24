@@ -10,7 +10,7 @@ on:
         required: true
         type: string
       tag:
-        description: "New tag matching main, for example v0.1.28"
+        description: "New tag matching main, for example v0.1.29"
         required: true
         type: string
       desktop_run:
@@ -68,9 +68,9 @@ jobs:
       - name: Fetch the first production-signed Android release as an upgrade baseline
         run: |
           curl -fsSL --retry 4 --retry-all-errors \
-            "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.27/LogosHome-0.1.27-android.apk" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.28/LogosHome-0.1.28-android.apk" \
             -o "$RUNNER_TEMP/production.apk"
-          echo "4cfb34e9e6d11e4f0f840887990d7cc23a0685e7316911f4b331e08cab947229  $RUNNER_TEMP/production.apk" | sha256sum -c -
+          echo "c811fc6663874a01d31bebfa5247f3eac5d876fb077d87f86c89eb71fab93693  $RUNNER_TEMP/production.apk" | sha256sum -c -
       - name: Upgrade and launch the exact signed APK on Android 15
         timeout-minutes: 10
         working-directory: apps/native
@@ -146,7 +146,7 @@ jobs:
           {
             echo "## $title"
             echo
-            echo "圣言家已更名为加利利。为兼容旧版更新，下载文件名仍以 LogosHome 开头。"
+            echo "研经 → 书房 → 加密备份与换机。支持迁移重排正文、进度、经文关联及书中划线批注。请另外保存原始 EPUB 和备份密码。修复设备抹除、删除重试与多窗口批注冲突。为兼容旧版更新，下载文件名仍以 LogosHome 开头。"
             if [[ -n "$DESKTOP_RUN" ]]; then
               echo
               echo "[Windows x64]($web/LogosHome-${TAG#v}-win-x64-setup.exe) · [macOS Apple 芯片]($web/LogosHome-${TAG#v}-mac-arm64.dmg) · [Linux x64]($web/LogosHome-${TAG#v}-linux-amd64.deb)"
@@ -158,10 +158,10 @@ jobs:
             echo
             echo "Android 6.0 及以上。安装包内置经文和研经资料。可在「我 → 系统」手动检查更新。"
             echo
-            echo "官方 Android v0.1.27 支持直接覆盖升级，无需卸载。更早的临时签名版无法覆盖，请先备份并确认可恢复。"
+            echo "官方 Android v0.1.28 支持直接覆盖升级，无需卸载。更早的临时签名版无法覆盖，请先备份并确认可恢复。"
             if [[ "$HAS_PUSH" != true ]]; then echo "本版未启用 Firebase 后台来电提醒。"; fi
             echo
-            echo "已通过 Android 15 模拟器从 v0.1.27 覆盖升级和启动验证。签名证书 SHA-256 为 \`$SIGNER\`。"
+            echo "已通过 Android 15 模拟器从 v0.1.28 覆盖升级和启动验证。签名证书 SHA-256 为 \`$SIGNER\`。"
             echo
             echo "<!-- logoshome-android:$CODE:$SIGNER -->"
           } > notes.md

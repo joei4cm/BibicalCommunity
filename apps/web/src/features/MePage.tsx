@@ -207,13 +207,13 @@ export function MePage() {
   async function applyRemoteWipe(commands: PendingWipe[]) {
     // Capture token before local wipe clears `lh.*` so we can still ack.
     const token = getToken();
+    const base = getApiBase();
     await wipeLocalClientState();
     setProfile(null);
     setHasDeviceKey(false);
     setPendingWipes([]);
     setMsg("wiped");
     if (!token) return;
-    const base = getApiBase();
     for (const cmd of commands) {
       try {
         await fetch(`${base}/v1/admin/wipe/${cmd.id}/ack`, {
@@ -447,13 +447,15 @@ export function MePage() {
       return;
     }
     if (!window.confirm(t("security.wipeConfirm"))) return;
+    const base = getApiBase();
     const wipeRes = await api<{ id: string; wipeToken: string }>("/v1/admin/wipe", {
       method: "POST",
       body: JSON.stringify({ userId: profile.id, reasonCode: "self" }),
     });
+    await wipeLocalClientState();
     // Session is revoked server-side; ack with one-time wipeToken (no Bearer).
     try {
-      await fetch(`/v1/admin/wipe/${wipeRes.id}/ack`, {
+      await fetch(`${base}/v1/admin/wipe/${wipeRes.id}/ack`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ wipeToken: wipeRes.wipeToken }),
@@ -461,7 +463,6 @@ export function MePage() {
     } catch {
       /* best-effort ack */
     }
-    await wipeLocalClientState();
     setToken(null);
     setProfile(null);
     setHasDeviceKey(false);
@@ -912,7 +913,7 @@ export function MePage() {
             <details className="plans-advanced">
               <summary>{t("security.wipe")}</summary>
               <p className="muted">{t("security.wipeHint")}</p>
-              <button type="button" className="btn danger" onClick={() => void selfWipe()}>
+              <button type="button" className="btn danger" onClick={() => void selfWipe().catch(() => setMsg("抹除未完成，请检查连接和存储权限后重试。"))}>
                 {t("security.wipe")}
               </button>
             </details>

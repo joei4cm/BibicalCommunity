@@ -1,3 +1,4 @@
+import { localBooks } from "./epub-library";
 import { performLocalWipe, type WipeLocalResult } from "@logoshome/crypto";
 
 /**
@@ -7,6 +8,8 @@ import { performLocalWipe, type WipeLocalResult } from "@logoshome/crypto";
 export async function wipeLocalClientState(): Promise<WipeLocalResult> {
   return performLocalWipe({
     clearKeys: async () => {
+      const owner = localStorage.getItem("lh.userId");
+      if (owner && typeof indexedDB !== "undefined") await localBooks(owner).wipe();
       window.dispatchEvent(new Event("lh:forget-drafts"));
       const keys = Object.keys(localStorage).filter((k) => k.startsWith("lh."));
       for (const k of keys) localStorage.removeItem(k);

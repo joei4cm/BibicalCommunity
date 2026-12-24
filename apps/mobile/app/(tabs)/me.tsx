@@ -1,3 +1,4 @@
+import { sqliteBooks } from "../../src/epub-library";
 import { useEffect, useMemo, useState } from "react";
 import {
   Text,
@@ -9,7 +10,7 @@ import {
   Switch,
   Alert,
 } from "react-native";
-import { rememberStudyOwner } from "../../src/study-owner";
+import { comparisonKey, rememberStudyOwner } from "../../src/study-owner";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { t, type LocaleCode, type PrivacySettings } from "@logoshome/shared";
 import {
@@ -84,6 +85,8 @@ type MeProfile = {
 type SearchHit = { id: string; uid: string; nickname: string | null };
 
 async function clearLocalStorage(): Promise<void> {
+  const scope = await comparisonKey();
+  if (scope !== "lh.study.compare.guest") await sqliteBooks(scope).wipe();
   await wipeSecureSecrets([...KNOWN_SECRET_KEYS, NOTE_KEY_STORAGE]);
   await clearBibleLocalDb();
   const keys = await AsyncStorage.getAllKeys();
@@ -399,6 +402,7 @@ export default function MeScreen() {
         method: "POST",
         body: JSON.stringify({ userId: profile.id, reasonCode: "self" }),
       });
+      await clearLocalStorage();
       try {
         await fetch(`${getApiBase()}/v1/admin/wipe/${wipeRes.id}/ack`, {
           method: "POST",
@@ -408,7 +412,6 @@ export default function MeScreen() {
       } catch {
         /* best-effort ack after session revoke */
       }
-      await clearLocalStorage();
       await setToken(null);
       setProfile(null);
       setHasDeviceKey(false);

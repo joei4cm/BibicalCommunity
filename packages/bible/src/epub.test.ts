@@ -129,6 +129,22 @@ test("personal overrides survive reload, duplicate import and unpin without affe
 function memory() {
   const db = new Map<string, EpubRows>();
   const store: EpubStore = {
+    async updateMark(id, key, edit) {
+      const rows = db.get(id)!;
+      const value = edit(JSON.parse(rows.get(key) ?? "null"));
+      if (value) rows.set(key, JSON.stringify(value));
+      else rows.delete(key);
+      return value;
+    },
+    async dump(id) {
+      return new Map(db.get(id));
+    },
+    async restore(books) {
+      for (const [id, rows] of books) await store.insert(id, rows);
+    },
+    async wipe() {
+      db.clear();
+    },
     marks: async (id) =>
       [...db.get(id)!]
         .filter(([k]) => k.startsWith("z"))
@@ -240,15 +256,117 @@ test("failed annotation writes remain editable and retry without losing text", a
   const book = shelf.snapshot().books[0]!;
   await shelf.open(book, 1, 0);
   const mark = newMark(shelf.snapshot().reading!, ref, "约1:3");
-  const put = store.put;
-  store.put = async () => {
+  const put = store.updateMark;
+  store.updateMark = async () => {
     throw Error("disk full");
   };
   await shelf.saveMark({ ...mark, note: "留住这段" });
   assert.equal(shelf.snapshot().markError, true);
   assert.equal(shelf.snapshot().marks[0]!.note, "留住这段");
-  store.put = put;
+  store.updateMark = put;
   await shelf.retryMarks();
   assert.equal(shelf.snapshot().markError, false);
   assert.equal((await readMarks(store, [book]))[0]!.note, "留住这段");
+});
+test("a failed delete retries deletion and never becomes a write", async () => {
+  const { store } = memory();
+  const s = new PersonalShelf(store);
+  const ref = { book: "John", chapter: 1, verse: 3 };
+  await s.locate(ref);
+  await s.add(async () => sample("<p>万物</p>"), counts);
+  const [book] = s.snapshot().books;
+  await s.open(book!, 1, 0);
+  const mark = newMark(s.snapshot().reading!, ref, "约1:3");
+  await s.saveMark(mark);
+  const commit = store.updateMark;
+  store.updateMark = async () => {
+    throw Error("busy");
+  };
+  await s.saveMark(mark, true);
+  assert.equal(s.snapshot().markError, true);
+  assert.equal(s.snapshot().marks.length, 1);
+  store.updateMark = commit;
+  await s.retryMarks();
+  assert.equal(s.snapshot().marks.length, 0);
+  assert.deepEqual(await store.marks(book!.id), []);
+});
+test("two readers retain new text on recolor, conflicting edits and stale deletion", async () => {
+  const { store } = memory();
+  const ref = { book: "John", chapter: 1, verse: 3 };
+  const a = new PersonalShelf(store),
+    b = new PersonalShelf(store);
+  await a.locate(ref);
+  await a.add(async () => sample("<p>万物</p>"), counts);
+  const [book] = a.snapshot().books;
+  await a.open(book!, 1, 0);
+  const mark = { ...newMark(a.snapshot().reading!, ref, "约1:3"), note: "原文" };
+  await a.saveMark(mark);
+  await b.locate(ref);
+  await a.saveMark({ ...mark, note: "新笔记" });
+  await b.saveMark({ ...mark, ink: "rose" });
+  assert.equal(b.snapshot().marks[0]?.note, "新笔记");
+  await a.saveMark({ ...a.snapshot().marks[0]!, note: "甲的修改" });
+  await b.saveMark({ ...b.snapshot().marks[0]!, note: "乙的修改" });
+  await a.saveMark(a.snapshot().marks[0]!, true);
+  const [persisted] = await store.marks(book!.id);
+  assert.match(persisted!.note, /甲的修改/);
+  assert.match(persisted!.note, /乙的修改/);
+  assert.equal(persisted!.ink, "rose");
+});
+test("encrypted shelf moves between WebCrypto and native, rejects damage and never overwrites", async () => {
+  const ref = { book: "John", chapter: 1, verse: 3 };
+  const source = memory(),
+    target = memory();
+  const a = new PersonalShelf(source.store),
+    b = new PersonalShelf(target.store);
+  await a.locate(ref);
+  await b.locate(ref);
+  await a.add(async () => sample("<p>万物</p><p>选中此行</p>"), counts);
+  const [book] = a.snapshot().books;
+  await a.open(book!, 1, 1);
+  await a.link();
+  await a.saveMark({ ...newMark(a.snapshot().reading!, ref, "约1:3"), note: "私人批注" });
+  a.close();
+  await a.add(async () => sample("<p>另一卷</p>"), counts);
+  const pass = "迁移密码-12345678";
+  const random = (n: number) => crypto.getRandomValues(new Uint8Array(n));
+  await assert.rejects(a.backup("short", random), /至少/);
+  const data = await a.backup(pass, random, book!.id);
+  const full = await a.backup(pass, random);
+  assert.equal((await b.inspect(full, pass)).books.length, 2);
+  await assert.rejects(b.inspect(data, pass + "x"), /密码错误/);
+  const damaged = data.slice();
+  damaged[40] = damaged[40]! ^ 1;
+  await assert.rejects(b.inspect(damaged, pass), /损坏/);
+  await assert.rejects(b.inspect(data.slice(0, 15), pass), /结构/);
+  assert.equal(target.db.size, 0);
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto")!;
+  const webCrypto = globalThis.crypto;
+  let native: Uint8Array;
+  try {
+    Object.defineProperty(globalThis, "crypto", { configurable: true, value: undefined });
+    const preview = await b.inspect(data, pass);
+    assert.equal(preview.books.length, 1);
+    assert.equal(preview.marks, 1);
+    assert.equal(target.db.size, 0);
+    const rng = (n: number) => webCrypto.getRandomValues(new Uint8Array(n));
+    assert.equal(await b.restore(preview, rng), 0);
+    assert.deepEqual(target.db.get(book!.id), source.db.get(book!.id));
+    native = await b.backup(pass, rng);
+  } finally {
+    Object.defineProperty(globalThis, "crypto", descriptor);
+  }
+  assert.equal(b.snapshot().hits[0]?.link[4], 0);
+  await b.open(book!);
+  assert.equal(b.snapshot().reading?.line, 1);
+  await b.saveMark({ ...b.snapshot().marks[0]!, note: "本机新内容" });
+  b.close();
+  const preview = await b.inspect(native, pass);
+  assert.equal(await b.restore(preview, random), 1);
+  assert.equal((await target.store.marks(book!.id))[0]?.note, "本机新内容");
+  const copy = b.snapshot().books.find((v) => v.id !== book!.id)!;
+  const [mark] = await target.store.marks(copy.id);
+  assert.equal(mark?.note, "私人批注");
+  assert.equal(mark?.id, copy.id);
+  assert.deepEqual(mark?.anchor?.ref, ref);
 });

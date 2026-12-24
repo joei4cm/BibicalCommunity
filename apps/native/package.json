@@ -1,6 +1,6 @@
 {
   "name": "logoshome-native",
-  "version": "0.1.28",
+  "version": "0.1.29",
   "private": true,
   "description": "Capacitor shell wrapping the Galilee web build for Android / iOS",
   "scripts": {

@@ -60,6 +60,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(CallAudio.class);
         registerPlugin(AppIdentity.class);
+        registerPlugin(LibraryExport.class);
         super.onCreate(savedInstanceState);
         hardenWebView();
     }
@@ -98,6 +99,7 @@ await brandAndroid();
 for (const name of [
   "CallAudio.java",
   "AppIdentity.java",
+  "LibraryExport.java",
   "CallNotice.java",
   "CallMessagingService.java",
   "IncomingCallActivity.java",

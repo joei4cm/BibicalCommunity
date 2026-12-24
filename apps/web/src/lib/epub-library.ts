@@ -47,7 +47,71 @@ async function write(run: (store: IDBObjectStore) => void) {
 export function localBooks(scope: string): EpubStore {
   // Put small metadata first in key order, separate from chapter text and the per-volume index.
   const key = (id: string, row: string) => [scope, row === "book" ? "meta" : "data", id, row];
+  const epochKey = [scope, "epoch"];
+  const epoch = read((s) => s.get(epochKey));
+  void epoch.catch(() => {});
+  const range = (id: string) => IDBKeyRange.bound([scope, "data", id], [scope, "data", id, []]);
+  async function commit(id: string | null, change: (s: IDBObjectStore) => void) {
+    const version = await epoch;
+    return write((s) => {
+      const check = s.get(epochKey);
+      check.onsuccess = () => {
+        if (check.result !== version) {
+          s.transaction.abort();
+          return;
+        }
+        if (id === null) return change(s);
+        const book = s.getKey(key(id, "book"));
+        book.onsuccess = () => {
+          if (!book.result) s.transaction.abort();
+          else change(s);
+        };
+      };
+    });
+  }
   return {
+    async wipe() {
+      await write((s) => {
+        s.delete(IDBKeyRange.bound([scope], [scope, []]));
+        s.put(crypto.randomUUID(), epochKey);
+      });
+    },
+    async updateMark(id, row, edit) {
+      let result: import("@logoshome/bible").StudyMark | null = null;
+      await commit(id, (s) => {
+        const k = key(id, row);
+        const req = s.get(k);
+        req.onsuccess = () => {
+          result = edit(JSON.parse(req.result ?? "null"));
+          if (result) s.put(JSON.stringify(result), k);
+          else s.delete(k);
+        };
+      });
+      return result;
+    },
+    async dump(id) {
+      const db = await database();
+      const source = db.transaction("pages").objectStore("pages");
+      function fetch<T>(req: IDBRequest<T>) {
+        return new Promise<T>((resolve, reject) => {
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => resolve(req.result);
+        });
+      }
+      const [meta, keys, values] = await Promise.all([
+        fetch(source.get(key(id, "book"))),
+        fetch(source.getAllKeys(range(id))),
+        fetch(source.getAll(range(id))),
+      ]);
+      if (!meta) throw Error("Missing book");
+      const result = new Map<string, string>([["book", meta]]);
+      keys.forEach((k, i) => result.set((k as string[])[3]!, values[i]));
+      return result;
+    },
+    restore: (books) =>
+      commit(null, (s) => {
+        for (const [id, rows] of books) for (const [row, data] of rows) s.add(data, key(id, row));
+      }),
     async list() {
       const values = await read((s) =>
         s.getAll(IDBKeyRange.bound([scope, "meta"], [scope, "meta", []])),
@@ -84,17 +148,17 @@ export function localBooks(scope: string): EpubStore {
       return value === undefined ? undefined : (JSON.parse(value) as T);
     },
     insert: (id, rows) =>
-      write((s) => {
+      commit(null, (s) => {
         for (const [row, data] of rows) s.add(data, key(id, row));
       }),
     put: (id, row, value) =>
-      write((s) => {
+      commit(id, (s) => {
         s.put(JSON.stringify(value), key(id, row));
       }),
     remove: (id) =>
-      write((s) => {
+      commit(id, (s) => {
         s.delete(key(id, "book"));
-        s.delete(IDBKeyRange.bound([scope, "data", id], [scope, "data", id, []]));
+        s.delete(range(id));
       }),
   };
 }
