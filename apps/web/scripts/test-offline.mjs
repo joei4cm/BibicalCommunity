@@ -157,7 +157,7 @@ try {
   await tap("library-run");
   const [download] = await Promise.all([page.waitForEvent("download"), tap("library-download")]);
   const bytes = await readFile(await download.path());
-  assert.equal(bytes.subarray(0,8).toString(), "GLBOOK01");
+  assert.equal(bytes.subarray(0,8).toString(), "GLBOOK02");
   assert.ok(!bytes.includes(Buffer.from("起初的应许")));
   await tap("library-transfer");
   await tap("epub-remove");
@@ -176,6 +176,8 @@ try {
   assert.equal(await id("epub-open").count(), 0);
   await tap("library-restore");
   await id("library-feedback").filter({hasText:/已恢复 1 本书、1 处/}).waitFor();
+  const [original] = await Promise.all([page.waitForEvent("download"),tap("epub-original")]);
+  assert.deepEqual(await readFile(await original.path()),Buffer.from(sample));
   await id("epub-query").fill("应许");
   await tap("epub-search");
   await tap("epub-mark-hit");

@@ -102,6 +102,9 @@ const storage = new Map<string, string>();
 let fail = false;
 native("@react-native-async-storage/async-storage", {
   getItem: async (key) => storage.get(key) ?? null,
+  removeItem: async (key) => {
+    storage.delete(key);
+  },
   setItem: async (key, value) => {
     if (fail) throw Error("disk full");
     storage.set(key, value);
@@ -115,6 +118,7 @@ native("./api", {
   getApiBase: () => "example",
 });
 native("expo-crypto", {
+  randomUUID: () => crypto.randomUUID(),
   getRandomBytes: (n) => crypto.getRandomValues(new Uint8Array(n)),
   CryptoDigestAlgorithm: { SHA256: "sha256" },
   digestStringAsync: async (_, v) => "stamp" + v.length,
@@ -314,7 +318,7 @@ test("native lookup → cross-book comparison → restore → full chapter", asy
   await act(async () => id("library-password").props.onChangeText(secret));
   await act(async () => id("library-confirm").props.onChangeText(secret));
   await press("library-run");
-  assert.equal(Buffer.from(shared).subarray(0, 8).toString(), "GLBOOK01");
+  assert.equal(Buffer.from(shared).subarray(0, 8).toString(), "GLBOOK02");
   await press("epub-remove");
   await press("epub-confirm");
   assert.equal(tree.root.findAllByProps({ testID: "epub-open" }).length, 0);
@@ -409,4 +413,98 @@ test("chapter jump follows native line wrapping, including a merged target", () 
   ];
   assert.equal(verseOffset(verses, 3, lines, String), 60);
   assert.equal(verseOffset(verses, 4, lines, String), null);
+});
+
+test("native journal uses the WebCrypto envelope, survives rekeying and stays private in SQLite", async () => {
+  const { encryptJson, decryptJson, NOTE_KEY_STORAGE } = require("./note-crypto");
+  const { studyVault } = require("./study-vault");
+  const { sqliteBooks } = require("./epub-library");
+  const { PersonalShelf } = require("@logoshome/bible");
+  token = "migration-token";
+  await rememberStudyOwner(token, "vault-a");
+  const scope = await comparisonKey(),
+    store = sqliteBooks(scope);
+  const origin = studyVault(scope, store);
+  const record = await encryptJson({ text: "新的默想", journalId: "daily.2026-4-1" }, "note");
+  const key = await crypto.subtle.importKey(
+    "jwk",
+    JSON.parse(storage.get(NOTE_KEY_STORAGE)!),
+    { name: "AES-GCM" },
+    false,
+    ["decrypt"],
+  );
+  const plain = await crypto.subtle.decrypt(
+    {
+      name: "AES-GCM",
+      iv: Buffer.from(record.iv, "base64"),
+      additionalData: new TextEncoder().encode("note"),
+    },
+    key,
+    Buffer.from(record.ciphertext, "base64"),
+  );
+  assert.equal(JSON.parse(new TextDecoder().decode(plain)).text, "新的默想");
+  await assert.rejects(decryptJson(record.ciphertext, record.iv, "wrong"));
+  const saved = {
+    ...record,
+    userId: "vault-a",
+    id: "ann_1",
+    kind: "note",
+    book: "John",
+    chapter: 1,
+    verseStart: 3,
+    translationId: "cuvs",
+    updatedAt: 1,
+  };
+  assert.deepEqual(await origin.pull([saved, { ...saved, id: "ann_2", iv: "bad" }], decryptJson), {
+    count: 1,
+    unavailable: 1,
+  });
+  const random = (n) => crypto.getRandomValues(new Uint8Array(n));
+  const pass = "my-new-password-fixture";
+  const archive = await new PersonalShelf(store, origin).backup(
+    pass,
+    random,
+    "notes",
+    await origin.list(),
+  );
+  await store.wipe();
+  storage.delete(NOTE_KEY_STORAGE);
+  await require("./study-vault").clearJournalKey(scope);
+  const next = sqliteBooks(scope),
+    vault = studyVault(scope, next);
+  const shelf = new PersonalShelf(next, vault);
+  await shelf.restore(await shelf.inspect(archive, pass), random);
+  assert.equal((await vault.list())[0]?.text, "新的默想");
+  assert.ok(!(await next.dump("journal")).get("ann_1").includes("新的默想"));
+  const { LibraryTransfer } = require("./LibraryTransfer");
+  let tree, jumped;
+  await act(async () => {
+    tree = create(
+      React.createElement(LibraryTransfer, {
+        shelf,
+        jump: (...args) => {
+          jumped = args;
+        },
+      }),
+    );
+  });
+  const field = (testID) => tree.root.findByProps({ testID });
+  const press = (testID) =>
+    act(async () => {
+      await field(testID).props.onPress();
+    });
+  await press("study-notes");
+  await press("jump-ann_1");
+  assert.deepEqual(jumped, ["John", 1, 3]);
+  await press("edit-ann_1");
+  assert.equal(field("study-editor").props.value, "新的默想");
+  await act(async () => field("study-editor").props.onChangeText("接续昨天的灵修"));
+  await press("study-copy");
+  assert.deepEqual(
+    (await vault.list()).map((n) => n.text).sort(),
+    ["新的默想", "接续昨天的灵修"].sort(),
+  );
+  await act(async () => tree.unmount());
+  token = "";
+  await assert.rejects(vault.list(), /账号/);
 });

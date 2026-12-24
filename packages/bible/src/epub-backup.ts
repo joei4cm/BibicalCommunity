@@ -15,9 +15,11 @@ import {
 import { markInks, markKey, type StudyMark } from "./epub-study.js";
 import { getBook } from "./books.js";
 
-// V1: 8-byte format identifier, 16-byte salt, 12-byte nonce (all authenticated),
+import { readSource } from "./epub-source.js";
+import { notebookId, combineStudy, type StudyVault, type StudyBundle } from "./study-records.js";
+// V1/V2: 8-byte format identifier, 16-byte salt, 12-byte nonce (all authenticated),
 // then AES-256-GCM ciphertext and tag. No account, tokens, or titles in the header.
-const magic = strToU8("GLBOOK01"),
+const magic = strToU8("GLBOOK02"),
   mb = 1024 * 1024;
 const rawLimit = 240 * mb;
 const pause = () => new Promise<void>((done) => setTimeout(done, 0));
@@ -82,25 +84,37 @@ export async function sealLibrary(
   password: string,
   random: (n: number) => Uint8Array,
   progress: (n: number) => void = () => {},
+  notes?: StudyBundle,
 ) {
   if (password.trim().length < 12) throw new EpubError("请使用至少 12 个字符的备份密码。");
-  check(books.length);
+  if (!books.length && !notes?.entries.length) throw new EpubError("请先选择要备份的书籍或笔记。");
   const header = join([magic, random(28)]);
   check(header.length === 36);
   const parts: Uint8Array[] = [];
   let raw = 0,
     entries = 0,
     compressed = 52;
-  for (const [i, book] of books.entries()) {
-    const rows = await store.dump(book.id);
-    check(rows.has("book"));
+  const ids = books.map((b) => b.id);
+  if (notes) ids.push(notebookId);
+  for (const [i, id] of ids.entries()) {
+    let rows: EpubRows;
+    if (id === notebookId && notes) {
+      check(notes.owner && notes.entries.length > 0 && notes.entries.length <= 10000);
+      rows = new Map([["owner", notes.owner]]);
+      for (const entry of combineStudy(notes.entries))
+        rows.set("n." + entry.id, JSON.stringify(entry));
+    } else {
+      rows = await store.dump(id);
+      check(rows.has("book"));
+      validate(id, rows);
+    }
     entries += rows.size;
     capacity(entries <= 250000);
-    validate(book.id, rows);
+
     let group: [string, string][] = [],
       size = 0;
     function flush() {
-      const bytes = strToU8(JSON.stringify([book.id, group]));
+      const bytes = strToU8(JSON.stringify([id, group]));
       raw += bytes.length;
       capacity(raw <= rawLimit && bytes.length <= 24 * mb);
       const packed = zlibSync(bytes, { level: 3 });
@@ -122,13 +136,19 @@ export async function sealLibrary(
       size += value.length;
     }
     if (group.length) flush();
-    progress(i + 1);
+    if (id !== notebookId) progress(i + 1);
   }
   const packed = join(parts);
   parts.length = 0;
   return join([header, await crypt(password, header, packed, "encrypt")]);
 }
-export type LibraryPreview = { books: EpubBook[]; marks: number; rows: LibraryRows };
+export type LibraryPreview = {
+  books: EpubBook[];
+  marks: number;
+  rows: LibraryRows;
+  notes?: StudyBundle;
+  sources: number;
+};
 function validate(id: string, rows: EpubRows) {
   const book: EpubBook = JSON.parse(rows.get("book")!);
   const integer = (n: number) => Number.isSafeInteger(n) && n >= 0;
@@ -146,6 +166,7 @@ function validate(id: string, rows: EpubRows) {
     Array.isArray(book.contents) &&
       book.contents.every(([p, t]) => integer(p) && p < book.pages && text(t)),
   );
+  readSource(book, rows);
   const counts: number[] = [];
   for (let p = 0; p < book.pages; p++) {
     const page: EpubPage = JSON.parse(rows.get("p" + p)!);
@@ -161,7 +182,7 @@ function validate(id: string, rows: EpubRows) {
   const at = (p: number, l: number) => integer(p) && integer(l) && l < (counts[p] ?? 0);
   let marks = 0;
   for (const [key, value] of rows) {
-    if (key === "book") continue;
+    if (key === "book" || /^o(0|[1-9]\d*)$/.test(key)) continue;
     if (/^p(0|[1-9]\d*)$/.test(key)) {
       check(+key.slice(1) < book.pages);
       continue;
@@ -181,7 +202,8 @@ function validate(id: string, rows: EpubRows) {
         m.id === id &&
           at(m.page, m.line) &&
           key === markKey(m) &&
-          text(m.ink) && Object.prototype.hasOwnProperty.call(markInks, m.ink) &&
+          text(m.ink) &&
+          Object.prototype.hasOwnProperty.call(markInks, m.ink) &&
           text(m.note) &&
           text(m.quote) &&
           text(m.title) &&
@@ -227,7 +249,11 @@ function validate(id: string, rows: EpubRows) {
   return { book, marks };
 }
 export async function openLibrary(input: Uint8Array, password: string): Promise<LibraryPreview> {
-  check(input.length > 52 && input.length <= BACKUP_LIMIT && magic.every((v, i) => input[i] === v));
+  check(
+    input.length > 52 &&
+      input.length <= BACKUP_LIMIT &&
+      magic.every((v, i) => input[i] === v || (i === 7 && input[i] === 49)),
+  );
   let packed: Uint8Array;
   try {
     packed = await crypt(password, input.slice(0, 36), input.subarray(36), "decrypt");
@@ -254,7 +280,10 @@ export async function openLibrary(input: Uint8Array, password: string): Promise<
       offset += n;
       const [id, group] = JSON.parse(strFromU8(data));
       check(
-        typeof id === "string" && /^[a-f0-9]{64}$/.test(id) && Array.isArray(group) && group.length,
+        typeof id === "string" &&
+          (/^[a-f0-9]{64}$/.test(id) || (id === notebookId && input[7] === 50)) &&
+          Array.isArray(group) &&
+          group.length,
       );
       const part = rows.get(id) ?? new Map<string, string>();
       for (const [key, value] of group) {
@@ -272,6 +301,24 @@ export async function openLibrary(input: Uint8Array, password: string): Promise<
         last = Date.now();
       }
     }
+    let notes: StudyBundle | undefined;
+    const records = rows.get(notebookId);
+    if (records) {
+      rows.delete(notebookId);
+      const owner = records.get("owner");
+      check(owner && owner.length <= 300 && records.size > 1 && records.size <= 10001);
+      records.delete("owner");
+      notes = {
+        owner,
+        entries: combineStudy(
+          [...records].map(([key, value]) => {
+            const item = JSON.parse(value);
+            check(key === "n." + item.id);
+            return item;
+          }),
+        ),
+      };
+    }
     const books: EpubBook[] = [];
     let marks = 0;
     for (const [id, part] of rows) {
@@ -280,8 +327,8 @@ export async function openLibrary(input: Uint8Array, password: string): Promise<
       marks += info.marks;
       await pause();
     }
-    check(books.length);
-    return { books, marks, rows };
+    check(books.length || notes);
+    return { books, marks, rows, notes, sources: books.filter((b) => b.source).length };
   } catch {
     throw new EpubError("备份内容不完整或超出支持范围，未导入。");
   }
@@ -293,6 +340,7 @@ export async function restoreLibrary(
   store: EpubStore,
   preview: LibraryPreview,
   random: (n: number) => Uint8Array,
+  journal?: StudyVault,
 ) {
   const existing = new Set((await store.list()).map((b) => b.id));
   const output: LibraryRows = new Map();
@@ -312,6 +360,11 @@ export async function restoreLibrary(
     output.set(id, copy);
     copies++;
   }
-  await store.restore(output);
+  if (preview.notes) {
+    check(journal);
+    const encrypted = await journal.prepare(preview.notes);
+    if (encrypted.size) output.set(notebookId, encrypted);
+  }
+  if (output.size) await store.restore(output);
   return copies;
 }

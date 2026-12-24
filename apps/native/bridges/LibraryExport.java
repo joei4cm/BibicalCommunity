@@ -24,9 +24,10 @@ public class LibraryExport extends Plugin {
 
     @PluginMethod public synchronized void begin(PluginCall call) {
         if (choosing || stream != null) { call.reject("Export in progress"); return; }
+        boolean epub = Boolean.TRUE.equals(call.getBoolean("epub"));
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream")
-            .putExtra(Intent.EXTRA_TITLE, "Galilee-library.galilee");
+            .addCategory(Intent.CATEGORY_OPENABLE).setType(epub ? "application/epub+zip" : "application/octet-stream")
+            .putExtra(Intent.EXTRA_TITLE, epub ? "Galilee-book.epub" : "Galilee-library.galilee");
         choosing = true;
         try { startActivityForResult(call, intent, "destination"); }
         catch (RuntimeException error) { choosing = false; call.reject("Picker unavailable", error); }

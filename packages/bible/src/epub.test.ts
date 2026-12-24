@@ -129,6 +129,12 @@ test("personal overrides survive reload, duplicate import and unpin without affe
 function memory() {
   const db = new Map<string, EpubRows>();
   const store: EpubStore = {
+    async attach(id, rows) {
+      for (const [k, v] of rows) db.get(id)!.set(k, v);
+    },
+    async eraseJournal(id) {
+      db.get("journal")?.delete(id);
+    },
     async updateMark(id, key, edit) {
       const rows = db.get(id)!;
       const value = edit(JSON.parse(rows.get(key) ?? "null"));
@@ -140,7 +146,9 @@ function memory() {
       return new Map(db.get(id));
     },
     async restore(books) {
-      for (const [id, rows] of books) await store.insert(id, rows);
+      for (const [id, rows] of books)
+        if (db.has(id)) await store.attach(id, rows);
+        else await store.insert(id, rows);
     },
     async wipe() {
       db.clear();
@@ -152,7 +160,11 @@ function memory() {
         .filter(Boolean),
     pages: async (id, start, count) =>
       Array.from({ length: count }, (_, i) => JSON.parse(db.get(id)!.get("p" + (start + i))!)),
-    list: async () => Array.from(db.values(), (rows) => JSON.parse(rows.get("book")!) as EpubBook),
+    list: async () =>
+      Array.from(
+        [...db.values()].filter((r) => r.has("book")),
+        (rows) => JSON.parse(rows.get("book")!) as EpubBook,
+      ),
     async get(id, key) {
       const value = db.get(id)?.get(key);
       return value ? JSON.parse(value) : undefined;
@@ -369,4 +381,134 @@ test("encrypted shelf moves between WebCrypto and native, rejects damage and nev
   assert.equal(mark?.note, "私人批注");
   assert.equal(mark?.id, copy.id);
   assert.deepEqual(mark?.anchor?.ref, ref);
+});
+
+test("v0.1.29 archives open without inventing an EPUB, reimport attaches only the missing original", async () => {
+  const { store, db } = memory();
+  const shelf = new PersonalShelf(store);
+  const ref = { book: "John", chapter: 1, verse: 3 };
+  await shelf.locate(ref);
+  // Encrypted by v0.1.29 with a synthetic one-page book.
+  const prior = new Uint8Array(
+    Buffer.from(
+      "R0xCT09LMDEBa28f3g5TZPoCQXrHBaEoiOb7XbOdM9bHElCLwiyj4QoGNPCV19vUe4PM30yWmIVciLHehNCr+NO1+xP/+w5Dg55MXPg8cDTKBy1pIf91EUintok8alYTRI/Pw04x/rXdcRVg+YlaLj96iSN4K1qHP4acZxf9TxndVxJ6DHPB8EDtgQPyuZnKqHk7N5S6gO+6B3gYfkmvZNNbRpX7bpvKIWMnYjF9C4TjrKGefd4BSqLU2mSrwrcf2EBalYkn1KRmnSz/6Q8+fD/WnuNAD1FV4DE5B2pBOxmWo+52yjnVz1suRIELoUOPcIc=",
+      "base64",
+    ),
+  );
+  const preview = await shelf.inspect(prior, "fixture-archive");
+  assert.equal(preview.sources, 0);
+  await shelf.restore(preview, (n) => crypto.getRandomValues(new Uint8Array(n)));
+  assert.equal(shelf.snapshot().books[0]?.title, "旧日记");
+  const file = sample("<p>今天的一段话</p>");
+  const { book, rows } = await parseEpub(file, counts);
+  await store.insert(book.id, rows);
+  await shelf.locate(ref);
+  await shelf.open(book, 1, 0);
+  await shelf.saveMark({
+    ...newMark(shelf.snapshot().reading!, ref, "约1:3"),
+    note: "留下我的心得",
+  });
+  shelf.close();
+  await shelf.add(async () => file, counts);
+  const upgraded = shelf.snapshot().books.find((b) => b.id === book.id)!;
+  assert.deepEqual(await shelf.original(upgraded), file);
+  assert.deepEqual(await store.get(book.id, "position"), [1, 0]);
+  assert.equal((await store.marks(book.id))[0]?.note, "留下我的心得");
+  const cell = db.get(book.id)!;
+  cell.set("o0", cell.get("o0")!.replace(/.{3}$/, "ABC"));
+  await assert.rejects(shelf.original(upgraded), /不完整|校验失败/);
+});
+
+test("multi-part original, notes-only and combined migration are authenticated and scoped", async () => {
+  const { StudyVault, filterStudy } = await import("./study-records.js");
+  const { store } = memory();
+  const { store: target, db } = memory();
+  const rng = (n: number) => crypto.getRandomValues(new Uint8Array(n));
+  const pass = "backup-测试-123456";
+  const source = new PersonalShelf(store);
+  const destination = new PersonalShelf(target);
+  const ref = { book: "John", chapter: 1, verse: 3 };
+  const data = sample("<p>创造</p>", "../a%20b.xhtml", {
+    "art.jpg": new Uint8Array(400000).fill(7),
+  });
+  await source.locate(ref);
+  await source.add(async () => data, counts);
+  const file = await source.backup(pass, rng);
+  const inventory = await destination.inspect(file, pass);
+  assert.equal(inventory.sources, 1);
+  await destination.restore(inventory, rng);
+  assert.deepEqual(await destination.original(inventory.books[0]!), data);
+  const make = async (owner: string, disk: EpubStore) => {
+    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+      "encrypt",
+      "decrypt",
+    ]);
+    return new StudyVault(
+      owner,
+      disk,
+      {
+        async seal(row, aad) {
+          const iv = rng(12);
+          const ciphertext = await crypto.subtle.encrypt(
+            { name: "AES-GCM", iv, additionalData: strToU8(aad) },
+            key,
+            strToU8(JSON.stringify(row)),
+          );
+          return {
+            iv: Buffer.from(iv).toString("base64"),
+            ciphertext: Buffer.from(ciphertext).toString("base64"),
+          };
+        },
+        async open(ciphertext, iv, aad) {
+          const plain = await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv: Buffer.from(iv, "base64"), additionalData: strToU8(aad) },
+            key,
+            Buffer.from(ciphertext, "base64"),
+          );
+          return JSON.parse(new TextDecoder().decode(plain));
+        },
+      },
+      async () => true,
+    );
+  };
+  const a = await make("A", store),
+    b = await make("A", target);
+  const original = new PersonalShelf(store, a),
+    next = new PersonalShelf(target, b);
+  const entry = {
+    id: "ann_123",
+    journalId: "daily.2026-4-23",
+    text: "隐藏的灵修",
+    ref,
+    updatedAt: 123,
+    translationId: "cuvs",
+  };
+  await a.remember([entry]);
+  const records = await a.list();
+  const bundle = await original.backup(pass, rng, "notes", records);
+  await assert.rejects(destination.inspect(bundle, pass), /登录/);
+  await assert.rejects(
+    new PersonalShelf(target, await make("B", target)).inspect(bundle, pass),
+    /原账号|备份时的账号/,
+  );
+  const opened = await next.inspect(bundle, pass);
+  assert.equal(opened.books.length, 0);
+  assert.equal((await b.list()).length, 0);
+  await next.restore(opened, rng);
+  await next.restore(opened, rng);
+  const saved = await b.list();
+  assert.equal(saved.length, 1);
+  assert.equal(filterStudy(saved, "灵修", ref)[0].text, entry.text);
+  assert.equal(filterStudy(saved, "灵修", { ...ref, verse: 4 }).length, 0);
+  assert.ok(!db.get("journal")!.get(entry.id)!.includes(entry.text));
+  assert.notEqual((await store.dump("journal")).get(entry.id), db.get("journal")!.get(entry.id));
+  const mixed = await next.inspect(await original.backup(pass, rng, "", records), pass);
+  assert.equal(await next.restore(mixed, rng), 1);
+  const copy = (await target.list()).find((b) => b.id !== inventory.books[0]!.id)!;
+  assert.deepEqual(await next.original(copy), data);
+  await assert.rejects(b.remember([{ ...entry, text: "不同内容" }]), /冲突/);
+  await assert.rejects(b.remember([{ ...entry, id: "book" }]), /笔记内容/);
+  assert.equal((await target.list()).length, 2);
+  await b.forget(entry.id);
+  assert.deepEqual(await b.list(), []);
 });

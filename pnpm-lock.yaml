@@ -236,6 +236,9 @@ importers:
       '@noble/hashes':
         specifier: 2.4.0
         version: 2.4.0
+      base64-js:
+        specifier: 1.5.1
+        version: 1.5.1
       fflate:
         specifier: 0.8.4
         version: 0.8.4
