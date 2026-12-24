@@ -1,4 +1,5 @@
-import { LibraryTransfer } from "./LibraryTransfer";
+import { studyVault } from "../lib/study-vault";
+import { Original, LibraryTransfer } from "./LibraryTransfer";
 import {
   BookDesk,
   Scripture,
@@ -321,9 +322,17 @@ export function PersonalBooks({
 }
 
 function ScopedBooks({
-  scope, at, label, tab, parallel, jump,
+  scope,
+  at,
+  label,
+  tab,
+  parallel,
+  jump,
 }: Parameters<typeof PersonalBooks>[0] & { scope: string }) {
-  const [shelf] = useState(() => new PersonalShelf(localBooks(scope)));
+  const [shelf] = useState(() => {
+    const store = localBooks(scope);
+    return new PersonalShelf(store, studyVault(scope, store));
+  });
   const { books, hits, busy, message, reading, marks, saving, markError } = useSyncExternalStore(
     shelf.subscribe,
     shelf.snapshot,
@@ -377,7 +386,7 @@ function ScopedBooks({
             </button>
           </div>
           <small>仅存本机 · 支持未加密的文字版 EPUB</small>
-          <LibraryTransfer shelf={shelf} />
+          <LibraryTransfer shelf={shelf} jump={jump} />
         </>
       )}
       {(busy || (library && message)) && <p role="status">{busy || message}</p>}
@@ -393,10 +402,12 @@ function ScopedBooks({
                 {b.title}
                 <small>
                   {b.author && b.author + " · "}
-                  {b.contents.length} 章目
+                  {b.contents.length} 章目 ·{" "}
+                  {b.source ? (b.source.size / 1048576).toFixed(1) + " MB" : "未存原件"}
                 </small>
               </span>
             </button>
+            <Original book={b} shelf={shelf} />
             {confirm !== b.id ? (
               <button
                 type="button"

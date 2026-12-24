@@ -1,5 +1,7 @@
+import { studyVault } from "./study-vault";
 import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import {
+  Alert,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -35,7 +37,7 @@ import {
 } from "@logoshome/bible";
 import counts from "../../web/src/lib/cuvs-counts.json";
 import { comparisonKey } from "./study-owner";
-import { LibraryTransfer } from "./LibraryTransfer";
+import { LibraryTransfer, shareOriginal } from "./LibraryTransfer";
 import { sqliteBooks, pickEpub } from "./epub-library";
 
 export function useBooks(enabled: boolean, { book, chapter, verse, end }: EpubRef) {
@@ -45,7 +47,10 @@ export function useBooks(enabled: boolean, { book, chapter, verse, end }: EpubRe
     let live = true;
     comparisonKey()
       .then((key) => {
-        if (live) set(new PersonalShelf(sqliteBooks(key)));
+        if (live) {
+          const store = sqliteBooks(key);
+          set(new PersonalShelf(store, studyVault(key, store)));
+        }
       })
       .catch(() => {});
     return () => {
@@ -653,7 +658,7 @@ export function PersonalBooks({
             />
           </View>
           <Text style={s.hint}>仅存本机 · 支持未加密的文字版 EPUB</Text>
-          <LibraryTransfer shelf={shelf} />
+          <LibraryTransfer shelf={shelf} jump={jump} />
           <Desk shelf={shelf} library jump={jump} />
           {books.map((book) => (
             <View key={book.id}>
@@ -667,9 +672,20 @@ export function PersonalBooks({
                   <Text style={s.accent}>{book.title}</Text>
                   <Text style={s.hint}>
                     {book.author && book.author + " · "}
-                    {book.contents.length} 章目
+                    {book.contents.length} 章目 ·{" "}
+                    {book.source ? (book.source.size / 1048576).toFixed(1) + " MB" : "未存原件"}
                   </Text>
                 </Pressable>
+                {book.source && (
+                  <Action
+                    id="epub-original"
+                    text="原件 ↓"
+                    disabled={!!busy}
+                    onPress={() =>
+                      shareOriginal(book, shelf).catch(() => Alert.alert("未能保存原件，请重试"))
+                    }
+                  />
+                )}
                 <Action
                   id="epub-remove"
                   text={confirm === book.id ? "取消" : "移除"}
