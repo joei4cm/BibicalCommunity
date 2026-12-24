@@ -348,7 +348,19 @@ jobs:
       - name: Generate iOS project and install pods
         working-directory: apps/native
         run: |
-          npm run sync:ios
+          set -eo pipefail
+          log="$RUNNER_TEMP/ios-sync.log"
+          for attempt in 1 2 3; do
+            if npm run sync:ios 2>&1 | tee "$log"; then break; fi
+            # CocoaPods may lose a CDN or archive connection during a clean install.
+            # Never skip a failed sync or retry local build/configuration errors.
+            if [[ "$attempt" == 3 ]] || ! grep -Eiq 'CDN:|timed? out|curl:|connection reset|failed to connect|HTTP/[0-9.]+ 5[0-9]{2}|download.*failed' "$log"; then
+              cause=$(grep -Ei 'error|failed|\[!\]|curl:|fatal' "$log" | tail -6 | sed -E 's#https?://[^ ]+#<url>#g' | tr '\r\n' ' ' | cut -c1-800 || true)
+              echo "::error::iOS project sync failed on attempt $attempt. $cause"
+              exit 1
+            fi
+            sleep "$((15 * attempt))"
+          done
           test -s ios/App/App/public/corpus/cuvs-v1.pack
           plutil -lint ios/App/App/Info.plist
           test "$(plutil -extract CFBundleDisplayName raw ios/App/App/Info.plist)" = "加利利"

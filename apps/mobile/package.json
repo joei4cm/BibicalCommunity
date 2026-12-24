@@ -1,6 +1,6 @@
 {
   "name": "@logoshome/mobile",
-  "version": "0.1.28",
+  "version": "0.1.29",
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
@@ -27,6 +27,7 @@
     "expo-notifications": "~0.31.5",
     "expo-router": "~5.1.11",
     "expo-secure-store": "~14.2.4",
+    "expo-sharing": "~13.1.5",
     "expo-sqlite": "~15.2.14",
     "expo-status-bar": "~2.2.3",
     "query-string": "^7.1.3",

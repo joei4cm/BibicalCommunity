@@ -35,7 +35,7 @@ function database() {
   if (!current) {
     current = openDatabaseAsync("personal-books-v1.db").then(async (db) => {
       await db.execAsync(
-        "CREATE TABLE IF NOT EXISTS volumes(scope TEXT,id TEXT,rowKey TEXT,data TEXT,PRIMARY KEY(scope,id,rowKey)) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS volumeKeys ON volumes(scope,rowKey)",
+        "CREATE TABLE IF NOT EXISTS epochs(scope TEXT PRIMARY KEY,count INTEGER); CREATE TABLE IF NOT EXISTS volumes(scope TEXT,id TEXT,rowKey TEXT,data TEXT,PRIMARY KEY(scope,id,rowKey)) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS volumeKeys ON volumes(scope,rowKey)",
       );
       return db;
     });
@@ -46,8 +46,112 @@ function database() {
   return current;
 }
 
+let pending = Promise.resolve();
+function transaction(fn: (tx: SQLiteDatabase) => Promise<void>) {
+  const done = pending.then(async () => (await database()).withExclusiveTransactionAsync(fn));
+  pending = done.catch(() => {});
+  return done;
+}
+async function generation(db: SQLiteDatabase, scope: string) {
+  return (
+    (await db.getFirstAsync<{ count: number }>("SELECT count FROM epochs WHERE scope=?", scope))
+      ?.count ?? 0
+  );
+}
 export function sqliteBooks(scope: string): EpubStore {
+  const epoch = database().then((db) => generation(db, scope));
+  void epoch.catch(() => {});
+  function commit(id: string | null, fn: (tx: SQLiteDatabase) => Promise<void>) {
+    return transaction(async (tx) => {
+      if ((await generation(tx, scope)) !== (await epoch)) throw Error("Expired library");
+      if (
+        id !== null &&
+        !(await tx.getFirstAsync(
+          "SELECT 1 FROM volumes WHERE scope=? AND id=? AND rowKey='book'",
+          scope,
+          id,
+        ))
+      )
+        throw Error("Missing book");
+      await fn(tx);
+    });
+  }
+  const insert = async (
+    tx: SQLiteDatabase,
+    id: string,
+    rows: import("@logoshome/bible").EpubRows,
+  ) => {
+    const entries = [...rows];
+    for (let i = 0; i < entries.length; i += 48) {
+      const batch = entries.slice(i, i + 48);
+      await tx.runAsync(
+        "INSERT INTO volumes VALUES " + batch.map(() => "(?,?,?,?)").join(","),
+        ...batch.flatMap(([key, value]) => [scope, id, key, value]),
+      );
+    }
+  };
   return {
+    async wipe() {
+      await transaction(async (tx) => {
+        await tx.runAsync("DELETE FROM volumes WHERE scope=?", scope);
+        await tx.runAsync(
+          "INSERT INTO epochs VALUES (?,1) ON CONFLICT(scope) DO UPDATE SET count=count+1",
+          scope,
+        );
+      });
+    },
+    async updateMark(id, key, edit) {
+      let saved: import("@logoshome/bible").StudyMark | null = null;
+      await commit(id, async (tx) => {
+        const row = await tx.getFirstAsync<{ data: string }>(
+          "SELECT data FROM volumes WHERE scope=? AND id=? AND rowKey=?",
+          scope,
+          id,
+          key,
+        );
+        saved = edit(JSON.parse(row?.data ?? "null"));
+        if (saved)
+          await tx.runAsync(
+            "INSERT OR REPLACE INTO volumes VALUES (?,?,?,?)",
+            scope,
+            id,
+            key,
+            JSON.stringify(saved),
+          );
+        else
+          await tx.runAsync(
+            "DELETE FROM volumes WHERE scope=? AND id=? AND rowKey=?",
+            scope,
+            id,
+            key,
+          );
+      });
+      return saved;
+    },
+    async dump(id) {
+      const db = await database();
+      const records = await db.getAllAsync<{ rowKey: string; data: string }>(
+        "SELECT rowKey,data FROM volumes WHERE scope=? AND id=?",
+        scope,
+        id,
+      );
+      return new Map(records.map((r) => [r.rowKey, r.data]));
+    },
+    restore: (books) =>
+      commit(null, async (tx) => {
+        for (const [id, rows] of books) await insert(tx, id, rows);
+      }),
+    insert: (id, rows) => commit(null, (tx) => insert(tx, id, rows)),
+    put: (id, key, value) =>
+      commit(id, async (tx) => {
+        await tx.runAsync(
+          "INSERT OR REPLACE INTO volumes VALUES (?,?,?,?)",
+          scope,
+          id,
+          key,
+          JSON.stringify(value),
+        );
+      }),
     async list() {
       const db = await database();
       const rows = await db.getAllAsync<{ data: string }>(
@@ -89,32 +193,9 @@ export function sqliteBooks(scope: string): EpubStore {
       );
       return row ? (JSON.parse(row.data) as T) : undefined;
     },
-    async insert(id, rows) {
-      const db = await database();
-      await db.withExclusiveTransactionAsync(async (tx) => {
-        const entries = [...rows];
-        for (let i = 0; i < entries.length; i += 48) {
-          const batch = entries.slice(i, i + 48);
-          await tx.runAsync(
-            "INSERT INTO volumes VALUES " + batch.map(() => "(?,?,?,?)").join(","),
-            ...batch.flatMap(([key, value]) => [scope, id, key, value]),
-          );
-        }
-      });
-    },
-    async put(id, key, value) {
-      const db = await database();
-      await db.runAsync(
-        "INSERT OR REPLACE INTO volumes VALUES (?,?,?,?)",
-        scope,
-        id,
-        key,
-        JSON.stringify(value),
-      );
-    },
-    async remove(id) {
-      const db = await database();
-      await db.runAsync("DELETE FROM volumes WHERE scope=? AND id=?", scope, id);
-    },
+    remove: (id) =>
+      commit(id, async (tx) => {
+        await tx.runAsync("DELETE FROM volumes WHERE scope=? AND id=?", scope, id);
+      }),
   };
 }

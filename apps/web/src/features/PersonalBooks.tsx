@@ -1,3 +1,4 @@
+import { LibraryTransfer } from "./LibraryTransfer";
 import {
   BookDesk,
   Scripture,
@@ -304,9 +305,25 @@ export function PersonalBooks({
   label: string;
   tab: string;
 }) {
-  const [shelf] = useState(
-    () => new PersonalShelf(localBooks(localStorage.getItem("lh.userId") || "guest")),
-  );
+  const readScope = () => localStorage.getItem("lh.userId") || "guest";
+  const [scope, setScope] = useState(readScope);
+  useEffect(() => {
+    const update = () => setScope(readScope());
+    const forget = () => setScope("guest");
+    window.addEventListener("storage", update);
+    window.addEventListener("lh:forget-drafts", forget);
+    return () => {
+      window.removeEventListener("storage", update);
+      window.removeEventListener("lh:forget-drafts", forget);
+    };
+  }, []);
+  return <ScopedBooks key={scope} {...{ scope, at, label, tab, parallel, jump }} />;
+}
+
+function ScopedBooks({
+  scope, at, label, tab, parallel, jump,
+}: Parameters<typeof PersonalBooks>[0] & { scope: string }) {
+  const [shelf] = useState(() => new PersonalShelf(localBooks(scope)));
   const { books, hits, busy, message, reading, marks, saving, markError } = useSyncExternalStore(
     shelf.subscribe,
     shelf.snapshot,
@@ -360,6 +377,7 @@ export function PersonalBooks({
             </button>
           </div>
           <small>仅存本机 · 支持未加密的文字版 EPUB</small>
+          <LibraryTransfer shelf={shelf} />
         </>
       )}
       {(busy || (library && message)) && <p role="status">{busy || message}</p>}

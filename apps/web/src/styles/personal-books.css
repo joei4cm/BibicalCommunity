@@ -288,3 +288,39 @@
     max-height: 3rem;
   }
 }
+.epub-transfer-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.55rem;
+  padding: 0.8rem;
+  background: var(--study-paper);
+  border-radius: 1rem;
+}
+.epub-transfer-body :is(input, select) {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid var(--lh-border);
+  border-radius: 0.65rem;
+  padding: 0.56rem;
+  background: var(--study-wash);
+  color: inherit;
+  font: inherit;
+  font-size: 1rem;
+}
+.study-sheet .epub-transfer-body > button,
+.epub-transfer-body a {
+  background: #15594e;
+  color: white;
+  border-radius: 0.65rem;
+  padding: 0.55rem;
+  text-align: center;
+}
+.epub-transfer-body button:disabled {
+  opacity: 0.55;
+}
+.epub-transfer > small {
+  display: block;
+  margin: 0.4rem 0;
+  color: var(--lh-accent);
+}

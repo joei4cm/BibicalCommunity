@@ -8,6 +8,7 @@ import {
 } from "./epub-study.js";
 import type { BibleCounts } from "./epub-refs.js";
 
+export const BACKUP_LIMIT = 96 * 1024 * 1024;
 export const EPUB_LIMIT = 48 * 1024 * 1024;
 export type EpubBook = {
   id: string;
@@ -41,7 +42,17 @@ export async function parseEpub(
 }
 
 // A scope is a device-local guest or account partition. Book contents never go to the API.
+type MarkEdit = { base?: StudyMark; mark: StudyMark; remove: boolean; started: boolean };
+export type LibraryRows = Map<string, EpubRows>;
 export interface EpubStore {
+  updateMark(
+    id: string,
+    key: string,
+    edit: (value: StudyMark | null) => StudyMark | null,
+  ): Promise<StudyMark | null>;
+  dump(id: string): Promise<EpubRows>;
+  restore(books: LibraryRows): Promise<void>;
+  wipe(): Promise<void>;
   list(): Promise<EpubBook[]>;
   marks(id: string): Promise<StudyMark[]>;
   pages(id: string, start: number, count: number): Promise<EpubPage[]>;
@@ -104,7 +115,7 @@ export class PersonalShelf {
   }
   private scan = 0;
   private writes = Promise.resolve();
-  private dirty = new Map<string, StudyMark>();
+  private dirty = new Map<string, MarkEdit>();
   clearSearch() {
     this.scan++;
     this.set({ query: undefined });
@@ -139,23 +150,59 @@ export class PersonalShelf {
     const book = this.state.books.find((b) => b.id === m.id);
     if (book) return this.open(book, m.page, m.line);
   }
-  // Persist each paragraph separately. Coalesce keystrokes while a previous write
-  // is outstanding and retain unsaved edits in memory if storage is unavailable.
+  // Base is the version this editor actually saw. Merge only fields it changed,
+  // inside the same database transaction that reads the latest stored version.
   saveMark(value: StudyMark, remove = false) {
     const mark = { ...value, updated: Date.now() };
     const key = markKey(mark),
       token = mark.id + key;
-    const others = this.state.marks.filter((m) => m.id !== mark.id || markKey(m) !== key);
-    this.dirty.set(token, mark);
-    this.set({ marks: remove ? others : [mark, ...others], saving: true, markError: false });
+    const others = () => this.state.marks.filter((m) => m.id !== mark.id || markKey(m) !== key);
+    const previous = this.dirty.get(token);
+    const visible = this.state.marks.find((m) => m.id === mark.id && markKey(m) === key);
+    const base = previous && !previous.started ? previous.base : visible;
+    const job: MarkEdit = { base, mark, remove, started: false };
+    this.dirty.set(token, job);
+    this.set({ marks: remove ? others() : [mark, ...others()], saving: true, markError: false });
     this.writes = this.writes.then(async () => {
-      if (this.dirty.get(token) !== mark) return;
+      if (this.dirty.get(token) !== job) return;
+      job.started = true;
+      let message = "";
       try {
-        await this.store.put(mark.id, key, remove ? null : mark);
-        if (this.dirty.get(token) === mark) this.dirty.delete(token);
+        const saved = await this.store.updateMark(mark.id, key, (current) => {
+          const base = job.base;
+          if (!current) {
+            if (base && !remove) message = "此划线已在另一窗口移除，未重新创建。";
+            return base || remove ? null : mark;
+          }
+          const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+          if (remove) {
+            if (equal(current, base)) return null;
+            message = "其他窗口已修改此批注，请核对后再删除。";
+            return current;
+          }
+          const next = { ...current, updated: mark.updated };
+          if (base && mark.ink !== base.ink) next.ink = mark.ink;
+          if (base && !equal(mark.anchor, base.anchor)) next.anchor = mark.anchor;
+          if (mark.note !== (base?.note ?? "") && mark.note !== current.note) {
+            if (current.note !== (base?.note ?? "")) {
+              next.note = [current.note, mark.note]
+                .filter(Boolean)
+                .join("\n\n—— 另一窗口的编辑 ——\n");
+              message = "两个窗口同时编辑了批注，已保留两份文字，请核对。";
+            } else next.note = mark.note;
+          }
+          return next;
+        });
+        if (this.dirty.get(token) === job) {
+          this.dirty.delete(token);
+          this.set({ marks: saved ? [saved, ...others()] : others(), message });
+        }
       } catch {
-        if (remove && this.dirty.get(token) === mark)
-          this.set({ marks: [mark, ...this.state.marks] });
+        job.started = false;
+        const follow = this.dirty.get(token);
+        if (follow && follow !== job) follow.base = job.base;
+        if (remove && this.dirty.get(token) === job)
+          this.set({ marks: [job.base ?? mark, ...others()] });
       }
     });
     const current = this.writes;
@@ -164,7 +211,9 @@ export class PersonalShelf {
     });
   }
   async retryMarks() {
-    await Promise.all([...this.dirty.values()].map((mark) => this.saveMark(mark)));
+    await Promise.all(
+      [...this.dirty.values()].map(({ mark, remove }) => this.saveMark(mark, remove)),
+    );
   }
   private async matches(book: EpubBook, ref: EpubRef) {
     const { id } = book;
@@ -204,7 +253,9 @@ export class PersonalShelf {
       const changed =
         books.length !== this.state.books.length ||
         books.some((b, i) => b.id !== this.state.books[i]?.id);
-      const marks = changed ? await readMarks(this.store, books) : undefined;
+      const pending = this.writes;
+      await pending;
+      const marks = await readMarks(this.store, books);
       const hits = (await Promise.all(books.map((book) => this.matches(book, ref)))).flat();
       if (this.revision !== rev) return;
       // Surface more than one book for comparison before repeating the same source.
@@ -217,7 +268,11 @@ export class PersonalShelf {
         sources.add(hit.book.id);
       }
       if (changed) this.clearSearch();
-      this.set({ books, hits: first.concat(others), marks: marks ?? this.state.marks });
+      this.set({
+        books,
+        hits: first.concat(others),
+        marks: pending === this.writes && !this.dirty.size ? marks : this.state.marks,
+      });
     } catch {
       if (this.revision === rev) this.set({ message: "无法读取本机书库，请检查设备存储权限。" });
     }
@@ -228,6 +283,39 @@ export class PersonalShelf {
   }
   preview(hit: EpubHit) {
     return this.store.get<EpubPage>(hit.book.id, "p" + hit.link[2]);
+  }
+  async transfer<T>(label: string, work: () => Promise<T>) {
+    await this.writes;
+    if (this.state.busy || this.dirty.size) throw new EpubError("请先完成书库操作并保存批注。");
+    this.set({ busy: label, message: "" });
+    try {
+      return await work();
+    } finally {
+      this.set({ busy: "" });
+    }
+  }
+  backup(password: string, random: (n: number) => Uint8Array, selection = "") {
+    return this.transfer("正在加密书库…", async () => {
+      const { sealLibrary } = await import("./epub-backup.js");
+      const books = this.state.books.filter((b) => !selection || b.id === selection);
+      return sealLibrary(this.store, books, password, random, (n) =>
+        this.set({ busy: "已压缩 " + n + " / " + books.length + " 本，正在加密…" }),
+      );
+    });
+  }
+  inspect(bytes: Uint8Array, password: string) {
+    return this.transfer("正在解密并检查备份…", async () =>
+      (await import("./epub-backup.js")).openLibrary(bytes, password),
+    );
+  }
+  restore(preview: import("./epub-backup.js").LibraryPreview, random: (n: number) => Uint8Array) {
+    return this.transfer("正在恢复书库…", async () => {
+      const copies = await (
+        await import("./epub-backup.js")
+      ).restoreLibrary(this.store, preview, random);
+      await this.refresh();
+      return copies;
+    });
   }
   async add(load: () => Promise<Uint8Array | null>, counts: BibleCounts) {
     if (this.state.busy || this.state.saving || this.state.markError) return;
@@ -275,6 +363,7 @@ export class PersonalShelf {
     }
   }
   close() {
+    if (this.state.markError) return;
     this.navigation++;
     this.set({ reading: undefined });
   }
@@ -318,3 +407,5 @@ export class PersonalShelf {
     }
   }
 }
+
+export type { LibraryPreview } from "./epub-backup.js";

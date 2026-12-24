@@ -195,6 +195,22 @@ try {
   assert.equal(await p.locator(".plans-today progress").getAttribute("value"), "1");
   assert.deepEqual(errors, []);
   console.log("Saved past plan day on original passage without changing today's progress");
+  const wiped = await p.evaluate(async () => {
+    const { localBooks } = await import("/src/lib/epub-library.ts");
+    const { wipeLocalClientState } = await import("/src/lib/local-wipe.ts");
+    const owner = localBooks(localStorage.getItem("lh.userId"));
+    const [book] = await owner.list();
+    const rows = await owner.dump(book.id);
+    const guest = localBooks("guest");
+    await guest.insert(book.id, rows);
+    await wipeLocalClientState();
+    let rejected = false;
+    try { await owner.insert(book.id, rows); } catch { rejected = true; }
+    return [(await owner.list()).length,(await owner.marks(book.id)).length,
+      (await guest.list()).length, rejected, localStorage.getItem("lh.token")];
+  });
+  assert.deepEqual(wiped, [0,0,1,true,null]);
+  console.log("Wipe removed library, preserved guest books and blocked stale readers");
 } finally {
   await browser.close();
 }

@@ -1,5 +1,6 @@
 // Run after a production build. Default: cold PWA with Chromium offline.
 // PACKAGED_DIST: serve a native bundle like a local WebView, deny all remote traffic.
+import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -149,6 +150,38 @@ try {
   await page.locator(".epub-title").tap();
   await id("epub-reader").locator('[aria-pressed=true]').filter({ hasText: "起初" }).waitFor();
   await tap("epub-close");
+  const passphrase = "同读与同行-2026-私密书库";
+  await tap("library-transfer");
+  await id("library-password").fill(passphrase);
+  await id("library-confirm").fill(passphrase);
+  await tap("library-run");
+  const [download] = await Promise.all([page.waitForEvent("download"), tap("library-download")]);
+  const bytes = await readFile(await download.path());
+  assert.equal(bytes.subarray(0,8).toString(), "GLBOOK01");
+  assert.ok(!bytes.includes(Buffer.from("起初的应许")));
+  await tap("library-transfer");
+  await tap("epub-remove");
+  await tap("epub-confirm");
+  await id("epub-open").waitFor({ state: "detached" });
+  await tap("library-transfer");
+  await id("library-file").setInputFiles({
+    name: download.suggestedFilename(), mimeType: "application/octet-stream", buffer: bytes,
+  });
+  await id("library-password").fill("a-wrong-password");
+  await tap("library-run");
+  await id("library-feedback").filter({hasText:/密码错误/}).waitFor();
+  await id("library-password").fill(passphrase);
+  await tap("library-run");
+  await id("library-restore").waitFor();
+  assert.equal(await id("epub-open").count(), 0);
+  await tap("library-restore");
+  await id("library-feedback").filter({hasText:/已恢复 1 本书、1 处/}).waitFor();
+  await id("epub-query").fill("应许");
+  await tap("epub-search");
+  await tap("epub-mark-hit");
+  await id("epub-line-2").locator('[data-ink="green"]').waitFor();
+  await tap("epub-close");
+  await tap("epub-clear");
   await tap("epub-remove");
   await tap("epub-confirm");
   await id("epub-open").waitFor({ state: "detached" });
