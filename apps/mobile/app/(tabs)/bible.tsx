@@ -28,6 +28,7 @@ import { t, VerseTap } from "@logoshome/shared";
 import { api, getApiBase, getToken, hydrateToken } from "../../src/api";
 import { bibleLocalDb, installDownloadedPack, readLocalChapter } from "../../src/bible-local-db";
 import { PaperLayer, PaperSettings, useReaderPattern } from "../../src/ReaderPaper";
+import { NativeSources } from "../../src/PersonalBooks";
 import { StudySheet } from "../../src/StudySheet";
 import { useLocale } from "../../src/locale";
 import { decryptJson, encryptJson } from "../../src/note-crypto";
@@ -121,7 +122,7 @@ export default function BibleScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedVerse, setSelectedVerse] = useState<number | null>(null);
-  const [noteText, setNoteText] = useState("");
+  const [noteDrafts, setNoteDrafts] = useState<Record<string,string>>({});
   const [annMsg, setAnnMsg] = useState<string | null>(null);
   const [annBusy, setAnnBusy] = useState(false);
   const [annotations, setAnnotations] = useState<AnnotationRow[]>([]);
@@ -192,6 +193,10 @@ export default function BibleScreen() {
   const picked = getBook(pickerBook) ?? currentBook;
   const chapterOptions = Array.from({ length: picked?.chapters ?? 1 }, (_, i) => i + 1);
   const ref = `${bookId}.${chapterNum}`;
+  // Keep unsent text with the verse it belongs to, even while comparing passages.
+  const noteKey = [translationId, ref, selectedVerse].join(".");
+  const noteText = noteDrafts[noteKey] ?? "";
+  const setNoteText = (text: string) => setNoteDrafts(rows => ({ ...rows, [noteKey]: text }));
 
   const annotationRequest = useRef(0);
   const activeTranslationId = useRef(translationId);
@@ -369,7 +374,7 @@ export default function BibleScreen() {
           iv,
         }),
       });
-      setNoteText("");
+      setNoteDrafts(rows => rows[noteKey] === noteText ? { ...rows, [noteKey]: "" } : rows);
       setAnnMsg("saved");
       await refreshAnnotations();
     } catch (e) {
@@ -980,6 +985,13 @@ export default function BibleScreen() {
             </View>
             {selectedVerse != null && (
               <>
+                {!studying && studyLang === "zh" && (
+                  <NativeSources
+                    key={noteKey}
+                    at={{ book: bookId, chapter: chapterNum, verse: selectedVerse }}
+                    append={(text) => setNoteText([noteText, text].filter(Boolean).join("\n\n"))}
+                  />
+                )}
                 <TextInput
                   style={styles.noteInput}
                   multiline

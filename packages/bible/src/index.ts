@@ -44,3 +44,4 @@ export * from "./study-lens.js";
 export * from "./classics/index.js";
 export * from "./parallel.js";
 export * from "./epub.js";
+export * from "./epub-study.js";

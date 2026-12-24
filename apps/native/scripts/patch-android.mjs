@@ -33,6 +33,8 @@ dependencies {
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }
 `;
+if (!build.includes("scripts/robolectric.gradle"))
+  build += "\napply from: '../../scripts/robolectric.gradle'\n";
 if (!build.includes("io.github.webrtc-sdk:android:"))
   build += `
 dependencies {

@@ -1,3 +1,4 @@
+import { zipSync,strToU8 } from "fflate";
 import { chromium } from "playwright";
 import { id, url } from "./local-chat-pair.mjs";
 import assert from "node:assert/strict";
@@ -63,9 +64,29 @@ try {
   await modal.waitFor({ state: "detached" });
   assert.equal(await p.evaluate(() => document.activeElement.dataset.testid), "reader-dock-note");
   await tap("reader-clear-selection");
-  await open(3);
+  await p.locator('[data-verse="3"]').tap();
+  await tap("reader-dock-study");
+  await tap("reader-study-tab-library");
+  await id(p,"epub-file").setInputFiles({
+    name:"研读.epub",mimeType:"application/epub+zip",
+    buffer:Buffer.from(zipSync({
+      "META-INF/container.xml":strToU8('<container><rootfile full-path="b.opf"/></container>'),
+      "b.opf":strToU8('<package><title>研读</title><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><itemref idref="a"/></package>'),
+      "a.xhtml":strToU8("<html><body><h1>创造之初</h1></body></html>"),
+    })),
+  });
+  await tap("epub-open");
+  await tap("epub-mark");
+  await id(p,"epub-note").fill("从这里看见创造之美");
+  await id(p,"epub-reader").getByText("已存本机").waitFor();
+  await tap("epub-close");
+  await tap("study-write");
   assert.equal(await field.inputValue(), "");
   await field.fill("万物是藉着他造的。");
+  await p.locator(".epub-sources summary").tap();
+  await tap("epub-append");
+  assert.match(await field.inputValue(),/^万物是藉着他造的。[\s\S]*创造之美[\s\S]*《研读》/);
+  await shot("citation");
   let unblock, ready;
   const wait = new Promise((r) => (unblock = r)),
     sent = new Promise((r) => (ready = r));
@@ -79,6 +100,7 @@ try {
   await tap("note-save");
   const { body, status } = await sent;
   assert.equal(status, 201);
+  assert.doesNotMatch(JSON.stringify(body),/创造之美|创造之初|研读/);
   assert.deepEqual(body.ref, { book: "John", chapter: 1, verseStart: 3, verseEnd: 3 });
   const newer = "万物是藉着他造的。今天从身边的小事开始感恩。";
   await field.fill(newer);
@@ -92,6 +114,7 @@ try {
   await tap("reader-clear-selection");
   await open(1);
   assert.equal(await field.inputValue(), first);
+  assert.equal(await id(p,"epub-append").count(),0);
   await tap("note-close");
   await modal.waitFor({ state: "detached" });
   console.log("Passage isolation, delayed acknowledgement, keyboard focus, Back and Escape passed");

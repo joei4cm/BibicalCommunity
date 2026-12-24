@@ -146,3 +146,145 @@
     padding-top: max(0.6rem, env(safe-area-inset-top));
   }
 }
+.epub-columns {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  gap: 0.75rem;
+}
+.epub-columns > .epub-paper {
+  min-width: 0;
+}
+.personal-reader.is-split {
+  width: min(100%, 72rem);
+}
+.epub-bible {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 0 0 38%;
+  padding: 0.7rem;
+  border-radius: 1rem;
+  background: var(--study-wash);
+  font: 1.05rem/1.75 var(--lh-font-reader);
+}
+.epub-bible .epub-bar small {
+  text-align: right;
+}
+.epub-bible sup {
+  font: 600 0.75rem system-ui;
+  color: var(--lh-accent);
+}
+.study-sheet .epub-bible button[aria-current="true"] {
+  background: var(--study-paper);
+  box-shadow: inset 3px 0 var(--lh-accent);
+}
+.epub-search {
+  margin: 0.7rem 0;
+}
+.epub-search input,
+.epub-editor textarea {
+  background: var(--study-paper);
+  border: 1px solid var(--lh-border);
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+  border-radius: 0.65rem;
+  padding: 0.45rem 0.65rem;
+  font-size: 1rem;
+  flex: 1;
+}
+.epub-editor {
+  display: grid;
+  gap: 0.35rem;
+  border-top: 1px solid var(--lh-border);
+}
+.epub-editor textarea {
+  background: var(--study-wash);
+  font: inherit;
+  resize: vertical;
+}
+.epub-results > div {
+  margin: 0.65rem 0;
+}
+.epub-results mark {
+  background: #ffdf91;
+  color: #42270b;
+}
+.epub-ink {
+  text-decoration: underline 0.16em var(--ink);
+  text-underline-offset: 0.22em;
+}
+[data-ink="gold"] {
+  --ink: #dc9d28;
+}
+[data-ink="green"] {
+  --ink: #38a587;
+}
+[data-ink="rose"] {
+  --ink: #dd728b;
+}
+.epub-hit b[data-ink],
+.study-sheet .epub-editor button[data-ink] {
+  color: var(--ink);
+  font-size: 1.25rem;
+}
+.study-sheet .epub-editor button[aria-pressed="true"],
+.epub-shell .epub-bar button[aria-pressed="true"] {
+  background: var(--study-wash);
+  outline: 1px solid var(--lh-border);
+}
+.epub-editor .epub-bar {
+  gap: 0.3rem;
+}
+.epub-shell .epub-bar > small {
+  flex: 1;
+  text-align: center;
+}
+.epub-shell .epub-bar > small:first-child {
+  text-align: left;
+}
+@media (max-width: 690px) {
+  .epub-columns {
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  .epub-bible {
+    flex-basis: 32%;
+    padding: 0.35rem 0.6rem;
+    font-size: 1rem;
+  }
+  .epub-bible .epub-bar {
+    font-size: 0.9rem;
+  }
+  .epub-shell .epub-bar {
+    gap: 0.2rem;
+  }
+  .epub-shell .epub-bar button {
+    padding-inline: 0.32rem;
+  }
+  .epub-shell {
+    gap: 0.2rem;
+  }
+}
+
+.epub-results .epub-hit span + span {
+  -webkit-line-clamp: 3;
+}
+.epub-results .epub-hit span:first-child {
+  white-space: nowrap;
+  display: block;
+  text-overflow: ellipsis;
+}
+@media (max-width: 690px) and (max-height: 540px) {
+  .epub-shell:has(.epub-editor) .epub-bible {
+    display: none;
+  }
+  .epub-shell:has(.epub-editor) > .epub-bar:nth-child(2) {
+    display: none;
+  }
+  .epub-editor textarea {
+    max-height: 3rem;
+  }
+}

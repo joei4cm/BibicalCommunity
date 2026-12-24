@@ -31,6 +31,9 @@ native("react-native", {
       .split(" ")
       .map((k) => [k, k]),
   ),
+  KeyboardAvoidingView: "KeyboardAvoidingView",
+  Platform: { OS: "ios" },
+  useWindowDimensions: () => ({ width: 390 }),
   Keyboard: { dismiss() {} },
   StyleSheet: { create: (s) => s, hairlineWidth: 1 },
 });
@@ -268,6 +271,24 @@ test("native lookup → cross-book comparison → restore → full chapter", asy
   assert.equal(pinned().at(-1), "Gen.1.1");
   await press("study-tab-library");
   await press("epub-import");
+  await act(async () => id("epub-query").props.onChangeText("万物"));
+  await press("epub-search");
+  await press("epub-result");
+  await press("epub-split");
+  assert.ok(id("epub-verse-3").props.accessibilityState.selected);
+  await press("epub-mark");
+  await act(async () => id("epub-note").props.onChangeText("从创造想到感恩"));
+  await press("epub-ink-green");
+  await press("epub-done");
+  await press("epub-close");
+  await press("epub-clear");
+  await act(async () => id("epub-query").props.onChangeText("感恩"));
+  await press("epub-search");
+  await press("epub-mark-hit");
+  await press("epub-mark");
+  assert.equal(id("epub-note").props.value, "从创造想到感恩");
+  await press("epub-close");
+  await press("epub-clear");
   await press("study-tab-studyTabCommentary");
   await press("epub-hit");
   assert.equal(id("epub-line-0").props.accessibilityState.selected, true);

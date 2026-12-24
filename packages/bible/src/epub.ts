@@ -1,3 +1,11 @@
+import {
+  readMarks,
+  markKey,
+  findInBook,
+  type BookQuery,
+  type BookResults,
+  type StudyMark,
+} from "./epub-study.js";
 import type { BibleCounts } from "./epub-refs.js";
 
 export const EPUB_LIMIT = 48 * 1024 * 1024;
@@ -35,6 +43,8 @@ export async function parseEpub(
 // A scope is a device-local guest or account partition. Book contents never go to the API.
 export interface EpubStore {
   list(): Promise<EpubBook[]>;
+  marks(id: string): Promise<StudyMark[]>;
+  pages(id: string, start: number, count: number): Promise<EpubPage[]>;
   get<T>(id: string, key: string): Promise<T | undefined>;
   insert(id: string, rows: EpubRows): Promise<void>;
   put(id: string, key: string, value: unknown): Promise<void>;
@@ -45,6 +55,10 @@ export type EpubReading = { book: EpubBook; page: EpubPage; index: number; line:
 type ShelfState = {
   books: EpubBook[];
   hits: EpubHit[];
+  marks: StudyMark[];
+  query?: BookQuery;
+  saving?: boolean;
+  markError?: boolean;
   ref?: EpubRef;
   reading?: EpubReading;
   busy: string;
@@ -71,7 +85,7 @@ export function matchingChapters(book: EpubBook, query: string) {
 }
 
 export class PersonalShelf {
-  private state: ShelfState = { books: [], hits: [], busy: "", message: "" };
+  private state: ShelfState = { books: [], hits: [], marks: [], busy: "", message: "" };
   private listeners = new Set<() => void>();
   private revision = 0;
   private navigation = 0;
@@ -87,6 +101,70 @@ export class PersonalShelf {
   private set(next: Partial<ShelfState>) {
     this.state = { ...this.state, ...next };
     for (const listener of this.listeners) listener();
+  }
+  private scan = 0;
+  private writes = Promise.resolve();
+  private dirty = new Map<string, StudyMark>();
+  clearSearch() {
+    this.scan++;
+    this.set({ query: undefined });
+  }
+  async search(input: string, more?: BookResults) {
+    const term = input.trim();
+    if (!term) return this.clearSearch();
+    const rev = ++this.scan;
+    const stale = () => rev !== this.scan;
+    const results = more ? [...(this.state.query?.results ?? [])] : [];
+    this.set({ query: { term, results, searching: true } });
+    try {
+      const groups: BookResults[] = more
+        ? [more]
+        : this.state.books.map((book) => ({ book, items: [] }));
+      for (const group of groups) {
+        const updated = await findInBook(this.store, group, term, stale);
+        if (stale() || !updated) return;
+        if (updated.items.length) {
+          if (more) results[results.indexOf(more)] = updated;
+          else results.push(updated);
+          this.set({ query: { term, results: [...results], searching: true } });
+        }
+      }
+      if (!stale()) this.set({ query: { term, results, searching: false } });
+    } catch {
+      if (!stale())
+        this.set({ query: { term, results, searching: false, error: "未能读完书库，请重试。" } });
+    }
+  }
+  openMark(m: StudyMark) {
+    const book = this.state.books.find((b) => b.id === m.id);
+    if (book) return this.open(book, m.page, m.line);
+  }
+  // Persist each paragraph separately. Coalesce keystrokes while a previous write
+  // is outstanding and retain unsaved edits in memory if storage is unavailable.
+  saveMark(value: StudyMark, remove = false) {
+    const mark = { ...value, updated: Date.now() };
+    const key = markKey(mark),
+      token = mark.id + key;
+    const others = this.state.marks.filter((m) => m.id !== mark.id || markKey(m) !== key);
+    this.dirty.set(token, mark);
+    this.set({ marks: remove ? others : [mark, ...others], saving: true, markError: false });
+    this.writes = this.writes.then(async () => {
+      if (this.dirty.get(token) !== mark) return;
+      try {
+        await this.store.put(mark.id, key, remove ? null : mark);
+        if (this.dirty.get(token) === mark) this.dirty.delete(token);
+      } catch {
+        if (remove && this.dirty.get(token) === mark)
+          this.set({ marks: [mark, ...this.state.marks] });
+      }
+    });
+    const current = this.writes;
+    return current.then(() => {
+      if (current === this.writes) this.set({ saving: false, markError: this.dirty.size > 0 });
+    });
+  }
+  async retryMarks() {
+    await Promise.all([...this.dirty.values()].map((mark) => this.saveMark(mark)));
   }
   private async matches(book: EpubBook, ref: EpubRef) {
     const { id } = book;
@@ -123,6 +201,10 @@ export class PersonalShelf {
     try {
       const books = await this.store.list();
       if (this.revision !== rev) return;
+      const changed =
+        books.length !== this.state.books.length ||
+        books.some((b, i) => b.id !== this.state.books[i]?.id);
+      const marks = changed ? await readMarks(this.store, books) : undefined;
       const hits = (await Promise.all(books.map((book) => this.matches(book, ref)))).flat();
       if (this.revision !== rev) return;
       // Surface more than one book for comparison before repeating the same source.
@@ -134,7 +216,8 @@ export class PersonalShelf {
         (sources.has(hit.book.id) ? others : first).push(hit);
         sources.add(hit.book.id);
       }
-      this.set({ books, hits: first.concat(others) });
+      if (changed) this.clearSearch();
+      this.set({ books, hits: first.concat(others), marks: marks ?? this.state.marks });
     } catch {
       if (this.revision === rev) this.set({ message: "无法读取本机书库，请检查设备存储权限。" });
     }
@@ -147,7 +230,7 @@ export class PersonalShelf {
     return this.store.get<EpubPage>(hit.book.id, "p" + hit.link[2]);
   }
   async add(load: () => Promise<Uint8Array | null>, counts: BibleCounts) {
-    if (this.state.busy) return;
+    if (this.state.busy || this.state.saving || this.state.markError) return;
     this.set({ busy: "选择文件…", message: "" });
     try {
       const bytes = await load();
@@ -178,7 +261,7 @@ export class PersonalShelf {
     }
   }
   async remove(book: EpubBook) {
-    if (this.state.busy) return;
+    if (this.state.busy || this.state.saving || this.state.markError) return;
     this.set({ busy: "正在移除…" });
     try {
       await this.store.remove(book.id);

@@ -54,6 +54,31 @@ export function localBooks(scope: string): EpubStore {
       );
       return values.map((x) => JSON.parse(x) as EpubBook);
     },
+    async marks(id) {
+      const rows = await read((s) => s.getAll(IDBKeyRange.bound(key(id, "z"), key(id, "z~"))));
+      return rows.map((row) => JSON.parse(row)).filter(Boolean);
+    },
+    async pages(id, start, count) {
+      const db = await database();
+      const source = db.transaction("pages").objectStore("pages");
+      return Promise.all(
+        Array.from(
+          { length: count },
+          (_, i) =>
+            new Promise<import("@logoshome/bible").EpubPage>((resolve, reject) => {
+              const request = source.get(key(id, "p" + (start + i)));
+              request.onerror = () => reject(request.error);
+              request.onsuccess = () => {
+                try {
+                  resolve(JSON.parse(request.result));
+                } catch (error) {
+                  reject(error);
+                }
+              };
+            }),
+        ),
+      );
+    },
     async get<T>(id: string, row: string) {
       const value = await read((s) => s.get(key(id, row)));
       return value === undefined ? undefined : (JSON.parse(value) as T);
