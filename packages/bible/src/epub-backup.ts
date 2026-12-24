@@ -181,7 +181,7 @@ function validate(id: string, rows: EpubRows) {
         m.id === id &&
           at(m.page, m.line) &&
           key === markKey(m) &&
-          Object.hasOwn(markInks, m.ink) &&
+          text(m.ink) && Object.prototype.hasOwnProperty.call(markInks, m.ink) &&
           text(m.note) &&
           text(m.quote) &&
           text(m.title) &&
