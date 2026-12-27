@@ -24,7 +24,8 @@ import { useRouter, useLocalSearchParams } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useChatDraft } from "../src/use-chat-draft";
 import { PlayVoice, RecordVoice } from "../src/VoiceMessage";
-import { messageReceiptState, t, parseChatPayload, formatCallDuration } from "@logoshome/shared";
+import { useVisibleReceipt } from "../src/use-visible-receipt";
+import { unreadMessages, chatMatches, messageReceiptState, t, parseChatPayload, formatCallDuration } from "@logoshome/shared";
 import { api, getApiBase, getToken, hydrateToken } from "../src/api";
 import { startCallSession, type CallSession } from "../src/call-session";
 import { ensureBase64Globals } from "../src/crypto-polyfill";
@@ -48,13 +49,15 @@ type Conversation = {
   peerUserIds?: string[];
   subscriberCount?: number;
   peerLastReadAt?: number | null;
-  membership: { id: string; role: string; archived: boolean };
+  unreadCount?: number;
+  membership: { id: string; role: string; archived: boolean; lastReadAt?: number | null };
 };
 
 type Friend = { id: string; uid: string; nickname?: string | null };
 
 type ChatMessage = MessageActivity & {
   id: string;
+  contentType?: string;
   senderDeviceId?: string;
   senderUserId?: string | null;
   ratchetHeader: string;
@@ -104,6 +107,7 @@ export default function MessagesScreen() {
   const [callNote, setCallNote] = useState<string | null>(null);
   const [callPhase, setCallPhase] = useState<"idle" | "incoming" | "outgoing" | "connected">("idle");
   const [busy, setBusy] = useState(false);
+  const [chatQuery, setChatQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [selfUserId, setSelfUserId] = useState<string | null>(null);
   const [selfDeviceId, setSelfDeviceId] = useState<string | null>(null);
@@ -261,7 +265,22 @@ export default function MessagesScreen() {
     refresh,
     isChannel,
   );
+  const visibleChats = conversations.filter(c => chatMatches(chatQuery, [
+    c.title, ...(c.peers ?? []).flatMap(p => [p.nickname, p.uid]),
+  ]));
+  const unread = unreadMessages(messages, selfUserId, selected?.membership.lastReadAt ?? 0, Date.now());
+  const latestUnread = unread.at(-1);
+  const confirmRead = useCallback((id: string, at: number) => {
+    if (activeId.current !== id) return;
+    const remaining = unreadMessages(messagesRef.current, selfUserId, at, Date.now()).length;
+    setConversations(prev => prev.map(c => c.id !== id || (c.membership.lastReadAt ?? 0) > at
+      ? c : { ...c, unreadCount: remaining, membership: { ...c.membership, lastReadAt: at } }));
+  }, [selfUserId]);
   const scroll = useRef<ScrollView>(null);
+  const { viewport, bubble, check } = useVisibleReceipt(selected?.id,
+    callPhase === "idle" && latestUnread && plaintexts[latestUnread.id] != null &&
+    plaintexts[latestUnread.id] !== "[ciphertext]"
+      ? latestUnread.createdAt : undefined, confirmRead);
   const threadOffset = useRef(0);
   const pinOffset = useRef<{ id: string; y: number } | null>(null);
   async function locatePin(id: string, at: number) {
@@ -311,6 +330,7 @@ export default function MessagesScreen() {
       const known = mode === "incremental" ? messagesRef.current : [];
       const after = known.length > 0 ? known.reduce((max, m) => Math.max(max, m.createdAt), 0) : 0;
       let qs = after > 0 ? `?after=${after}&limit=100` : mode === "full" ? "?limit=50" : "?limit=100";
+      qs += "&read=manual";
       if (changes.current != null && after) qs+="&sinceChange="+changes.current;
       const res = await api<{
         updates?:ChatMessage[];
@@ -319,6 +339,7 @@ export default function MessagesScreen() {
         boardRevision?: string;
         groupRevision?: string;
         messages: ChatMessage[];
+        lastReadAt?: number;
         peerLastReadAt?: number | null;
         subscriberCount?: number;
       }>(`/v1/chat/conversations/${conversationId}/messages${qs}`).catch(e => {
@@ -339,9 +360,17 @@ export default function MessagesScreen() {
       setConversations(prev => {
         const row = prev.find(c => c.id === conversationId);
         const count = row?.kind === "channel" ? res.subscriberCount : undefined;
-        if (!row || (row.peerLastReadAt === res.peerLastReadAt && row.subscriberCount === count)) return prev;
+        if (!row) return prev;
+        const through = Math.max(res.lastReadAt ?? 0, row.membership.lastReadAt ?? 0);
+        const unreadCount = row.membership.archived ? 0 : Math.max(
+          unreadMessages(messagesRef.current, selfUserId, through, Date.now()).length,
+          through === (row.membership.lastReadAt ?? 0) ? row.unreadCount ?? 0 : 0,
+        );
+        if (row.peerLastReadAt === res.peerLastReadAt && row.subscriberCount === count &&
+          row.unreadCount === unreadCount && row.membership.lastReadAt === through) return prev;
         return prev.map(c => c.id === conversationId
-          ? { ...c, peerLastReadAt: res.peerLastReadAt, subscriberCount: count } : c);
+          ? { ...c, peerLastReadAt: res.peerLastReadAt, subscriberCount: count,
+              unreadCount, membership: { ...c.membership, lastReadAt: through } } : c);
       });
       const now = Date.now();
       const incoming = res.messages.filter((m) => m.expiresAt == null || m.expiresAt > now);
@@ -1003,7 +1032,9 @@ export default function MessagesScreen() {
   }, [callSessionActive]);
 
   return (
-    <ScrollView ref={scroll} style={styles.root} contentContainerStyle={styles.content}>
+    <View ref={viewport} collapsable={false} style={styles.root}>
+    <ScrollView ref={scroll} scrollEventThrottle={64} onScroll={check}
+      onContentSizeChange={check} onLayout={check} keyboardShouldPersistTaps="handled" style={styles.root} contentContainerStyle={styles.content}>
       <Pressable onPress={() => router.back()} style={styles.back}>
         <Text style={styles.backText}>← {t(locale, "nav.home")}</Text>
       </Pressable>
@@ -1125,15 +1156,23 @@ export default function MessagesScreen() {
         </Text>
       </Pressable>
       {conversations.length === 0 && <Text style={styles.muted}>{t(locale, "chat.empty")}</Text>}
-      {conversations.map((c) => (
+      {conversations.length > 0 && <TextInput style={styles.input} value={chatQuery}
+        onChangeText={setChatQuery} placeholder={t(locale, "chat.directorySearch")}
+        accessibilityLabel={t(locale, "chat.directorySearch")} returnKeyType="search"
+        clearButtonMode="while-editing" autoCorrect={false} />}
+      {!!chatQuery && !visibleChats.length && <Text style={styles.muted}>{t(locale, "chat.noMatch")}</Text>}
+      {visibleChats.map((c) => (
         <Pressable
           key={c.id}
           style={[styles.item, selectedId === c.id && styles.itemActive]}
-          onPress={() => setSelectedId(c.id)}
+          onPress={() => { setChatQuery(""); setSelectedId(c.id); }}
         >
-          <Text style={styles.itemTitle}>
+          <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+          <Text numberOfLines={1} style={[styles.itemTitle,{flex:1}]}>
             {c.title || (c.kind === "dm" ? c.peers?.[0]?.nickname || c.peers?.[0]?.uid || t(locale, "chat.dm") : t(locale, "chat.group"))}
           </Text>
+          {!!c.unreadCount && <Text style={styles.unreadBadge}>{c.unreadCount > 99 ? "99+" : c.unreadCount}</Text>}
+          </View>
           <Text style={styles.muted}>
             {t(locale, c.kind === "channel" ? "chat.channel" : c.kind === "dm" ? "chat.dm" : "chat.group")}
             {!!c.group?.pendingCount && ` · ${t(locale,"board.requests")} ${c.group.pendingCount}`}
@@ -1342,12 +1381,13 @@ export default function MessagesScreen() {
             const isRead =
               mine && messageReceiptState(m.createdAt, selected?.peerLastReadAt) === "read";
             return (
-              <Pressable key={m.id} onLongPress={unlocked?()=>tools.openActions(m):undefined}
+              <Pressable key={m.id} ref={latestUnread?.id === m.id ? bubble : undefined} onLongPress={unlocked?()=>tools.openActions(m):undefined}
                 onPress={tools.many&&unlocked?()=>tools.openActions(m):undefined} onLayout={e => {
                 if (m.id === board.data?.pin?.id) pinOffset.current = {id: m.id, y: e.nativeEvent.layout.y};
               }} style={[styles.bubble, mine ? styles.bubbleMine : styles.bubblePeer,
                 tools.ids.has(m.id) && {borderColor:"#287560",borderWidth:2},
                 m.id === board.data?.pin?.id && { borderColor: "#368773", borderWidth: 2 }]}>
+                {unread[0]?.id === m.id && <Text style={styles.unreadLine}>{t(locale, "chat.unreadLine")}</Text>}
                 {payload?.kind === "media" && payload.voice ? (
                   <PlayVoice
                     locale={locale}
@@ -1462,10 +1502,14 @@ export default function MessagesScreen() {
         </View>
       )}
     </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  unreadBadge: { color:"white", backgroundColor:"#0f6b5c", minWidth:23,
+    borderRadius:14, paddingVertical:3, paddingHorizontal:7, textAlign:"center", fontWeight:"700" },
+  unreadLine: { color:"#0f6b5c", fontSize:12, fontWeight:"600", marginBottom:5 },
   pendingPost: { backgroundColor: "#e3eee8", borderRadius: 14, padding: 12, gap: 8 },
   callSurface: {
     flex: 1,

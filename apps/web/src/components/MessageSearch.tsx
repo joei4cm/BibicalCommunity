@@ -1,3 +1,4 @@
+import { chatMatches } from "@logoshome/shared";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon, IconSearch } from "./icons";
@@ -16,7 +17,7 @@ export function MessageSearch({
   const [offset, setOffset] = useState(0);
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? items.filter((m) => m.text.toLowerCase().includes(q)).reverse() : [];
+    return q ? items.filter((m) => chatMatches(q, [m.text])).reverse() : [];
   }, [items, query]);
   const index = offset < matches.length ? offset : 0;
   const target = matches[index]?.id;
