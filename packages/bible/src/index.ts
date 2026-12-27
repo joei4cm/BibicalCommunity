@@ -41,6 +41,8 @@ export * from "./study-notes-zh.js";
 export * from "./study-citations.js";
 export * from "./aquifer.js";
 export * from "./study-lens.js";
+export * from "./study-clips.js";
+export * from "./study-swipe.js";
 export * from "./classics/index.js";
 export * from "./parallel.js";
 export * from "./epub.js";

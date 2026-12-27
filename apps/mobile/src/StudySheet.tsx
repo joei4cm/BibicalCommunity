@@ -1,3 +1,4 @@
+import { Clips, ClipButton, ClipPanel, type ClipDraft, type useStudyClips } from "./StudyClips";
 import { PersonalBooks, useBooks, BookReaderModal } from "./PersonalBooks";
 import { Parallel } from "./Parallel";
 import { useEffect, useState } from "react";
@@ -39,6 +40,7 @@ import {
   CHAPTER_GUIDES_ZH,
   bundledCommentaryLanguage,
   guideForVerse,
+  studySwipe,
   studySections,
   formatVerseNumLabel,
   weDevoteReference,
@@ -148,6 +150,8 @@ const shelf = aquiferReader(async <T,>(_part: string, key: string) => {
 });
 
 type Props = {
+  clips: ReturnType<typeof useStudyClips>;
+  draft: ClipDraft;
   book: string;
   chapter: number;
   verse: number;
@@ -171,10 +175,20 @@ type Item = {
   label: string;
   text: string;
   citation?: string;
+  commentRange?: string;
   open?: () => void;
 };
 
 export function StudySheet(props: Props) {
+  const { locale } = useLocale();
+  return (
+    <Clips.Provider value={locale === "zh-CN" ? props.clips : null}>
+      <StudyContent {...props} />
+    </Clips.Provider>
+  );
+}
+
+function StudyContent(props: Props) {
   const { locale } = useLocale();
   const lang = locale === "zh-CN" ? "zh" : locale;
   const { book, chapter, verse, title, verses, onVerse, onJump, onClose } = props;
@@ -190,9 +204,17 @@ export function StudySheet(props: Props) {
   const [limit, setLimit] = useState(12);
   const [path, setPath] = useState<StudyPath>();
   const tray = useComparison();
-  const personalShelf = useBooks(lang === "zh", { book, chapter, verse, end: verses[index]?.verseEnd });
+  const personalShelf = useBooks(lang === "zh", {
+    book,
+    chapter,
+    verse,
+    end: verses[index]?.verseEnd,
+  });
   const [article, setArticle] = useState<AquiferItem | Classic | WordSelection>();
-  const covered = tray.visible || !!article;
+  const [swipe] = useState(studySwipe);
+  const [organizing, organize] = useState(false);
+  const reference = title + ":" + formatVerseNumLabel(verse, verses[index]?.verseEnd);
+  const covered = tray.visible || !!article || organizing;
   const closeArticle = () => setArticle(undefined);
   function openArticle(item: AquiferItem | Classic | WordSelection) {
     Keyboard.dismiss();
@@ -266,6 +288,9 @@ export function StudySheet(props: Props) {
         );
         if (!data) return [];
         return entriesForVerse(data, verse).map((entry) => ({
+          commentRange: entry.verse
+            ? ":" + formatVerseNumLabel(entry.verse, entry.verses?.at(-1))
+            : "",
           label:
             t(locale, "reader.mhccCredit") +
             " · " +
@@ -444,7 +469,15 @@ export function StudySheet(props: Props) {
       visible
       animationType="slide"
       presentationStyle="pageSheet"
-      onRequestClose={tray.visible ? tray.close : article ? closeArticle : onClose}
+      onRequestClose={
+        organizing
+          ? () => organize(false)
+          : tray.visible
+            ? tray.close
+            : article
+              ? closeArticle
+              : onClose
+      }
     >
       <View style={s.root} testID="reader-study-panel">
         <View
@@ -463,7 +496,7 @@ export function StudySheet(props: Props) {
               <Text style={[s.title, index <= 0 && s.dim]}>‹</Text>
             </Pressable>
             <Text style={[s.title, { flex: 1 }]} numberOfLines={1} adjustsFontSizeToFit>
-              {title}:{formatVerseNumLabel(verse, verses[index]?.verseEnd)}
+              {reference}
             </Text>
             <Pressable
               style={s.button}
@@ -482,9 +515,53 @@ export function StudySheet(props: Props) {
               <Text style={s.title}>×</Text>
             </Pressable>
           </View>
-          <ScrollView style={s.quote} key={ref}>
-            <Text style={s.quoteText}>{verses[index]?.text}</Text>
-          </ScrollView>
+          <View style={s.quote}>
+            <ScrollView
+              key={ref}
+              style={{ flex: 1 }}
+              testID="study-passage"
+              onTouchStart={({ nativeEvent: e }) =>
+                swipe.start(e.touches.length === 1 ? e : undefined)
+              }
+              onTouchMove={({ nativeEvent: e }) =>
+                swipe.move(e.touches.length === 1 ? e : undefined)
+              }
+              onTouchCancel={() => swipe.start(undefined)}
+              onTouchEnd={({ nativeEvent: e }) => {
+                const step = swipe.end(e.touches.length === 0 ? e : undefined);
+                const next = verses[index + step];
+                if (step && next) onVerse(next.verse);
+              }}
+            >
+              <Text style={s.quoteText} selectable>
+                {verses[index]?.text}
+              </Text>
+            </ScrollView>
+            {lang === "zh" && (
+              <View style={{ alignItems: "center", gap: 2, marginRight: 10 }}>
+                <ClipButton
+                  id="verse"
+                  item={{
+                    source: reference + " · " + props.draft.translationId.toUpperCase(),
+                    text: verses[index]?.text ?? "",
+                  }}
+                />
+                {!!props.clips.rows.length && (
+                  <Pressable
+                    testID="clips-open"
+                    accessibilityRole="button"
+                    style={s.button}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      organize(true);
+                    }}
+                  >
+                    <Text style={s.emphasis}>整理 {props.clips.rows.length}</Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+          </View>
           <View style={s.tabs}>
             {tabs.map(([id, label]) => (
               <Pressable
@@ -793,9 +870,19 @@ export function StudySheet(props: Props) {
               </Text>
             ) : (
               rows.map((row, i) => (
-                <View key={row.citation ?? i} style={[s.row, s.pair]}>
+                <View
+                  key={row.citation ?? i}
+                  style={[
+                    s.row,
+                    s.pair,
+                    row.commentRange != null && {
+                      flexDirection: "column",
+                      alignItems: "stretch",
+                    },
+                  ]}
+                >
                   <Pressable
-                    style={{ flex: 1 }}
+                    style={row.commentRange == null ? { flex: 1 } : undefined}
                     disabled={!row.open}
                     onPress={row.open}
                     testID={
@@ -817,6 +904,15 @@ export function StudySheet(props: Props) {
                       </Text>
                     )}
                   </Pressable>
+                  {row.commentRange != null && (
+                    <ClipButton
+                      id={"comment-" + i}
+                      item={{
+                        source: title + row.commentRange + " · " + row.label,
+                        text: row.text,
+                      }}
+                    />
+                  )}
                   {row.citation && <Pin tray={tray} item={row.citation} label={row.label} />}
                 </View>
               ))
@@ -871,6 +967,15 @@ export function StudySheet(props: Props) {
             <OpenArticle reader={shelf} item={article} jump={onJump} close={closeArticle} />
           ))}
         {tray.visible && <ComparisonPane tray={tray} current={ref} onJump={onJump} />}
+        {organizing && (
+          <ClipPanel
+            label={reference}
+            at={{ book, chapter, verse, end: verses[index]?.verseEnd }}
+            draft={props.draft}
+            vault={personalShelf?.journal}
+            close={() => organize(false)}
+          />
+        )}
       </View>
     </Modal>
   );
@@ -1041,7 +1146,13 @@ const s = StyleSheet.create({
   },
   button: { minHeight: 40, minWidth: 44, justifyContent: "center", alignItems: "center" },
   title: { fontSize: 19, fontWeight: "700", color: "#153d35" },
-  quote: { maxHeight: "25%", flexGrow: 0, backgroundColor: "#eaf2ef" },
+  quote: {
+    maxHeight: "28%",
+    flexDirection: "row",
+    alignItems: "center",
+    flexGrow: 0,
+    backgroundColor: "#eaf2ef",
+  },
   quoteText: {
     fontSize: 19,
     lineHeight: 32,

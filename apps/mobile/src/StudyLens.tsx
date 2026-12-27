@@ -1,3 +1,5 @@
+import { ClipButton } from "./StudyClips";
+import { noteClip, senseClip } from "@logoshome/bible";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import {
@@ -193,6 +195,7 @@ export function VerseLens({
                       <Text selectable style={s.body}>
                         {lensBody(n)}
                       </Text>
+                      <ClipButton id={"lens-" + active + "-" + i} item={noteClip(book, n)} />
                       {!!n.terms?.length && (
                         <View style={s.row}>
                           <Text style={s.meta}>相关词条</Text>
@@ -330,6 +333,7 @@ export function WordReader({
                         {sense.definition}
                       </Text>
                     )}
+                    <ClipButton id={"sense-" + i} item={senseClip(selection.lexeme, word, sense)} />
                     <UseList sense={sense} jump={jump} tray={tray} />
                   </>
                 )}

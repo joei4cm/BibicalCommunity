@@ -101,6 +101,7 @@ export type StudySelection = (
 ) & { verse: number };
 type Props = {
   loc: StudyLocation;
+  inline?: boolean;
   initial?: StudySelection;
   query?: string;
   onQuery?: (s: string) => void;
@@ -175,11 +176,10 @@ function Mark({ text, terms }: { text: string; terms: string[] }) {
   );
 }
 
-export function StudyLookup({ loc, initial, query, onQuery, chapter, edition }: Props) {
+export function StudyLookup({ loc, initial, inline = false, query, onQuery, chapter, edition }: Props) {
   const { lang } = loc;
   const { t } = useTranslation();
   const r = copy(lang);
-  const inline = !onQuery;
   const online = useOnline();
   const root = useRef<HTMLElement>(null);
   const [raw, setRaw] = useState(query ?? "");

@@ -1,3 +1,4 @@
+import { useStudyClips } from "../../src/StudyClips";
 import { randomUUID as draftId } from "expo-crypto";
 import { comparisonKey } from "../../src/study-owner";
 import { studyVault } from "../../src/study-vault";
@@ -191,6 +192,7 @@ export default function BibleScreen() {
   const apiBase = getApiBase();
   const studyLang = bookLocaleKey(locale);
   const bookNameLocale = studyLang;
+  const clips = useStudyClips();
   const [studying, setStudying] = useState(false);
   const currentBook = getBook(bookId) ?? books.find((b) => b.id === "John") ?? books[0];
   const picked = getBook(pickerBook) ?? currentBook;
@@ -1164,6 +1166,14 @@ export default function BibleScreen() {
       </ScrollView>
       {studying && selectedVerse != null && (
         <StudySheet
+          clips={clips}
+          draft={{
+            translationId,
+            text: noteText,
+            edit: (text) => setNoteDrafts((rows) =>
+              (rows[noteKey] ?? "") === noteText ? { ...rows, [noteKey]: text } : rows
+            ),
+          }}
           book={bookId}
           chapter={chapterNum}
           title={passageTitle}

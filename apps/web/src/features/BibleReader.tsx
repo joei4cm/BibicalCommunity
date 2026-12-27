@@ -1,3 +1,4 @@
+import { Clips, useStudyClips } from "./StudyClips";
 import {useReadingNotes} from "./useReadingNotes";
 import { NoteSheet } from "./Notebook";
 import { PassagePicker } from "./PassagePicker";
@@ -1626,14 +1627,16 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
         ? `${passageTitle}:${selection.start}`
         : `${passageTitle}:${selection.start}–${selection.end}`;
 
+  const clips = useStudyClips();
+  const studyVerse = studyVerses[studyIndex]?.verse;
+  const studyRange = selection ?? (studyVerse ? { start: studyVerse, end: studyVerse } : null);
   const noteRange = location.state?.verseNote as VerseRange | undefined;
   const noteOpen = !localOnly && !!noteRange;
   function openNote() {
-    const verse = studyVerses[studyIndex]?.verse;
-    const range = selection ?? (verse ? { start: verse, end: verse } : null);
+    const range = studyRange;
     if (!range) return;
     if (!selection) selectStudy(studyIndex);
-    setDockPanel(null);
+    if (dockPanel !== "study") setDockPanel(null);
     navigate(location.pathname + location.search, { state: { verseNote: range } });
   }
 
@@ -2320,7 +2323,14 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
       {(dockPanel === "study" || dockPanel === "search") && (
         <StudyTray key={trayKey} storageKey={trayKey} loc={studyLocation}>
         {dockPanel === "study" ? (
+        <Clips.Provider value={bookNameLocale === "zh" ? clips : null}>
         <StudySheet
+          clipTarget={localOnly || !studyRange ? undefined : {
+            id: ["verse", translationId, ref, studyRange.start, studyRange.end].join("."),
+            label: selectionLabel || passageTitle + ":" + studyRange.start,
+            title: t("reader.note") + " · " + activeAbbr,
+            write: openNote,
+          }}
           key={bookId + "." + chapterNum}
           book={bookId}
           chapter={chapterNum}
@@ -2337,6 +2347,7 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
           onWrite={openNote}
           onJump={studyLocation.onJump}
         />
+        </Clips.Provider>
         ) : (
           <SearchSheet loc={studyLocation} onClose={() => setDockPanel(null)}
             query={searchQuery} onQuery={setSearchQuery} edition={activeAbbr}

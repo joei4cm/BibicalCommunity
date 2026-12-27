@@ -1,3 +1,5 @@
+import { ClipButton } from "./StudyClips";
+import { articleClip, clipRange } from "@logoshome/bible";
 import { useEffect, useState } from "react";
 import {
   aquiferReader,
@@ -48,7 +50,17 @@ function Attribution({ kind }: { kind: AquiferItem["kind"] | "notes" }) {
   );
 }
 
-function TextBody({ item, loc }: { item: AquiferArticle; loc: StudyLocation }) {
+function TextBody({
+  item,
+  loc,
+  kind,
+  range,
+}: {
+  range?: string;
+  kind: AquiferItem["kind"] | "notes";
+  item: AquiferArticle;
+  loc: StudyLocation;
+}) {
   const [limit, more] = useState(18);
   const lines = item.text.split("\n").filter((line, i) => i !== 0 || line !== "# " + item.title);
   return (
@@ -58,6 +70,14 @@ function TextBody({ item, loc }: { item: AquiferArticle; loc: StudyLocation }) {
         .map((line, i) =>
           line.startsWith("# ") ? <h4 key={i}>{line.slice(2)}</h4> : <p key={i}>{line}</p>,
         )}
+      <ClipButton
+        id={"article-" + item.id}
+        item={articleClip(
+          kind,
+          range ? range + " · " + item.title : item.title,
+          lines.slice(0, limit).join("\n"),
+        )}
+      />
       {lines.length > limit ? (
         <button type="button" onClick={() => more((n) => n + 24)}>
           继续阅读 ↓
@@ -123,7 +143,7 @@ export function ShelfArticle({ item, loc }: { item: AquiferItem; loc: StudyLocat
       <small>{aquiferKinds[item.kind]} · Aquifer · 离线</small>
       <h3>{item.title}</h3>
       {data ? (
-        <TextBody loc={loc} item={data} />
+        <TextBody kind={item.kind} loc={loc} item={data} />
       ) : data === null ? (
         <button type="button" onClick={() => setRetry((n) => n + 1)}>
           正文读取失败，点此重试
@@ -189,7 +209,7 @@ export function VerseNotes({ loc, end }: { loc: StudyLocation; end?: number }) {
           {notes.map((note, i) => (
             <details key={note.id} open={i === 0}>
               <summary>{note.title}</summary>
-              <TextBody loc={loc} item={note} />
+              <TextBody kind="notes" range={clipRange(loc.book, note)} loc={loc} item={note} />
             </details>
           ))}
           <Attribution kind="notes" />

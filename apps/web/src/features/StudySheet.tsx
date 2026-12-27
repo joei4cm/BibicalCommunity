@@ -1,3 +1,4 @@
+import { ClipButton, ClipList, ClipPreview, ClipPanel, type ClipTarget } from "./StudyClips";
 import { Parallel } from "./Parallel";
 import { PersonalBooks } from "./PersonalBooks";
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
@@ -14,6 +15,7 @@ import {
   CHAPTER_GUIDES_ZH,
   bundledCommentaryLanguage,
   guideForVerse,
+  studySwipe,
   studySections,
   weDevoteReference,
   bookNumberFromId,
@@ -42,6 +44,7 @@ import "../styles/study.css";
 
 type Verse = { verse: number; verseEnd?: number; text: string };
 type StudyProps = {
+  clipTarget?: ClipTarget;
   book: string;
   chapter: number;
   index: number;
@@ -86,6 +89,9 @@ export function StudySheet(props: StudyProps) {
   const scene = art?.verse === verse ? art.scene : (relatedArt ?? null);
   const suggested = pathsForVerse([book, chapter, verse].join("."), current?.text ?? "", lang);
   const classics = lang === "zh" ? classicsForVerse([book, chapter, verse].join(".")) : [];
+  const [swipe] = useState(studySwipe);
+  const [organizing, organize] = useState(false);
+  const [query, setQuery] = useState("");
   const [lookup, setLookup] = useState<StudySelection>();
   const positions = useRef<Partial<Record<typeof tab, number>>>({});
   function changeTab(next: typeof tab) {
@@ -139,11 +145,37 @@ export function StudySheet(props: StudyProps) {
       className="study-sheet"
       data-testid="reader-study-panel"
       aria-labelledby="study-heading"
-      onCancel={onClose}
+      onCancel={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        if (
+          e.defaultPrevented ||
+          e.nativeEvent.isComposing ||
+          e.metaKey ||
+          e.ctrlKey ||
+          e.altKey ||
+          e.shiftKey
+        )
+          return;
+        const target = e.target as HTMLElement;
+        if (
+          target.closest("dialog") !== e.currentTarget ||
+          target.closest("input, textarea, select, [contenteditable], [role=slider]") ||
+          !window.getSelection()?.isCollapsed
+        )
+          return;
+        const next = index + (e.key === "ArrowLeft" ? -1 : 1);
+        if (!verses[next]) return;
+        e.preventDefault();
+        onSelect(next);
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
+      {organizing && <ClipPanel target={props.clipTarget} close={() => organize(false)} />}
       <div className="study-frame">
         <header
           className="study-cover"
@@ -187,7 +219,20 @@ export function StudySheet(props: StudyProps) {
           </div>
           {current && (
             <div className="study-passage">
-              <div className="study-lines" ref={lines}>
+              <div
+                className="study-lines"
+                ref={lines}
+                onTouchStart={(e) =>
+                  swipe.start(!expanded && e.touches.length === 1 ? e.touches[0] : undefined)
+                }
+                onTouchMove={(e) => swipe.move(e.touches.length === 1 ? e.touches[0] : undefined)}
+                onTouchCancel={() => swipe.start(undefined)}
+                onTouchEnd={(e) => {
+                  const step = swipe.end(e.touches.length === 0 ? e.changedTouches[0] : undefined);
+                  if (step && verses[index + step] && window.getSelection()?.isCollapsed)
+                    onSelect(index + step);
+                }}
+              >
                 {verses
                   .slice(
                     expanded ? Math.max(0, index - 2) : index,
@@ -213,11 +258,14 @@ export function StudySheet(props: StudyProps) {
                     </p>
                   ))}
               </div>
+              {!expanded && <ClipPreview open={() => organize(true)} />}
               <div className="study-controls">
                 <button
                   type="button"
                   aria-label={r("previousVerse")}
                   data-testid="study-prev"
+                  aria-keyshortcuts="ArrowLeft"
+                  title={r("previousVerse") + " ←"}
                   disabled={index === 0}
                   onClick={() => onSelect(index - 1)}
                 >
@@ -232,10 +280,17 @@ export function StudySheet(props: StudyProps) {
                   {expanded ? r("collapse") : r("verseContext")}
                   <Icon name={expanded ? "up" : "down"} />
                 </button>
+                <ClipButton
+                  id="verse"
+                  item={{ source: reference + " · " + props.edition, text: current.text }}
+                />
+                <ClipList open={() => organize(true)} />
                 <button
                   type="button"
                   aria-label={r("nextVerse")}
                   data-testid="study-next"
+                  aria-keyshortcuts="ArrowRight"
+                  title={r("nextVerse") + " →"}
                   disabled={index >= verses.length - 1}
                   onClick={() => onSelect(index + 1)}
                 >
@@ -264,7 +319,7 @@ export function StudySheet(props: StudyProps) {
             {lang === "zh" && (
               <PersonalBooks
                 at={{ book, chapter, verse, end: current?.verseEnd }}
-                parallel={{verses,index,select:onSelect,edition:props.edition}}
+                parallel={{ verses, index, select: onSelect, edition: props.edition }}
                 jump={props.onJump}
                 label={reference}
                 tab={tab}
@@ -462,6 +517,8 @@ export function StudySheet(props: StudyProps) {
               )}
             </div>
             <StudyExtras
+              query={query}
+              onQuery={setQuery}
               key={verse}
               initial={lookup?.verse === verse ? lookup : undefined}
               scene={scene}
@@ -495,6 +552,8 @@ type TopicChoice = {
   setGuide: (guide: (typeof STUDY_GUIDES)[number]) => void;
 };
 function StudyExtras({
+  query,
+  onQuery,
   initial,
   scene,
   chooseArt,
@@ -506,6 +565,8 @@ function StudyExtras({
   remote,
 }: {
   loc: Location;
+  query: string;
+  onQuery: (query: string) => void;
   initial?: StudySelection;
   scene: StudyScene | null;
   chooseArt: (scene: StudyScene | null) => void;
@@ -523,7 +584,7 @@ function StudyExtras({
     <>
       {(tab === "dict" || visited.has("dict")) && (
         <div hidden={tab !== "dict"}>
-          <StudyLookup loc={loc} initial={initial} />
+          <StudyLookup inline loc={loc} initial={initial} query={query} onQuery={onQuery} />
         </div>
       )}
       {(tab === "crossrefs" || visited.has("crossrefs")) && (
@@ -661,6 +722,20 @@ function Commentary({
                     )}
                 </p>
               ))}
+              {local && (
+                <ClipButton
+                  id={"comment-" + i}
+                  item={{
+                    source:
+                      readingLabel(ref, lang) +
+                      " · " +
+                      t("reader.mhccCredit") +
+                      " · " +
+                      t("reader.mhcc." + bundledCommentaryLanguage(entry.text)),
+                    text: paragraphs.join("\n").replace(/\*([^*\n]+)\*/g, "$1"),
+                  }}
+                />
+              )}
             </article>
           );
         })
