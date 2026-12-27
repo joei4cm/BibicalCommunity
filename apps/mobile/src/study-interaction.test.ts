@@ -124,6 +124,18 @@ native("expo-crypto", {
   digestStringAsync: async (_, v) => "stamp" + v.length,
 });
 const { StudySheet } = require("./StudySheet");
+const { useStudyClips } = require("./StudyClips");
+function Reader({ initial = "", ...props }) {
+  const [text, edit] = React.useState(initial);
+  const [verse, onVerse] = React.useState(3);
+  return React.createElement(StudySheet, {
+    ...props,
+    verse,
+    onVerse,
+    clips: useStudyClips(),
+    draft: { translationId: "cuvs", text, edit },
+  });
+}
 const { bundledChapter } = require("./bundled-bible");
 const { studyCitations, combineCitations, STUDY_PATHS } = require("@logoshome/bible");
 const { comparisonKey, rememberStudyOwner } = require("./study-owner");
@@ -136,7 +148,7 @@ test("native lookup → cross-book comparison → restore → full chapter", asy
   const mount = () =>
     act(async () => {
       tree = create(
-        React.createElement(StudySheet, {
+        React.createElement(Reader, {
           ...chapter,
           title: "约翰福音 1",
           verse: 3,
@@ -169,6 +181,8 @@ test("native lookup → cross-book comparison → restore → full chapter", asy
   await press("parallel-find");
   await press("lens-note");
   assert.match(JSON.stringify(tree.toJSON()), /万物是藉/);
+  await press("clip-lens-note-0");
+  await press("clip-verse");
   await press("lens-question");
   assert.equal(id("lens-question-0").props.accessibilityState.expanded, false);
   await press("lens-question-0");
@@ -176,7 +190,16 @@ test("native lookup → cross-book comparison → restore → full chapter", asy
   await press("lens-context");
   await press("lens-term-233143");
   assert.ok(id("aq-body-term-233143"));
+  await press("clip-article-term-233143");
   await press("aq-back");
+  await press("clips-open");
+  await press("clips-first-1");
+  await press("clips-copy");
+  assert.match(clipboard, /万物[\s\S]*约翰福音 1:3[\s\S]*翻译注释[\s\S]*UWTranslationNotes/);
+  clipboard = "";
+  assert.equal(tree.root.findAllByProps({ testID: "clips-write" }).length, 0);
+  await press("clips-remove-0");
+  await act(async () => tree.root.findByType("Modal").props.onRequestClose());
   await press("lens-words");
   await press("lens-open-g1109");
   assert.ok(id("ubs-g1109"));
@@ -238,6 +261,12 @@ test("native lookup → cross-book comparison → restore → full chapter", asy
   await search("爱心");
   const text = JSON.stringify(tree.toJSON());
   assert.ok(text.includes("G26") && text.indexOf("G26") < text.indexOf("H157"));
+  await press("clip-strong-G26");
+  await press("clips-open");
+  await press("clips-copy");
+  assert.match(clipboard, /爱心[\s\S]*Strong’s · G26 · ἀγάπη/);
+  clipboard = "";
+  await press("clips-close");
   await search("提比哩亚海");
   assert.match(JSON.stringify(tree.toJSON()), /G1056/);
   await press("study-route-Galilee");
@@ -507,4 +536,47 @@ test("native journal uses the WebCrypto envelope, survives rekeying and stays pr
   await act(async () => tree.unmount());
   token = "";
   await assert.rejects(vault.list(), /账号/);
+});
+
+test("native cross-verse clips append to existing writing and persist only in the encrypted journal", async () => {
+  const { studyVault } = require("./study-vault");
+  const { sqliteBooks } = require("./epub-library");
+  token = "clip-token";
+  await rememberStudyOwner(token, "clip-user");
+  const scope = await comparisonKey();
+  const chapter = await bundledChapter("John", 1);
+  let tree;
+  await act(async () => {
+    tree = create(
+      React.createElement(Reader, { ...chapter, title: "约翰福音 1", initial: "原有想法" }),
+    );
+  });
+  const press = (testID) =>
+    act(async () => {
+      await tree.root.findByProps({ testID }).props.onPress();
+    });
+  await press("clip-verse");
+  const flick = (dx, dy) =>
+    act(async () => {
+      const passage = tree.root.findByProps({ testID: "study-passage" }).props;
+      passage.onTouchStart({ nativeEvent: { pageX: 180, pageY: 50, touches: [{}] } });
+      passage.onTouchMove({ nativeEvent: { pageX: 180 + dx, pageY: 50 + dy, touches: [{}] } });
+      passage.onTouchEnd({ nativeEvent: { pageX: 180 + dx, pageY: 50 + dy, touches: [] } });
+    });
+  await flick(-90, 85);
+  assert.equal(tree.root.findByType(StudySheet).props.verse, 3);
+  await flick(-90, 3);
+  assert.equal(tree.root.findByType(StudySheet).props.verse, 4);
+  await press("clip-verse");
+  await press("clips-open");
+  await press("clips-write");
+  const store = sqliteBooks(scope);
+  const entries = await studyVault(scope, store).list();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].journalId, "verse.cuvs.John.1.4.4");
+  assert.match(entries[0].text, /^原有想法[\s\S]*1:3[\s\S]*1:4/);
+  assert.ok(!(await store.dump("journal")).get(entries[0].id).includes("原有想法"));
+  assert.equal(tree.root.findByProps({ testID: "clips-write" }).props.disabled, true);
+  await act(async () => tree.unmount());
+  token = "";
 });

@@ -1,3 +1,5 @@
+import { ClipButton } from "./StudyClips";
+import { noteClip, senseClip } from "@logoshome/bible";
 import { useEffect, useState } from "react";
 import {
   aquiferLicense,
@@ -150,6 +152,7 @@ export function VerseLens({
                 <summary>{lensSummary(n)}</summary>
                 {active !== "context" && <small>{n.title}</small>}
                 <p>{lensBody(n)}</p>
+                <ClipButton id={"lens-" + active + "-" + i} item={noteClip(book, n)} />
                 {n.terms?.length ? (
                   <div className="desk-chips">
                     <small>相关词条</small>
@@ -271,6 +274,7 @@ export function WordReader({ selection, loc }: { selection: WordSelection; loc: 
             {s.gloss || s.definition}
           </summary>
           {s.gloss && s.definition && <p>{s.definition}</p>}
+          <ClipButton id={"sense-" + i} item={senseClip(selection.lexeme, item, s)} />
           <Uses sense={s} loc={loc} />
         </details>
       ))}

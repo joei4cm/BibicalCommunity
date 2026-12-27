@@ -1,3 +1,5 @@
+import { ClipButton } from "./StudyClips";
+import { articleClip, clipRange } from "@logoshome/bible";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import {
@@ -61,7 +63,17 @@ function Credit({ kind }: { kind: AquiferItem["kind"] | "notes" }) {
   );
 }
 
-function Body({ item, jump }: { item: AquiferArticle; jump: Jump }) {
+function Body({
+  item,
+  jump,
+  kind,
+  range,
+}: {
+  range?: string;
+  kind: AquiferItem["kind"] | "notes";
+  item: AquiferArticle;
+  jump: Jump;
+}) {
   const [limit, more] = useState(18);
   const rows = item.text.split("\n").filter((line, i) => i !== 0 || line !== "# " + item.title);
   return (
@@ -77,6 +89,14 @@ function Body({ item, jump }: { item: AquiferArticle; jump: Jump }) {
           </Text>
         ),
       )}
+      <ClipButton
+        id={"article-" + item.id}
+        item={articleClip(
+          kind,
+          range ? range + " · " + item.title : item.title,
+          rows.slice(0, limit).join("\n"),
+        )}
+      />
       {rows.length > limit ? (
         <Button title="继续阅读 ↓" action={() => more((n) => n + 24)} />
       ) : (
@@ -142,7 +162,7 @@ export function OpenArticle({
         {data === null ? (
           <Button title="正文读取失败，点此重试" action={() => setRetry((n) => n + 1)} />
         ) : data ? (
-          <Body item={data} jump={jump} />
+          <Body kind={item.kind} item={data} jump={jump} />
         ) : (
           <ActivityIndicator />
         )}
@@ -208,7 +228,9 @@ export function OpenNotes({
               expanded={expanded}
               action={() => setSelected(expanded ? "" : item.id)}
             />
-            {expanded && <Body item={item} jump={jump} />}
+            {expanded && (
+              <Body kind="notes" range={clipRange(book, item)} item={item} jump={jump} />
+            )}
           </View>
         );
       })}

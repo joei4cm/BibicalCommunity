@@ -1,0 +1,177 @@
+.study-sheet button.clip-action,
+.study-sheet .study-cover button.clip-count {
+  font-size: 0.8rem;
+  min-height: 34px;
+  padding: 0 0.55rem;
+  background: var(--study-wash);
+  border-radius: 0.65rem;
+  white-space: nowrap;
+}
+.study-sheet button.clip-action[aria-pressed="true"] {
+  color: var(--study-paper);
+  background: var(--lh-accent);
+}
+.study-sheet .study-controls:has(.clip-action) {
+  gap: 0.1rem;
+}
+.study-sheet .study-controls:has(.clip-action) button {
+  min-width: 34px;
+  padding-inline: 0.3rem;
+}
+.study-sheet .study-cover button.clip-action {
+  background: #ffffff1c;
+  color: white;
+}
+.study-sheet .study-cover button.clip-count {
+  color: #153c36;
+  background: #ffe0a0;
+}
+.study-sheet .clip-panel {
+  color: var(--lh-ink);
+  border: 0;
+  background: var(--study-paper);
+  width: min(95vw, 30rem);
+  max-width: 100%;
+  max-height: none;
+  border-radius: 1.3rem;
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+}
+.clip-panel::backdrop {
+  background: #051e23ad;
+  backdrop-filter: blur(3px);
+}
+.clip-panel > section {
+  display: flex;
+  flex-direction: column;
+  max-height: min(86dvh, 42rem);
+  font:
+    400 0.92rem/1.55 system-ui,
+    sans-serif;
+}
+.clip-panel .clip-bar,
+.clip-panel .clip-actions > div,
+.clip-row > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.clip-panel .clip-bar {
+  padding: 0.55rem 0.7rem 0.55rem 1.15rem;
+  border-bottom: 1px solid var(--lh-border);
+}
+.clip-panel .clip-bar strong {
+  font-size: 1.04rem;
+}
+.clip-panel .clip-scroll {
+  padding: 1rem 1.15rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.clip-panel .clip-row {
+  margin: 1rem 0;
+  border-left: 3px solid var(--lh-accent);
+  padding-left: 0.8rem;
+}
+.clip-panel .clip-row > div {
+  justify-content: flex-end;
+}
+.clip-panel .clip-row b {
+  color: var(--lh-accent);
+  font-size: 0.85rem;
+}
+.clip-panel .clip-row blockquote,
+.clip-panel details p {
+  margin: 0.35rem 0;
+  white-space: pre-wrap;
+  font: 400 1rem/1.65 var(--lh-font-reader);
+}
+.clip-panel details p {
+  user-select: all;
+  font-size: 0.88rem;
+}
+.study-sheet .clip-panel button {
+  color: var(--lh-accent);
+  min-height: 38px;
+  background: transparent;
+}
+.study-sheet .clip-panel summary {
+  color: var(--lh-accent);
+}
+.clip-panel .clip-actions {
+  padding: 0.65rem 1.15rem max(0.8rem, env(safe-area-inset-bottom));
+  background: var(--study-wash);
+}
+.clip-panel .clip-actions span,
+.clip-panel small {
+  color: var(--lh-ink-muted);
+  font-size: 0.82rem;
+}
+.clip-panel .clip-actions div {
+  margin-top: 0.45rem;
+}
+.study-sheet .clip-panel .clip-actions button {
+  flex: 1;
+  background: var(--study-paper);
+  min-height: 42px;
+}
+.study-sheet .clip-panel .clip-actions button:last-child {
+  color: var(--study-paper);
+  background: var(--lh-accent);
+}
+.study-sheet .study-lines {
+  touch-action: pan-y pinch-zoom;
+}
+.study-sheet .study-cover button.clip-action[aria-pressed="true"] {
+  background: #123c35bb;
+  color: #ffdf99;
+  box-shadow: inset 0 0 0 1px #ffdf9988;
+}
+.study-sheet .study-cover .clip-preview {
+  display: none;
+}
+@media (min-width: 860px) and (min-height: 680px) {
+  .study-sheet .study-cover .clip-preview {
+    display: grid;
+    flex: none;
+    gap: 0.7rem;
+    padding: 0.85rem;
+    margin: auto 0 1rem;
+    text-align: left;
+    grid-template-columns: minmax(0, 1fr);
+    background: #06272ab8;
+    border: 1px solid #fff3;
+    border-radius: 1rem;
+    backdrop-filter: blur(12px);
+  }
+  .study-sheet .study-cover .clip-preview:enabled:hover {
+    background: #052021d9;
+  }
+  .clip-preview strong {
+    color: #ffe0a0;
+    font-size: 0.85rem;
+    display: flex;
+    justify-content: space-between;
+  }
+  .clip-preview > span {
+    padding-left: 0.65rem;
+    border-left: 2px solid #ffde9980;
+  }
+  .clip-preview b,
+  .clip-preview > span span {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font: 400 0.95rem/1.6 var(--lh-font-reader);
+  }
+  .clip-preview b {
+    font:
+      500 0.78rem/1.6 system-ui,
+      sans-serif;
+    color: #d0e5df;
+  }
+}

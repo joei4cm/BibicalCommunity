@@ -158,6 +158,53 @@ try {
   await verse(3).tap();
   const id = (key) => page.getByTestId(key);
   await id("reader-dock-study").tap();
+  const flick = async (dx, dy) => {
+    const box = await page.locator(".study-lines").boundingBox();
+    const x = box.x + box.width / 2,
+      y = box.y + box.height / 2;
+    await touch("touchStart", { x, y });
+    for (const step of [0.2, 0.6, 1]) {
+      await touch("touchMove", { x: x + dx * step, y: y + dy * step });
+      await page.waitForTimeout(32);
+    }
+    await touch("touchEnd");
+  };
+  const heading = page.locator("#study-heading");
+  await flick(-38, 2);
+  assert.match(await heading.innerText(), /1:3$/);
+  await flick(-20, 50);
+  assert.match(await heading.innerText(), /1:3$/);
+  // Start from rest: Chromium can consume the first tap after a vertical
+  // fling, even if another synthetic touch already stopped it.
+  await open();
+  await verse(3).tap();
+  await id("reader-dock-study").tap();
+  await id("clip-verse").tap();
+  assert.equal(await id("clip-verse").getAttribute("aria-pressed"), "true");
+  await flick(-100, 3);
+  await heading.filter({ hasText: "1:4" }).waitFor();
+  await page.waitForTimeout(500);
+  await id("clip-verse").tap();
+  await id("clips-open").tap();
+  await page.keyboard.press("ArrowLeft");
+  assert.match(await heading.innerText(), /1:4$/);
+  assert.equal(await id("clips-panel").locator("blockquote").count(), 2);
+  await page.keyboard.press("Escape");
+  await id("clips-panel").waitFor({ state: "detached" });
+  await flick(100, 2);
+  await heading.filter({ hasText: "1:3" }).waitFor();
+  await page.waitForTimeout(500);
+  await id("reader-study-tab-dict").tap();
+  const query = id("reader-study-dict-input");
+  await query.fill("万物");
+  await query.press("ArrowLeft");
+  assert.match(await heading.innerText(), /1:3$/);
+  await id("study-next").press("ArrowRight");
+  assert.match(await heading.innerText(), /1:4$/);
+  assert.equal(await query.inputValue(), "万物");
+  await id("study-prev").press("ArrowLeft");
+  assert.match(await heading.innerText(), /1:3$/);
+  await id("reader-study-tab-commentary").tap();
   await id("study-art-invite").tap();
   const hero = await id("art-zoom").boundingBox();
   const swipe = async (dx, dy) => {
@@ -185,7 +232,13 @@ try {
   assert.equal(await id("art-close").isVisible(), false);
   // The first tap during inertial scrolling only stops the fling in Chromium.
   await page.locator(".study-pages").evaluate((el) => {
-    el.addEventListener("scrollend", () => { window.studyScrolled = true; }, { once: true });
+    el.addEventListener(
+      "scrollend",
+      () => {
+        window.studyScrolled = true;
+      },
+      { once: true },
+    );
   });
   await swipe(-10, -90);
   await page.waitForFunction(() => window.studyScrolled);
