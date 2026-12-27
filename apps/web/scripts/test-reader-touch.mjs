@@ -170,14 +170,20 @@ try {
     await touch("touchEnd");
   };
   const heading = page.locator("#study-heading");
-  await id("clip-verse").tap();
-  await flick(-20, 50);
-  // Stop any vertical fling on the text before testing the next gestures.
-  await page.locator(".study-lines p.current").tap();
   await flick(-38, 2);
   assert.match(await heading.innerText(), /1:3$/);
+  await flick(-20, 50);
+  assert.match(await heading.innerText(), /1:3$/);
+  // Start from rest: Chromium can consume the first tap after a vertical
+  // fling, even if another synthetic touch already stopped it.
+  await open();
+  await verse(3).tap();
+  await id("reader-dock-study").tap();
+  await id("clip-verse").tap();
+  assert.equal(await id("clip-verse").getAttribute("aria-pressed"), "true");
   await flick(-100, 3);
   await heading.filter({ hasText: "1:4" }).waitFor();
+  await page.waitForTimeout(500);
   await id("clip-verse").tap();
   await id("clips-open").tap();
   await page.keyboard.press("ArrowLeft");
@@ -187,6 +193,7 @@ try {
   await id("clips-panel").waitFor({ state: "detached" });
   await flick(100, 2);
   await heading.filter({ hasText: "1:3" }).waitFor();
+  await page.waitForTimeout(500);
   await id("reader-study-tab-dict").tap();
   const query = id("reader-study-dict-input");
   await query.fill("万物");
