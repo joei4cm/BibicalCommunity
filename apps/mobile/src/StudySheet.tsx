@@ -40,6 +40,7 @@ import {
   CHAPTER_GUIDES_ZH,
   bundledCommentaryLanguage,
   guideForVerse,
+  strongClip,
   studySwipe,
   studySections,
   formatVerseNumLabel,
@@ -176,6 +177,7 @@ type Item = {
   text: string;
   citation?: string;
   commentRange?: string;
+  strong?: { id: string; entry: StrongsEntry };
   open?: () => void;
 };
 
@@ -365,6 +367,7 @@ function StudyContent(props: Props) {
             return entry
               ? [
                   {
+                    strong: { id, entry },
                     label: entry.lemma + " · " + id + " · " + entry.translit,
                     text:
                       lang === "zh" && STRONGS_ZH[id]
@@ -911,6 +914,12 @@ function StudyContent(props: Props) {
                         source: title + row.commentRange + " · " + row.label,
                         text: row.text,
                       }}
+                    />
+                  )}
+                  {row.strong && (
+                    <ClipButton
+                      id={"strong-" + row.strong.id}
+                      item={strongClip(row.strong.id, row.strong.entry)}
                     />
                   )}
                   {row.citation && <Pin tray={tray} item={row.citation} label={row.label} />}

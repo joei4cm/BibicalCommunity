@@ -304,6 +304,10 @@ try {
   await tap("reader-dictionary-result-G26");
   await id("reader-study-dict-focus").waitFor();
   await id("study-word-0").waitFor();
+  await tap("clip-strong-G26");
+  await tap("clips-open");
+  assert.match(await clips.innerText(), /Strong’s · G26 · ἀγάπη/);
+  await tap("clips-close");
   await tap("reader-study-tab-library");
   assert.equal(await id("study-topic-contentment").getAttribute("aria-pressed"), "true");
   await tap("reader-study-tab-dict");

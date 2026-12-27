@@ -1,3 +1,4 @@
+import { STRONGS_ZH, type StrongsEntry } from "./study-tools.js";
 import { getBook } from "./books.js";
 import {
   aquiferKinds,
@@ -38,6 +39,13 @@ export function noteClip(book: string, note: LensNote): StudyClip {
     source: clipRange(book, note) + " · " + lensSources[note.kind][0],
     text: [lensSummary(note), lensBody(note)].filter(Boolean).join("\n"),
     credit: lensAttribution(note.kind),
+  };
+}
+
+export function strongClip(id: string, entry: StrongsEntry): StudyClip {
+  return {
+    source: ["Strong’s", id, entry.lemma, entry.translit].filter(Boolean).join(" · "),
+    text: [STRONGS_ZH[id], entry.gloss, entry.kjv && "KJV · " + entry.kjv].filter(Boolean).join("\n"),
   };
 }
 

@@ -261,6 +261,12 @@ test("native lookup → cross-book comparison → restore → full chapter", asy
   await search("爱心");
   const text = JSON.stringify(tree.toJSON());
   assert.ok(text.includes("G26") && text.indexOf("G26") < text.indexOf("H157"));
+  await press("clip-strong-G26");
+  await press("clips-open");
+  await press("clips-copy");
+  assert.match(clipboard, /爱心[\s\S]*Strong’s · G26 · ἀγάπη/);
+  clipboard = "";
+  await press("clips-close");
   await search("提比哩亚海");
   assert.match(JSON.stringify(tree.toJSON()), /G1056/);
   await press("study-route-Galilee");
