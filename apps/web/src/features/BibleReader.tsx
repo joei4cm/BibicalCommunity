@@ -1627,7 +1627,7 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
         ? `${passageTitle}:${selection.start}`
         : `${passageTitle}:${selection.start}–${selection.end}`;
 
-  const clips = useStudyClips();
+  const clips = useStudyClips(dockPanel === "study");
   const studyVerse = studyVerses[studyIndex]?.verse;
   const studyRange = selection ?? (studyVerse ? { start: studyVerse, end: studyVerse } : null);
   const noteRange = location.state?.verseNote as VerseRange | undefined;

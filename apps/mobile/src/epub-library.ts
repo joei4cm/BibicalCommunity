@@ -154,8 +154,20 @@ export function sqliteBooks(scope: string): EpubStore {
       );
       return new Map(records.map((r) => [r.rowKey, r.data]));
     },
-    restore: (books) =>
+    restore: (books, clips) =>
       commit(null, async (tx) => {
+        if (clips) {
+          const current = await tx.getFirstAsync<{ data: string }>(
+            "SELECT data FROM volumes WHERE scope=? AND id='clips' AND rowKey='tray'",
+            scope,
+          );
+          if (current?.data !== clips.expected) throw Error("Clip tray changed");
+          await tx.runAsync(
+            "INSERT OR REPLACE INTO volumes VALUES (?, 'clips','tray',?)",
+            scope,
+            clips.next,
+          );
+        }
         for (const [id, rows] of books) await insert(tx, id, rows);
       }),
     insert: (id, rows) => commit(null, (tx) => insert(tx, id, rows)),

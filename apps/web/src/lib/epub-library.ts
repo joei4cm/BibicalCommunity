@@ -136,8 +136,16 @@ export function localBooks(scope: string): EpubStore {
       keys.forEach((k, i) => result.set((k as string[])[3]!, values[i]));
       return result;
     },
-    restore: (books) =>
+    restore: (books, clips) =>
       commit(null, (s) => {
+        if (clips) {
+          const address = key("clips", "tray");
+          const check = s.get(address);
+          check.onsuccess = () => {
+            if (check.result !== clips.expected) s.transaction.abort();
+            else s.put(clips.next, address);
+          };
+        }
         for (const [id, rows] of books) for (const [row, data] of rows) s.add(data, key(id, row));
       }),
     async list() {

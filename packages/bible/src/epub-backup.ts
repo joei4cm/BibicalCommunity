@@ -1,3 +1,5 @@
+import { clipLimit } from "./study-clips.js";
+import { validateClips, type ClipBundle, type ClipVault } from "./clip-vault.js";
 import { gcm } from "@noble/ciphers/aes.js";
 import { pbkdf2Async } from "@noble/hashes/pbkdf2.js";
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -17,7 +19,7 @@ import { getBook } from "./books.js";
 
 import { readSource } from "./epub-source.js";
 import { notebookId, combineStudy, type StudyVault, type StudyBundle } from "./study-records.js";
-// V1/V2: 8-byte format identifier, 16-byte salt, 12-byte nonce (all authenticated),
+// V1/V2/V3: 8-byte format identifier, 16-byte salt, 12-byte nonce (all authenticated),
 // then AES-256-GCM ciphertext and tag. No account, tokens, or titles in the header.
 const magic = strToU8("GLBOOK02"),
   mb = 1024 * 1024;
@@ -85,10 +87,13 @@ export async function sealLibrary(
   random: (n: number) => Uint8Array,
   progress: (n: number) => void = () => {},
   notes?: StudyBundle,
+  clips?: ClipBundle,
 ) {
   if (password.trim().length < 12) throw new EpubError("请使用至少 12 个字符的备份密码。");
-  if (!books.length && !notes?.entries.length) throw new EpubError("请先选择要备份的书籍或笔记。");
-  const header = join([magic, random(28)]);
+  if (!books.length && !notes?.entries.length && !clips?.rows.length)
+    throw new EpubError("所选范围没有可备份的内容。");
+  if (clips && notes) check(clips.owner === notes.owner);
+  const header = join([clips ? strToU8("GLBOOK03") : magic, random(28)]);
   check(header.length === 36);
   const parts: Uint8Array[] = [];
   let raw = 0,
@@ -96,9 +101,14 @@ export async function sealLibrary(
     compressed = 52;
   const ids = books.map((b) => b.id);
   if (notes) ids.push(notebookId);
+  if (clips) ids.push("clips");
   for (const [i, id] of ids.entries()) {
     let rows: EpubRows;
-    if (id === notebookId && notes) {
+    if (id === "clips" && clips) {
+      rows = new Map([["owner", JSON.stringify(clips.owner)]]);
+      for (const [i, clip] of validateClips(clips.rows).entries())
+        rows.set("c." + i, JSON.stringify(clip));
+    } else if (id === notebookId && notes) {
       check(notes.owner && notes.entries.length > 0 && notes.entries.length <= 10000);
       rows = new Map([["owner", notes.owner]]);
       for (const entry of combineStudy(notes.entries))
@@ -136,7 +146,7 @@ export async function sealLibrary(
       size += value.length;
     }
     if (group.length) flush();
-    if (id !== notebookId) progress(i + 1);
+    if (id !== notebookId && id !== "clips") progress(i + 1);
   }
   const packed = join(parts);
   parts.length = 0;
@@ -147,6 +157,7 @@ export type LibraryPreview = {
   marks: number;
   rows: LibraryRows;
   notes?: StudyBundle;
+  clips?: ClipBundle;
   sources: number;
 };
 function validate(id: string, rows: EpubRows) {
@@ -252,7 +263,7 @@ export async function openLibrary(input: Uint8Array, password: string): Promise<
   check(
     input.length > 52 &&
       input.length <= BACKUP_LIMIT &&
-      magic.every((v, i) => input[i] === v || (i === 7 && input[i] === 49)),
+      magic.every((v, i) => input[i] === v || (i === 7 && (input[i] === 49 || input[i] === 51))),
   );
   let packed: Uint8Array;
   try {
@@ -281,7 +292,9 @@ export async function openLibrary(input: Uint8Array, password: string): Promise<
       const [id, group] = JSON.parse(strFromU8(data));
       check(
         typeof id === "string" &&
-          (/^[a-f0-9]{64}$/.test(id) || (id === notebookId && input[7] === 50)) &&
+          (/^[a-f0-9]{64}$/.test(id) ||
+            (id === notebookId && input[7] !== 49) ||
+            (id === "clips" && input[7] === 51)) &&
           Array.isArray(group) &&
           group.length,
       );
@@ -319,6 +332,23 @@ export async function openLibrary(input: Uint8Array, password: string): Promise<
         ),
       };
     }
+    let clips: ClipBundle | undefined;
+    if (input[7] === 51) {
+      const tray = rows.get("clips");
+      check(tray && tray.size > 1 && tray.size <= clipLimit + 1);
+      rows.delete("clips");
+      const owner = JSON.parse(tray.get("owner")!);
+      check(
+        owner === null || (typeof owner === "string" && owner.length > 0 && owner.length <= 300),
+      );
+      if (notes) check(owner === notes.owner);
+      clips = {
+        owner,
+        rows: validateClips(
+          Array.from({ length: tray.size - 1 }, (_, i) => JSON.parse(tray.get("c." + i)!)),
+        ),
+      };
+    }
     const books: EpubBook[] = [];
     let marks = 0;
     for (const [id, part] of rows) {
@@ -327,8 +357,8 @@ export async function openLibrary(input: Uint8Array, password: string): Promise<
       marks += info.marks;
       await pause();
     }
-    check(books.length || notes);
-    return { books, marks, rows, notes, sources: books.filter((b) => b.source).length };
+    check(books.length || notes || clips);
+    return { books, marks, rows, notes, clips, sources: books.filter((b) => b.source).length };
   } catch {
     throw new EpubError("备份内容不完整或超出支持范围，未导入。");
   }
@@ -341,6 +371,7 @@ export async function restoreLibrary(
   preview: LibraryPreview,
   random: (n: number) => Uint8Array,
   journal?: StudyVault,
+  clips?: ClipVault,
 ) {
   const existing = new Set((await store.list()).map((b) => b.id));
   const output: LibraryRows = new Map();
@@ -365,6 +396,9 @@ export async function restoreLibrary(
     const encrypted = await journal.prepare(preview.notes);
     if (encrypted.size) output.set(notebookId, encrypted);
   }
-  if (output.size) await store.restore(output);
+  if (preview.clips) {
+    check(clips && preview.clips.owner === (journal?.owner ?? null));
+    await clips.restore(preview.clips, output);
+  } else if (output.size) await store.restore(output);
   return copies;
 }

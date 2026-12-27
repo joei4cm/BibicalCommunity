@@ -175,3 +175,54 @@
     color: #d0e5df;
   }
 }
+.clip-panel .clip-find {
+  padding: 0.75rem 1.15rem 0;
+  display: grid;
+  gap: 0.4rem;
+}
+.clip-panel .clip-find input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.8rem;
+  background: var(--study-wash);
+  border: 1px solid var(--lh-border);
+  font: inherit;
+  font-size: 1rem;
+  color: var(--lh-ink);
+}
+.clip-panel .clip-find small,
+.study-sheet .epub-transfer .clip-inventory {
+  color: var(--lh-accent);
+}
+.clip-panel .clip-scroll {
+  padding-top: 0;
+}
+.clip-panel .clip-actions button:disabled {
+  opacity: 0.55;
+}
+@media (max-height: 520px) {
+  .clip-panel > section {
+    max-height: 97dvh;
+  }
+  .clip-panel .clip-bar,
+  .clip-panel .clip-actions,
+  .clip-panel .clip-find {
+    padding-block: 0.2rem;
+  }
+}
+.clip-storage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.study-sheet .clip-storage button {
+  font-size: 0.82rem;
+  min-height: 34px;
+  white-space: nowrap;
+}
+.clip-panel .clip-row:first-child {
+  margin-top: 0.5rem;
+}

@@ -1,19 +1,54 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   appendClips,
   clipIndex,
   clipLimit,
-  prependClip,
-  toggleClip,
+  filterClips,
+  clipStatus,
   type StudyClip,
 } from "@logoshome/bible";
 import { Icon } from "../components/icons";
 import { useJournal } from "./Notebook";
 import "../styles/study-clips.css";
 
-export function useStudyClips() {
-  const [rows, update] = useState<StudyClip[]>([]);
-  return { rows, update };
+import { clipVault } from "../lib/study-vault";
+
+export function useStudyClips(enabled = true) {
+  const [scope, setScope] = useState(() => localStorage.getItem("lh.userId") || "guest");
+  const vault = useMemo(() => clipVault(scope), [scope]);
+  useEffect(() => {
+    const update = () => setScope(localStorage.getItem("lh.userId") || "guest");
+    const forget = () => setScope("guest");
+    const reload = () => {
+      if (enabled) void vault.refresh();
+    };
+    window.addEventListener("storage", update);
+    window.addEventListener("focus", reload);
+    window.addEventListener("lh:forget-drafts", forget);
+    return () => {
+      window.removeEventListener("storage", update);
+      window.removeEventListener("focus", reload);
+      window.removeEventListener("lh:forget-drafts", forget);
+    };
+  }, [vault, enabled]);
+  const [requested, request] = useState<typeof vault>();
+  const state = useSyncExternalStore(vault.subscribe, vault.snapshot);
+  useEffect(() => {
+    if (enabled) void vault.refresh();
+  }, [vault, enabled]);
+  const retry = state.status === "locked" || state.status === "failed";
+  const blocked =
+    state.status === "locked" || state.status === "loading" || state.status === "restoring";
+  return { ...state, vault, retry, blocked, backupRequested: requested === vault, request };
 }
 export const Clips = createContext<ReturnType<typeof useStudyClips> | null>(null);
 
@@ -29,8 +64,8 @@ export function ClipButton({ item, id }: { item: StudyClip; id: string }) {
       data-testid={"clip-" + id}
       aria-label={(active ? "移出摘录 " : "摘录 ") + item.source}
       aria-pressed={active}
-      disabled={full}
-      onClick={() => tray.update((rows) => toggleClip(rows, item))}
+      disabled={full || tray.blocked}
+      onClick={() => tray.vault.change(item, active ? "remove" : "add")}
     >
       {active ? "✓ 已摘" : full ? "摘录已满" : "＋ 摘录"}
     </button>
@@ -40,6 +75,12 @@ export function ClipButton({ item, id }: { item: StudyClip; id: string }) {
 export type ClipTarget = { id: string; label: string; title: string; write: () => void };
 export function ClipList({ open }: { open: () => void }) {
   const tray = useContext(Clips);
+  if (tray?.retry && !tray.rows.length)
+    return (
+      <button type="button" data-testid="clips-retry" onClick={() => void tray.vault.refresh()}>
+        {tray.status === "locked" ? "重试读取" : "重试保存"}
+      </button>
+    );
   if (!tray?.rows.length) return null;
   return (
     <button
@@ -49,16 +90,29 @@ export function ClipList({ open }: { open: () => void }) {
       aria-haspopup="dialog"
       onClick={open}
     >
-      <span aria-live="polite">整理 {tray.rows.length}</span>
+      <span aria-live="polite">
+        {tray.retry ? "未保存" : tray.status === "saving" ? "保存中" : "整理"} {tray.rows.length}
+      </span>
     </button>
   );
 }
 
-export function ClipPanel({ target, close }: { target?: ClipTarget; close: () => void }) {
-  const { rows, update } = useContext(Clips)!;
+export function ClipPanel({
+  target,
+  close,
+  library,
+}: {
+  target?: ClipTarget;
+  close: () => void;
+  library: () => void;
+}) {
+  const tray = useContext(Clips)!;
+  const { rows } = tray;
+  const [query, search] = useState("");
+  const matches = filterClips(rows, query);
   const ref = useRef<HTMLDialogElement>(null);
   const [status, tell] = useState("");
-  const text = appendClips("", rows);
+  const text = appendClips("", matches);
   useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
@@ -92,19 +146,59 @@ export function ClipPanel({ target, close }: { target?: ClipTarget; close: () =>
             <Icon name="close" />
           </button>
         </div>
+        <div className="clip-find">
+          <input
+            type="search"
+            aria-label="搜索摘录"
+            data-testid="clips-search"
+            placeholder="搜索经文、词义或出处"
+            value={query}
+            onChange={(e) => {
+              search(e.target.value);
+              tell("");
+            }}
+          />
+          <div className="clip-storage">
+            <small data-testid="clips-status" role="status">
+              {clipStatus[tray.status]}
+              {tray.retry && (
+                <button
+                  type="button"
+                  data-testid="clips-retry"
+                  onClick={() => void tray.vault.refresh()}
+                >
+                  重试
+                </button>
+              )}
+              {matches !== rows && " · 匹配 " + matches.length + " 条"}
+            </small>
+            <button
+              type="button"
+              disabled={tray.blocked || tray.retry}
+              data-testid="clips-backup"
+              onClick={() => {
+                tray.request(tray.vault);
+                close();
+                library();
+              }}
+            >
+              备份全部摘录 ›
+            </button>
+          </div>
+        </div>
         <div className="clip-scroll">
-          <small>摘录暂存在阅读页，离开前请{target ? "写入笔记或" : ""}复制留存。</small>
-          {rows.map((row, i) => (
+          {!matches.length && <p>没有匹配的摘录，请换一个词。</p>}
+          {matches.map((row, i) => (
             <div className="clip-row" key={row.source + "\n" + row.text}>
               <b>{row.source}</b>
               <blockquote>{row.text}</blockquote>
               <div>
-                {i > 0 && (
+                {row !== rows[0] && (
                   <button
                     type="button"
                     data-testid={"clips-first-" + i}
                     onClick={() => {
-                      update((rows) => prependClip(rows, i));
+                      tray.vault.change(row, "first");
                       tell("已移至首条");
                     }}
                   >
@@ -116,7 +210,7 @@ export function ClipPanel({ target, close }: { target?: ClipTarget; close: () =>
                   data-testid={"clips-remove-" + i}
                   onClick={() => {
                     if (rows.length === 1) close();
-                    update((rows) => toggleClip(rows, row));
+                    tray.vault.change(row, "remove");
                     tell("已移出");
                   }}
                 >
@@ -125,7 +219,7 @@ export function ClipPanel({ target, close }: { target?: ClipTarget; close: () =>
               </div>
             </div>
           ))}
-          <details>
+          <details hidden={!matches.length}>
             <summary>查看全文与来源</summary>
             <p>{text}</p>
           </details>
@@ -136,10 +230,15 @@ export function ClipPanel({ target, close }: { target?: ClipTarget; close: () =>
               (target ? "写入 " + target.label + " 的草稿，保留原文" : "含经文位置与资料出处")}
           </span>
           <div>
-            <button type="button" data-testid="clips-copy" onClick={copy}>
-              复制全文
+            <button
+              type="button"
+              data-testid="clips-copy"
+              disabled={!matches.length}
+              onClick={copy}
+            >
+              {matches === rows ? "复制全文" : "复制结果"}
             </button>
-            {target && <Append target={target} close={close} />}
+            {target && <Append rows={matches} target={target} close={close} />}
           </div>
         </div>
       </section>
@@ -147,14 +246,21 @@ export function ClipPanel({ target, close }: { target?: ClipTarget; close: () =>
   );
 }
 
-function Append({ target, close }: { target: ClipTarget; close: () => void }) {
-  const { rows } = useContext(Clips)!;
+function Append({
+  target,
+  close,
+  rows,
+}: {
+  target: ClipTarget;
+  close: () => void;
+  rows: StudyClip[];
+}) {
   const journal = useJournal(target.id, "", false, target.title);
   return (
     <button
       type="button"
       data-testid="clips-write"
-      disabled={!journal.ready}
+      disabled={!journal.ready || !rows.length}
       onClick={() => {
         const next = appendClips(journal.text, rows);
         if (next !== journal.text) journal.edit(next);

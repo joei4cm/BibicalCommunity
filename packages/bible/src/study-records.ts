@@ -12,9 +12,9 @@ export type StudyEntry = {
   revision?: string;
 };
 export type StudyBundle = { owner: string; entries: StudyEntry[] };
-export type DeviceCipher = {
-  seal: (data: StudyEntry, aad: string) => Promise<{ ciphertext: string; iv: string }>;
-  open: (ciphertext: string, iv: string, aad: string) => Promise<StudyEntry>;
+export type DeviceCipher<T = StudyEntry> = {
+  seal: (data: T, aad: string) => Promise<{ ciphertext: string; iv: string }>;
+  open: (ciphertext: string, iv: string, aad: string) => Promise<T>;
 };
 export type CloudNote = {
   id: string;

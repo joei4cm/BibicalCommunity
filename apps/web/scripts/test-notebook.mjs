@@ -225,6 +225,13 @@ try {
   };
   const password = "试验-换机-epub-手记-12";
   await openStudy(p);
+  assert.equal(await id(p,"clips-open").innerText(), "整理 1");
+  const localTray = async page => page.evaluate(async () => {
+    const {localBooks} = await import("/src/lib/epub-library.ts");
+    return localBooks(localStorage.getItem("lh.userId")).get("clips","tray");
+  });
+  const previousTray=await localTray(p);
+  assert.ok(previousTray.iv && previousTray.ciphertext && !JSON.stringify(previousTray).includes("万物"));
   await tap("study-pull");
   await p.getByText(/新增 .*篇本机副本/).waitFor();
   await id(p,"library-password").fill(password);
@@ -237,13 +244,25 @@ try {
     for(const key of ["token","uid","userId","deviceId"])localStorage.setItem("lh."+key,user[key]);
   },user);
   await openStudy(fresh);
+  assert.equal(await id(fresh,"clips-open").count(),0);
+  await id(fresh,"study-next").tap();
+  await id(fresh,"clip-verse").tap();
   await id(fresh,"library-switch").tap();
   await id(fresh,"library-file").setInputFiles(await archive.path());
   await id(fresh,"library-password").fill(password);
   await id(fresh,"library-run").tap();
   await id(fresh,"library-inventory").filter({hasText:"1 份 EPUB 原件"}).waitFor();
   assert.equal(await id(fresh,"epub-open").count(),0);
+  assert.match(await id(fresh,"library-clips").innerText(), /新增 1 · 重复 0/);
   await id(fresh,"library-restore").tap();
+  await id(fresh,"clips-open").filter({hasText:"整理 2"}).tap();
+  const firstClip=id(fresh,"clips-panel").locator(".clip-row b").first();
+  assert.match(await firstClip.innerText(), /1:4/);
+  assert.notEqual((await localTray(fresh)).ciphertext,previousTray.ciphertext);
+  await id(fresh,"clips-search").fill("万物");
+  assert.match(await firstClip.innerText(), /1:3/);
+  assert.equal(await id(fresh,"clips-panel").locator("blockquote").count(),1);
+  await id(fresh,"clips-close").tap();
   await id(fresh,"study-notes").locator("summary").tap();
   const filter=id(fresh,"study-filter");
   for(const value of [newer,plan,midnight]){
@@ -255,6 +274,7 @@ try {
   await fresh.reload();
   await fresh.locator('[data-verse="3"]').tap();
   await id(fresh,"reader-dock-study").tap();
+  await id(fresh,"clips-open").filter({hasText:"整理 2"}).waitFor();
   await id(fresh,"reader-study-tab-library").tap();
   await id(fresh,"study-notes").locator("summary").tap();
   await filter.fill(plan);
@@ -277,9 +297,9 @@ try {
     let rejected = false;
     try { await owner.insert(book.id, rows); } catch { rejected = true; }
     return [(await owner.list()).length,(await owner.marks(book.id)).length,
-      (await guest.list()).length, rejected, localStorage.getItem("lh.token")];
+      (await guest.list()).length, rejected, localStorage.getItem("lh.token"), await owner.get("clips","tray")];
   });
-  assert.deepEqual(wiped, [0,0,1,true,null]);
+  assert.deepEqual(wiped, [0,0,1,true,null,undefined]);
   console.log("Wipe removed library, preserved guest books and blocked stale readers");
 } finally {
   await browser.close();

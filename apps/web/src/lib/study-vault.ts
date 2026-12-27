@@ -1,4 +1,11 @@
-import { StudyVault, type EpubStore, type CloudNote, type StudyEntry } from "@logoshome/bible";
+import {
+  ClipVault,
+  type StudyClip,
+  StudyVault,
+  type EpubStore,
+  type CloudNote,
+  type StudyEntry,
+} from "@logoshome/bible";
 import { encryptJson, decryptJson } from "@logoshome/crypto";
 
 import { decryptJson as decryptNote } from "./note-crypto";
@@ -51,4 +58,20 @@ export function journalEntry(journalId: string, row: Draft): StudyEntry {
         ? { book: p.book, chapter: p.chapter, verse: p.verseStart ?? 1, end: p.verseEnd }
         : undefined,
   };
+}
+
+export function clipVault(scope: string) {
+  return new ClipVault(async () => {
+    const key = await journalDeviceKey(scope);
+    return {
+      owner: scope === "guest" ? null : scope,
+      scope,
+      store: localBooks(scope),
+      cipher: {
+        seal: (rows, aad) => encryptJson(key, rows, aad),
+        open: (ciphertext, iv, aad) => decryptJson<StudyClip[]>(key, ciphertext, iv, aad),
+      },
+      current: async () => (localStorage.getItem("lh.userId") || "guest") === scope,
+    };
+  });
 }

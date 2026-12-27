@@ -1,8 +1,10 @@
+import { Clips } from "./StudyClips";
+import { clipSummary } from "@logoshome/bible";
 import { StudyNotes } from "./StudyNotes";
 import { useDrafts } from "../lib/drafts";
 import { collectNotes, journalEntry } from "../lib/study-vault";
 import { combineStudy, type StudyEntry, type EpubBook } from "@logoshome/bible";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { BACKUP_LIMIT, EpubError, type LibraryPreview, type PersonalShelf } from "@logoshome/bible";
 import { isCapacitorAndroid } from "../lib/github-release-update";
 
@@ -44,7 +46,9 @@ function Download({ bytes }: { bytes: Uint8Array }) {
   useEffect(() => {
     if (isCapacitorAndroid()) return;
     const link = URL.createObjectURL(
-      new Blob([bytes as Uint8Array<ArrayBuffer>], { type: "application/octet-stream" }),
+      new Blob([bytes as Uint8Array<ArrayBuffer>], {
+        type: "application/octet-stream",
+      }),
     );
     set(link);
     return () => URL.revokeObjectURL(link);
@@ -137,6 +141,8 @@ export function LibraryTransfer({
   jump: (book: string, ch: number, v: number) => void;
 }) {
   const vault = shelf.journal;
+  const tray = useContext(Clips);
+  const clipCount = tray?.rows.length ?? 0;
   const drafts = useDrafts("journal", vault?.owner ?? null);
   const [stored, setStored] = useState<StudyEntry[]>([]);
   const [ready, setReady] = useState(!vault);
@@ -209,7 +215,9 @@ export function LibraryTransfer({
   const blocked = !!busy || working || !!markError || saving;
   const exporting = mode === "export";
   const include = !!vault && (!selected || selected === "notes");
-  const canExport = !!vault || books.length > 0;
+  const canExport = !!vault || books.length > 0 || clipCount > 0;
+  const includeClips = !selected || selected === "clips";
+  const clips = includeClips ? tray?.vault : undefined;
   const sourceCount = books.filter((b) => b.source).length;
   const count = new Set([...stored, ...active].map((n) => n.id)).size;
   function reset(next?: typeof mode) {
@@ -227,24 +235,30 @@ export function LibraryTransfer({
     window.addEventListener("lh:forget-drafts", forget);
     return () => window.removeEventListener("lh:forget-drafts", forget);
   }, []);
+  useEffect(() => {
+    if (!tray?.backupRequested || working) return;
+    tray.request(undefined);
+    if (bytes || preview) return;
+    reset("export");
+    select("clips");
+  }, [tray?.backupRequested, working]);
   async function submit() {
     if (blocked) return;
     say("");
     work(true);
     try {
       if (preview) {
-        const copies = await shelf.restore(preview, random);
+        const copies = await shelf.restore(preview, random, tray?.vault);
         await reload();
         window.dispatchEvent(new Event("lh:study-notes"));
         reset();
         say(
-          "已恢复 " +
-            preview.books.length +
-            " 本书、" +
-            preview.marks +
-            " 处划线批注。" +
+          (preview.books.length
+            ? "已恢复 " + preview.books.length + " 本书、" + preview.marks + " 处划线批注。"
+            : "") +
+            (preview.clips ? "已合并摘录并跳过重复项。" : "") +
             (preview.notes
-              ? "含 " + preview.notes.entries.length + " 篇手记，重复项已跳过。"
+              ? "已处理 " + preview.notes.entries.length + " 篇手记，重复项已跳过。"
               : "") +
             (copies ? "其中 " + copies + " 本另存为副本。" : ""),
         );
@@ -254,7 +268,13 @@ export function LibraryTransfer({
           throw new EpubError("手记还未就绪，请重试或选择仅书籍。");
         const entries = include ? combineStudy(await vault!.list(), active) : [];
         download(
-          await shelf.backup(password, random, selected === "books" ? "" : selected, entries),
+          await shelf.backup(
+            password,
+            random,
+            selected === "books" ? "" : selected,
+            entries,
+            clips,
+          ),
         );
       } else {
         if (!source || source.size > BACKUP_LIMIT)
@@ -298,16 +318,30 @@ export function LibraryTransfer({
             <Download bytes={bytes} />
           ) : preview ? (
             <>
-              <strong>恢复到当前书库 · {preview.books.length} 本</strong>
-              <small>
-                {preview.books
-                  .slice(0, 4)
-                  .map((b) => b.title)
-                  .join("、")}
-                {preview.books.length > 4 ? "…" : ""} · {preview.marks} 处划线批注
-              </small>
+              <strong>确认恢复到这台设备</strong>
+              {preview.clips && (
+                <small className="clip-inventory" data-testid="library-clips">
+                  {clipSummary(tray?.rows ?? [], preview.clips)}
+                </small>
+              )}
+              {preview.books.length > 0 && (
+                <small>
+                  {preview.books.length} 本书 · {preview.marks} 处划线批注 ·{" "}
+                  {preview.books
+                    .slice(0, 4)
+                    .map((b) => b.title)
+                    .join("、")}
+                  {preview.books.length > 4 ? "…" : ""}
+                </small>
+              )}
               <small data-testid="library-inventory">
-                含 {preview.sources} 份 EPUB 原件 · {preview.notes?.entries.length ?? 0} 篇手记
+                {preview.clips && !preview.books.length && !preview.notes
+                  ? "仅恢复摘录，在这台设备上重新加密。"
+                  : "含 " +
+                    preview.sources +
+                    " 份 EPUB 原件 · " +
+                    (preview.notes?.entries.length ?? 0) +
+                    " 篇手记"}
               </small>
               {!!preview.notes && (
                 <small>手记在本机重新加密，可在书房查看。相同版本只保留一份。</small>
@@ -327,7 +361,7 @@ export function LibraryTransfer({
               <strong>{exporting ? "创建加密备份" : "在这台设备上恢复"}</strong>
               <small>
                 {exporting
-                  ? "含本机保存的原件、正文、进度及批注。请分开保管密码，遗失后无法找回。"
+                  ? "文件由密码加密。请分开保管密码，遗失后无法找回。"
                   : "选择旧设备导出的 .galilee 文件。验证通过后可预览，确认才写入本机。"}
               </small>
               {exporting ? (
@@ -337,10 +371,14 @@ export function LibraryTransfer({
                   onChange={(e) => select(e.target.value)}
                 >
                   <option value="">
-                    {vault ? "全部书籍与手记" : "全部书籍"} · {books.length} 本
+                    全部 · {books.length} 本书
+                    {vault ? " · " + count + " 篇手记" : ""} · {clipCount} 条摘录
                   </option>
+                  {!!clipCount && <option value="clips">仅摘录 · {clipCount} 条</option>}
                   {vault && <option value="notes">仅手记 · {count} 篇</option>}
-                  {vault && books.length > 0 && <option value="books">仅书籍与批注</option>}
+                  {(vault || !!clipCount || tray?.retry) && books.length > 0 && (
+                    <option value="books">仅书籍与批注</option>
+                  )}
                   {books.map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.title}
@@ -355,8 +393,16 @@ export function LibraryTransfer({
                   onChange={(e) => pick(e.target.files?.[0])}
                 />
               )}
-              {exporting && selected !== "notes" && sourceCount < books.length && (
-                <small>旧书缺原件时，重新导入同一 EPUB 即可补齐，批注与进度保留。</small>
+              {exporting &&
+                selected !== "clips" &&
+                selected !== "notes" &&
+                sourceCount < books.length && (
+                  <small>旧书缺原件时，重新导入同一 EPUB 即可补齐，批注与进度保留。</small>
+                )}
+              {exporting && includeClips && !!clipCount && (
+                <small className="clip-inventory">
+                  含 {clipCount} 条摘录及出处 · {vault ? "仅原账号" : "仅访客身份"}可恢复
+                </small>
               )}
               {include && exporting && (
                 <>

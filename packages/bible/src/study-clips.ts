@@ -17,10 +17,10 @@ import {
   type WordArticle,
 } from "./study-lens.js";
 
-// Only published text goes in the transient reader tray. Personal thoughts
+// Only published text goes in the reader tray. Personal thoughts
 // stay in the account's encrypted journal, never in a citation or URL.
 export type StudyClip = { source: string; text: string; credit?: string };
-export const clipLimit = 12;
+export const clipLimit = 60;
 
 function lensAttribution(kind: LensNote["kind"] | "g" | "h") {
   const [, credit, url] = lensSources[kind];
