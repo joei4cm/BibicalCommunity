@@ -398,7 +398,13 @@ export function VoiceRecorder({
             else if (state === "recording" || state === "paused") stop();
           }}
         >
-          {state === "idle" ? <Icon name="mic" /> : <span className="voice-stop" />}
+          {state === "idle" ? (
+            <Icon name="mic" />
+          ) : armed ? (
+            <Icon name="trash" />
+          ) : (
+            <span className="voice-stop" />
+          )}
         </button>
       )}
     </div>

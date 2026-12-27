@@ -718,10 +718,12 @@
   }
 }
 
-.voice-recorder[data-cancel] :is(.voice-live, .voice-main) {
+.voice-recorder[data-cancel] .voice-live,
+.voice-recorder[data-cancel] .voice-live small {
   color: var(--lh-danger);
 }
 .voice-recorder[data-cancel] .voice-main {
+  color: white;
   background: var(--lh-danger);
 }
 .voice-recorder .voice-locked {
