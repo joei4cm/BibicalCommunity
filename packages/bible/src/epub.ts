@@ -14,6 +14,7 @@ export type EpubBook = {
   id: string;
   title: string;
   author: string;
+  source?: { hash: string; size: number };
   pages: number;
   links: number;
   contents: [page: number, title: string][];
@@ -45,6 +46,8 @@ export async function parseEpub(
 type MarkEdit = { base?: StudyMark; mark: StudyMark; remove: boolean; started: boolean };
 export type LibraryRows = Map<string, EpubRows>;
 export interface EpubStore {
+  attach(id: string, rows: EpubRows): Promise<void>;
+  eraseJournal(id: string): Promise<void>;
   updateMark(
     id: string,
     key: string,
@@ -101,7 +104,10 @@ export class PersonalShelf {
   private revision = 0;
   private navigation = 0;
   private cache = new Map<string, Promise<EpubLink[]>>();
-  constructor(private store: EpubStore) {}
+  constructor(
+    private store: EpubStore,
+    readonly journal?: import("./study-records.js").StudyVault,
+  ) {}
   snapshot = () => this.state;
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -294,27 +300,51 @@ export class PersonalShelf {
       this.set({ busy: "" });
     }
   }
-  backup(password: string, random: (n: number) => Uint8Array, selection = "") {
+  backup(
+    password: string,
+    random: (n: number) => Uint8Array,
+    selection = "",
+    entries: import("./study-records.js").StudyEntry[] = [],
+  ) {
     return this.transfer("正在加密书库…", async () => {
       const { sealLibrary } = await import("./epub-backup.js");
-      const books = this.state.books.filter((b) => !selection || b.id === selection);
-      return sealLibrary(this.store, books, password, random, (n) =>
-        this.set({ busy: "已压缩 " + n + " / " + books.length + " 本，正在加密…" }),
+      const books = (await this.store.list()).filter((b) => !selection || b.id === selection);
+      if (entries.length && !this.journal) throw new EpubError("请登录后备份笔记。");
+      if (entries.length) await this.journal!.check();
+      const notes = entries.length ? { owner: this.journal!.owner, entries } : undefined;
+      return sealLibrary(
+        this.store,
+        books,
+        password,
+        random,
+        (n) => this.set({ busy: "已压缩 " + n + " / " + books.length + " 本，正在加密…" }),
+        notes,
       );
     });
   }
   inspect(bytes: Uint8Array, password: string) {
-    return this.transfer("正在解密并检查备份…", async () =>
-      (await import("./epub-backup.js")).openLibrary(bytes, password),
-    );
+    return this.transfer("正在解密并检查备份…", async () => {
+      const preview = await (await import("./epub-backup.js")).openLibrary(bytes, password);
+      if (preview.notes) {
+        if (!this.journal) throw new EpubError("此备份包含私人笔记，请先登录原账号。");
+        await this.journal.check(preview.notes.owner);
+      }
+      return preview;
+    });
   }
   restore(preview: import("./epub-backup.js").LibraryPreview, random: (n: number) => Uint8Array) {
     return this.transfer("正在恢复书库…", async () => {
       const copies = await (
         await import("./epub-backup.js")
-      ).restoreLibrary(this.store, preview, random);
+      ).restoreLibrary(this.store, preview, random, this.journal);
       await this.refresh();
       return copies;
+    });
+  }
+  original(book: EpubBook) {
+    return this.transfer("正在校验原始 EPUB…", async () => {
+      const { readSource } = await import("./epub-source.js");
+      return readSource(book, await this.store.dump(book.id), true)!;
     });
   }
   async add(load: () => Promise<Uint8Array | null>, counts: BibleCounts) {
@@ -327,11 +357,20 @@ export class PersonalShelf {
       const { book, rows } = await parseEpub(bytes, counts, (n) =>
         this.set({ busy: "关联经文 " + n + "%" }),
       );
-      if (await this.store.get(book.id, "book")) {
+      const old = await this.store.get<EpubBook>(book.id, "book");
+      const { attachSource } = await import("./epub-source.js");
+      if (old && !old.source) {
+        await this.store.attach(old.id, attachSource(old, bytes));
+        await this.refresh();
+        this.set({ message: "已补齐原始 EPUB，原有批注和进度已保留。" });
+        return;
+      }
+      if (old) {
         this.set({ message: "这本书已在本机书库，原有阅读进度已保留。" });
         return;
       }
       this.set({ busy: "保存到本机…" });
+      for (const [key, value] of attachSource(book, bytes)) rows.set(key, value);
       await this.store.insert(book.id, rows);
       this.set({
         message: book.links

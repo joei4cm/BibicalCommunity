@@ -1,6 +1,14 @@
-import { useState } from "react";
+import {
+  type StudyEntry,
+  type EpubBook,
+  studyLabel,
+  studyKind,
+  filterStudy,
+} from "@logoshome/bible";
+import { collectNotes } from "./study-vault";
+import { useState, useEffect } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
-import { getRandomBytes } from "expo-crypto";
+import { getRandomBytes, randomUUID } from "expo-crypto";
 import { getDocumentAsync } from "expo-document-picker";
 import * as Sharing from "expo-sharing";
 import { BACKUP_LIMIT, EpubError, type LibraryPreview, type PersonalShelf } from "@logoshome/bible";
@@ -31,7 +39,108 @@ async function pickBackup() {
     }
   }
 }
-export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
+export async function shareOriginal(book: EpubBook, shelf: PersonalShelf) {
+  if (!book.source || !(await Sharing.isAvailableAsync())) throw new Error();
+  const data = await shelf.original(book);
+  const { File, Paths } = require("expo-file-system/next");
+  const file = new File(Paths.cache, "Galilee-" + Date.now() + ".epub");
+  file.create();
+  file.write(data);
+  await Sharing.shareAsync(file.uri, {
+    mimeType: "application/epub+zip",
+    UTI: "org.idpf.epub-container",
+    dialogTitle: "保存 EPUB 原件",
+  });
+}
+
+export function LibraryTransfer({
+  shelf,
+  jump,
+}: {
+  shelf: PersonalShelf;
+  jump: (book: string, ch: number, v: number) => void;
+}) {
+  const vault = shelf.journal;
+  const [stored, setStored] = useState<StudyEntry[]>([]);
+  const [ready, setReady] = useState(!vault);
+  const [notice, tell] = useState("");
+  const [expanded, open] = useState(false);
+  const [term, search] = useState("");
+  const [here, limit] = useState(false);
+  const [count, more] = useState(5);
+  const [confirmId, ask] = useState("");
+  const [editing, edit] = useState<StudyEntry>();
+  const [text, write] = useState("");
+  const matches = filterStudy(stored, term, here ? shelf.snapshot().ref : undefined);
+  async function reload() {
+    if (!vault) return;
+    try {
+      setStored(await vault.list());
+      setReady(true);
+    } catch {
+      tell("本机笔记未能解密，请保留原设备。仍可单独备份书籍。");
+      setReady(false);
+    }
+  }
+  useEffect(() => {
+    void reload();
+  }, [vault]);
+  async function collect() {
+    if (!vault) return;
+    work(true);
+    tell("");
+    try {
+      const { count, unavailable } = await collectNotes(vault);
+      await reload();
+      tell(
+        "新增 " +
+          count +
+          " 篇本机副本。" +
+          (unavailable ? unavailable + " 篇无法解密，请在原设备备份。" : ""),
+      );
+    } catch {
+      tell("未能读取账号笔记，离线时仅可备份已存本机的内容。");
+    } finally {
+      work(false);
+    }
+  }
+  async function saveCopy() {
+    if (!editing || !vault || !text.trim()) return;
+    work(true);
+    try {
+      const revision = randomUUID();
+      const r = editing.ref;
+      const journalId =
+        editing.journalId ||
+        (r &&
+          ["verse", editing.translationId, r.book, r.chapter, r.verse, r.end ?? r.verse].join("."));
+      await vault.remember([
+        { ...editing, id: "draft." + revision, revision, journalId, text, updatedAt: Date.now() },
+      ]);
+      edit(undefined);
+      write("");
+      await reload();
+      say("已另存为本机加密草稿。");
+    } catch {
+      say("未保存，请检查本机空间后重试。");
+    } finally {
+      work(false);
+    }
+  }
+  async function remove(entry: StudyEntry) {
+    if (confirmId !== entry.id) {
+      ask(entry.id);
+      return;
+    }
+    try {
+      await vault?.forget(entry.id);
+      ask("");
+      await reload();
+      say("已移除本机副本。");
+    } catch {
+      say("未能移除，请重试。");
+    }
+  }
   const { books, busy, markError, saving } = shelf.snapshot();
   const [mode, choose] = useState<"export" | "import">();
   const [password, enter] = useState("");
@@ -43,6 +152,18 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
   const [working, work] = useState(false);
   const blocked = !!busy || working || !!markError || saving;
   const exporting = mode === "export";
+  const include = !!vault && (!selected || selected === "notes");
+  const canExport = !!vault || books.length > 0;
+  const choices = [
+    { id: "", title: vault ? "全部书籍与手记" : "全部书籍" },
+    ...(vault
+      ? [
+          { id: "notes", title: "仅手记" },
+          { id: "books", title: "仅书籍与批注" },
+        ]
+      : []),
+    ...books,
+  ];
   function reset(next?: typeof mode) {
     choose(next);
     enter("");
@@ -59,6 +180,7 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
     try {
       if (preview) {
         const copies = await shelf.restore(preview, getRandomBytes);
+        await reload();
         reset();
         say(
           "已恢复 " +
@@ -66,12 +188,21 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
             " 本书、" +
             preview.marks +
             " 处划线批注。" +
+            (preview.notes
+              ? "含 " + preview.notes.entries.length + " 篇手记，重复项已跳过。"
+              : "") +
             (copies ? "其中 " + copies + " 本另存为副本。" : ""),
         );
       } else if (exporting) {
         if (password !== confirmation) throw new EpubError("两次密码不一致。");
         if (!(await Sharing.isAvailableAsync())) throw new EpubError("这台设备无法分享文件。");
-        const data = await shelf.backup(password, getRandomBytes, selected);
+        if (include && !ready) throw new EpubError("手记还未就绪，稍后重试或选择仅书籍。");
+        const data = await shelf.backup(
+          password,
+          getRandomBytes,
+          selected === "books" ? "" : selected,
+          include ? await vault!.list() : [],
+        );
         const { File, Paths } = require("expo-file-system/next");
         const file = new File(Paths.cache, "Galilee-" + Date.now() + ".galilee");
         file.create();
@@ -134,10 +265,10 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
     <View>
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
         {action("library-transfer", mode ? "收起" : "加密备份与换机", () =>
-          reset(mode ? undefined : books.length ? "export" : "import"),
+          reset(mode ? undefined : canExport ? "export" : "import"),
         )}
         {mode &&
-          books.length > 0 &&
+          canExport &&
           action("library-switch", exporting ? "从备份恢复" : "创建新备份", () =>
             reset(exporting ? "import" : "export"),
           )}
@@ -156,31 +287,47 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
                   .join("、")}
                 {preview.books.length > 4 ? "…" : ""}
               </Text>
-              <Text>同一本书将另存为副本，已有内容不变。</Text>
+              <Text testID="library-inventory">
+                含 {preview.sources} 份 EPUB 原件 · {preview.notes?.entries.length ?? 0} 篇手记
+              </Text>
+              {!!preview.notes && <Text>手记将在本机重新加密，相同版本只保留一份。</Text>}
+              {preview.books.length > 0 && <Text>同一本书将另存为副本，已有内容不变。</Text>}
               {action("library-restore", "确认恢复", submit, blocked)}
             </>
           ) : (
             <>
               <Text style={{ color: "#536b64" }}>
                 {exporting
-                  ? "包含重排正文、进度、经文关联和划线批注。请另存原始 EPUB。忘记密码将无法恢复。"
+                  ? "含本机保存的原件、正文、进度及批注。遗失密码无法恢复。"
                   : "输入旧设备的备份密码，选择 .galilee 文件。预览并确认后才保存到本机。"}
               </Text>
               {exporting &&
                 action(
                   "library-range",
                   "备份范围 · " +
-                    (books.find((b) => b.id === selected)?.title ?? "全部书籍") +
+                    (choices.find((b) => b.id === selected)?.title ?? "全部书籍") +
                     " ▾",
                   () => expand(!selecting),
                 )}
               {selecting &&
-                [{ id: "", title: "全部书籍" }, ...books].map((b) =>
+                choices.map((b) =>
                   action("library-book-" + b.id, b.title, () => {
                     select(b.id);
                     expand(false);
                   }),
                 )}
+              {exporting && selected !== "notes" && books.some((b) => !b.source) && (
+                <Text>旧书可重新导入同一 EPUB 补齐原件，保留批注和进度。</Text>
+              )}
+              {include && exporting && (
+                <>
+                  <Text>
+                    本机手记 {stored.length}{" "}
+                    篇，含经文笔记及灵修。仅限原账号恢复。首次换机请先读取旧笔记。
+                  </Text>
+                  {action("study-pull", "读取账号内已保存的笔记", collect)}
+                </>
+              )}
               {input(
                 "library-password",
                 exporting ? "新密码，至少 12 个字符" : "原备份密码",
@@ -196,6 +343,90 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
               )}
             </>
           )}
+        </View>
+      )}
+      {!!notice && <Text accessibilityLiveRegion="polite">{notice}</Text>}
+      {stored.length > 0 &&
+        action("study-notes", "研经手记 · " + stored.length + (expanded ? "  ▴" : "  ▾"), () =>
+          open(!expanded),
+        )}
+      {expanded && (
+        <View style={{ gap: 6 }}>
+          <TextInput
+            accessibilityLabel="检索手记"
+            testID="study-filter"
+            value={term}
+            onChangeText={(v) => {
+              search(v);
+              more(5);
+            }}
+            style={{ padding: 10, color: "#203732", backgroundColor: "#fffdf8", borderRadius: 10 }}
+            placeholderTextColor="#536b64"
+            placeholder="搜索经文、灵修或正文"
+          />
+          {action("study-here", here ? "✓ 本节 · 显示全部" : "仅本节", () => limit(!here))}
+          {editing && (
+            <>
+              <Text>续写手记 · {studyLabel(editing)}</Text>
+              <TextInput
+                multiline
+                testID="study-editor"
+                accessibilityLabel="续写手记"
+                style={{
+                  minHeight: 90,
+                  color: "#203732",
+                  backgroundColor: "#fffdf8",
+                  borderRadius: 10,
+                  padding: 10,
+                }}
+                value={text}
+                onChangeText={write}
+              />
+              {action("study-copy", "另存本机草稿", saveCopy, working || !text.trim())}
+              {action("study-cancel", "取消", () => edit(undefined))}
+            </>
+          )}
+          {!matches.length && <Text>没有匹配的手记</Text>}
+          {matches.slice(0, count).map((n) => (
+            <View
+              key={n.id}
+              style={{ backgroundColor: "#fffdf8", borderRadius: 12, padding: 10, gap: 6 }}
+            >
+              <Text style={{ color: "#125e53", fontWeight: "600" }}>
+                {studyKind(n)}
+                {n.revision ? " · 草稿" : ""} ·{" "}
+                {n.journalId?.startsWith("daily.")
+                  ? n.journalId.slice(6)
+                  : n.updatedAt
+                    ? new Date(n.updatedAt).toLocaleDateString()
+                    : ""}
+              </Text>
+              {!!n.title && <Text>{n.title}</Text>}
+              <Text selectable style={{ color: "#203732", lineHeight: 23 }}>
+                {n.text}
+              </Text>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
+                {n.ref &&
+                  action("jump-" + n.id, studyLabel(n) + " ↗", () =>
+                    jump(n.ref!.book, n.ref!.chapter, n.ref!.verse),
+                  )}
+                {action(
+                  "edit-" + n.id,
+                  "续写",
+                  () => {
+                    edit(n);
+                    write(n.text);
+                  },
+                  !!editing || working,
+                )}
+                {action("remove-" + n.id, confirmId === n.id ? "确认移除副本" : "移除副本", () =>
+                  remove(n),
+                )}
+                {confirmId === n.id && action("cancel-" + n.id, "取消", () => ask(""))}
+              </View>
+            </View>
+          ))}
+          {count < matches.length && action("study-more", "更多手记", () => more(count + 5))}
         </View>
       )}
       {!!message && (

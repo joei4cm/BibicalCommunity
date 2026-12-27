@@ -44,6 +44,26 @@ async function write(run: (store: IDBObjectStore) => void) {
     }
   });
 }
+// Separate from the shared chat/draft database. A wipe for another account
+// must not strand this account's encrypted study records. This key is never
+// part of a volume dump, and is removed by the same scoped wipe transaction.
+export async function journalDeviceKey(scope: string) {
+  const address = [scope, "study-key"];
+  const existing = await read((s) => s.get(address));
+  if (existing) return existing as CryptoKey;
+  let key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+    "encrypt",
+    "decrypt",
+  ]);
+  await write((s) => {
+    const check = s.get(address);
+    check.onsuccess = () => {
+      if (check.result) key = check.result;
+      else s.add(key, address);
+    };
+  });
+  return key;
+}
 export function localBooks(scope: string): EpubStore {
   // Put small metadata first in key order, separate from chapter text and the per-volume index.
   const key = (id: string, row: string) => [scope, row === "book" ? "meta" : "data", id, row];
@@ -70,6 +90,14 @@ export function localBooks(scope: string): EpubStore {
     });
   }
   return {
+    attach: (id, rows) =>
+      commit(id, (s) => {
+        for (const [row, data] of rows) s.put(data, key(id, row));
+      }),
+    eraseJournal: (id) =>
+      commit(null, (s) => {
+        s.delete(key("journal", id));
+      }),
     async wipe() {
       await write((s) => {
         s.delete(IDBKeyRange.bound([scope], [scope, []]));
@@ -103,8 +131,8 @@ export function localBooks(scope: string): EpubStore {
         fetch(source.getAllKeys(range(id))),
         fetch(source.getAll(range(id))),
       ]);
-      if (!meta) throw Error("Missing book");
-      const result = new Map<string, string>([["book", meta]]);
+      if (!meta && id !== "journal") throw Error("Missing book");
+      const result = new Map<string, string>(meta ? [["book", meta]] : []);
       keys.forEach((k, i) => result.set((k as string[])[3]!, values[i]));
       return result;
     },

@@ -91,6 +91,23 @@ export function sqliteBooks(scope: string): EpubStore {
     }
   };
   return {
+    attach: (id, rows) =>
+      commit(id, async (tx) => {
+        await tx.runAsync(
+          "DELETE FROM volumes WHERE scope=? AND id=? AND rowKey='book'",
+          scope,
+          id,
+        );
+        await insert(tx, id, rows);
+      }),
+    eraseJournal: (id) =>
+      commit(null, async (tx) => {
+        await tx.runAsync(
+          "DELETE FROM volumes WHERE scope=? AND id='journal' AND rowKey=?",
+          scope,
+          id,
+        );
+      }),
     async wipe() {
       await transaction(async (tx) => {
         await tx.runAsync("DELETE FROM volumes WHERE scope=?", scope);

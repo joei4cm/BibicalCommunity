@@ -29,7 +29,11 @@ import org.robolectric.annotation.SQLiteMode;
 @SQLiteMode(SQLiteMode.Mode.LEGACY)
 public class LibraryExportTest {
     private final Context app = RuntimeEnvironment.getApplication();
+    private Intent opened;
     private final LibraryExport writer = new LibraryExport() {
+        @Override public void startActivityForResult(PluginCall call, Intent intent, String callback) {
+            opened = intent;
+        }
         @Override public Context getContext() { return app; }
     };
 
@@ -52,6 +56,15 @@ public class LibraryExportTest {
         return call;
     }
 
+    @Test public void epubUsesEpubMimeAndBackupDoesNot() throws Exception {
+        writer.begin(new Call(new JSObject().put("epub", true)));
+        assertEquals("application/epub+zip", opened.getType());
+        assertTrue(opened.getStringExtra(Intent.EXTRA_TITLE).endsWith(".epub"));
+        pick("content://test/void", Activity.RESULT_CANCELED);
+        writer.begin(new Call(new JSObject().put("epub", false)));
+        assertEquals("application/octet-stream", opened.getType());
+        assertTrue(opened.getStringExtra(Intent.EXTRA_TITLE).endsWith(".galilee"));
+    }
     @Test public void onlyWritesToChosenDocumentAndPreservesFinalPartialChunk() throws Exception {
         String uri = "content://test/documents/books.galilee";
         assertTrue(pick(uri, Activity.RESULT_CANCELED).reply.getBoolean("cancelled"));

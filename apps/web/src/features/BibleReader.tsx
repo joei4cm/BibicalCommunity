@@ -1,3 +1,4 @@
+import {useReadingNotes} from "./useReadingNotes";
 import { NoteSheet } from "./Notebook";
 import { PassagePicker } from "./PassagePicker";
 import { useReaderPosition } from "../lib/use-reader-position";
@@ -762,7 +763,8 @@ export function BibleReader({ localOnly = false }: { localOnly?: boolean }) {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [decryptedNotes, setDecryptedNotes] = useState<DecryptedNote[]>([]);
+  const [remoteNotes, setDecryptedNotes] = useState<DecryptedNote[]>([]);
+  const decryptedNotes=useReadingNotes(remoteNotes,localOnly,translationId,bookId,chapterNum);
   const [highlightByVerse, setHighlightByVerse] = useState<Record<number, string>>({});
   const [highlightIdByVerse, setHighlightIdByVerse] = useState<Record<number, string>>({});
   const [bookmarks, setBookmarks] = useState<

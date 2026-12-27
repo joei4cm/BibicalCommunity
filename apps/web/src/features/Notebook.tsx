@@ -1,3 +1,4 @@
+import { studyVault, journalEntry } from "../lib/study-vault";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { localBooks } from "../lib/epub-library";
@@ -45,7 +46,13 @@ export function useJournal(id: string, reference: string, localOnly = false, tit
     sending.current = true;
     setResult({ id, state: "saving" });
     try {
-      const encrypted = await encryptJson({ text: text.trim() }, "note");
+      const payload = {
+        text: text.trim(),
+        journalId: id,
+        reference: row.reference || reference,
+        title: row.title || title,
+      };
+      const encrypted = await encryptJson(payload, "note");
       if (localStorage.getItem("lh.userId") !== account) return false;
       const response = await api<{ id: string }>("/v1/annotations", {
         method: "POST",
@@ -63,6 +70,14 @@ export function useJournal(id: string, reference: string, localOnly = false, tit
         }),
       });
       if (!response?.id) throw new Error("Missing annotation");
+      if (localStorage.getItem("lh.userId") !== account) return false;
+      const entry = journalEntry(id, { ...row, ...payload });
+      await studyVault(account)
+        ?.remember([{ ...entry, id: response.id, revision: undefined }])
+        .catch(() => {
+          /* The server receipt is authoritative. The library can fetch another copy. */
+        });
+      window.dispatchEvent(new Event("lh:study-notes"));
       onSaved?.();
       const cleared = drafts.clearIfUnchanged(id, row.revision);
       setResult({ id, state: cleared ? "saved" : "updated" });

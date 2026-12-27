@@ -324,3 +324,60 @@
   margin: 0.4rem 0;
   color: var(--lh-accent);
 }
+.study-notes {
+  margin: 0.5rem 0;
+  padding: 0.6rem 0.8rem;
+  background: var(--study-paper);
+  border-radius: 1rem;
+}
+.study-notes summary {
+  cursor: pointer;
+  font-weight: 650;
+  min-height: 2rem;
+  line-height: 2rem;
+}
+.study-notes summary small {
+  margin-left: 0.6rem;
+  font-weight: 400;
+}
+.study-notes input {
+  min-width: 0;
+  flex: 1 1 9rem;
+  color: inherit;
+  background: var(--study-wash);
+  padding: 0.55rem;
+  border-radius: 0.7rem;
+  font-size: 1rem;
+  border: 1px solid var(--lh-border);
+}
+.study-notes article {
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--lh-border);
+  margin-top: 0.6rem;
+  min-width: 0;
+}
+.study-notes article p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 15rem;
+  overflow: auto;
+  font: 1rem/1.65 var(--lh-font-reader);
+  margin: 0.55rem 0;
+}
+.study-notes article small {
+  overflow-wrap: anywhere;
+}
+.study-notes button[aria-pressed="true"] {
+  background: #15594e;
+  color: white;
+}
+@media (min-width: 850px) {
+  .study-notes[open] {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    gap: 1rem;
+  }
+  .study-notes > :not(article) {
+    grid-column: 1/-1;
+  }
+}

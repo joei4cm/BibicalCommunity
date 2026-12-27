@@ -195,6 +195,55 @@ try {
   assert.equal(await p.locator(".plans-today progress").getAttribute("value"), "1");
   assert.deepEqual(errors, []);
   console.log("Saved past plan day on original passage without changing today's progress");
+  const openStudy = async page => {
+    await page.goto(url + "/app/bible/cuvs/john/1");
+    await page.locator('[data-verse="3"]').tap();
+    await id(page,"reader-dock-study").tap();
+    await id(page,"reader-study-tab-library").tap();
+    await id(page,"library-transfer").tap();
+  };
+  const password = "试验-换机-epub-手记-12";
+  await openStudy(p);
+  await tap("study-pull");
+  await p.getByText(/新增 .*篇本机副本/).waitFor();
+  await id(p,"library-password").fill(password);
+  await id(p,"library-confirm").fill(password);
+  await tap("library-run");
+  const [archive] = await Promise.all([p.waitForEvent("download"),tap("library-download")]);
+  const fresh = await browser.newPage({hasTouch:true,viewport:{width:1080,height:810}});
+  fresh.setDefaultTimeout(15000);
+  await fresh.addInitScript(user=>{
+    for(const key of ["token","uid","userId","deviceId"])localStorage.setItem("lh."+key,user[key]);
+  },user);
+  await openStudy(fresh);
+  await id(fresh,"library-switch").tap();
+  await id(fresh,"library-file").setInputFiles(await archive.path());
+  await id(fresh,"library-password").fill(password);
+  await id(fresh,"library-run").tap();
+  await id(fresh,"library-inventory").filter({hasText:"1 份 EPUB 原件"}).waitFor();
+  assert.equal(await id(fresh,"epub-open").count(),0);
+  await id(fresh,"library-restore").tap();
+  await id(fresh,"study-notes").locator("summary").tap();
+  const filter=id(fresh,"study-filter");
+  for(const value of [newer,plan,midnight]){
+    await filter.fill(value);
+    await id(fresh,"study-entry").filter({hasText:value}).first().waitFor();
+  }
+  await id(fresh,"study-resume").first().tap();
+  await fresh.getByText(/已放入草稿/).waitFor();
+  await fresh.reload();
+  await fresh.locator('[data-verse="3"]').tap();
+  await id(fresh,"reader-dock-study").tap();
+  await id(fresh,"reader-study-tab-library").tap();
+  await id(fresh,"study-notes").locator("summary").tap();
+  await filter.fill(plan);
+  await id(fresh,"study-entry").filter({hasText:plan}).first().waitFor();
+  await fresh.goto(url+"/app/plans");
+  await id(fresh,"draft-shelf").locator("summary").tap();
+  await id(fresh,"resume-daily").tap();
+  assert.equal(await id(fresh,"note-body").inputValue(),midnight);
+  await fresh.close();
+  console.log("Phone to fresh desktop restored EPUB, saved notes, daily reflection and verse drafts");
   const wiped = await p.evaluate(async () => {
     const { localBooks } = await import("/src/lib/epub-library.ts");
     const { wipeLocalClientState } = await import("/src/lib/local-wipe.ts");

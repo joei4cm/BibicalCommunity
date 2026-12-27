@@ -1,21 +1,25 @@
+import { StudyNotes } from "./StudyNotes";
+import { useDrafts } from "../lib/drafts";
+import { collectNotes, journalEntry } from "../lib/study-vault";
+import { combineStudy, type StudyEntry, type EpubBook } from "@logoshome/bible";
 import { useEffect, useState } from "react";
 import { BACKUP_LIMIT, EpubError, type LibraryPreview, type PersonalShelf } from "@logoshome/bible";
 import { isCapacitorAndroid } from "../lib/github-release-update";
 
 const random = (n: number) => crypto.getRandomValues(new Uint8Array(n));
 type Writer = {
-  begin(): Promise<{ cancelled?: boolean }>;
+  begin(options: { epub: boolean }): Promise<{ cancelled?: boolean }>;
   append(part: { chunk: string }): Promise<void>;
   finish(): Promise<void>;
   abort(): Promise<void>;
 };
 
-// Android WebView cannot download blob: links. Stream only ciphertext through
+// Android WebView cannot download blob: links. Stream the chosen file through
 // the bridge to the destination chosen in Android's system file picker.
-async function androidSave(bytes: Uint8Array) {
+async function androidSave(bytes: Uint8Array, epub = false) {
   const { registerPlugin } = await import("@capacitor/core");
   const writer = registerPlugin<Writer>("LibraryExport");
-  if ((await writer.begin()).cancelled) return false;
+  if ((await writer.begin({ epub })).cancelled) return false;
   try {
     for (let offset = 0; offset < bytes.length; offset += 196608) {
       const end = Math.min(bytes.length, offset + 196608);
@@ -87,7 +91,111 @@ function Download({ bytes }: { bytes: Uint8Array }) {
     </>
   );
 }
-export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
+export function Original({ book, shelf }: { book: EpubBook; shelf: PersonalShelf }) {
+  const [working, work] = useState(false);
+  const [message, say] = useState("");
+  if (!book.source) return null;
+  async function save() {
+    work(true);
+    say("");
+    try {
+      const data = await shelf.original(book);
+      if (isCapacitorAndroid()) {
+        say((await androidSave(data, true)) ? "已保存" : "已取消");
+        return;
+      }
+      const link = document.createElement("a");
+      link.download =
+        book.title.replace(/[^a-zA-Z0-9\u3400-\u9fff_-]/g, "_").slice(0, 70) + ".epub";
+      link.href = URL.createObjectURL(new Blob([data], { type: "application/epub+zip" }));
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    } catch {
+      say("保存失败，请重试");
+    } finally {
+      work(false);
+    }
+  }
+  return (
+    <button
+      type="button"
+      data-testid="epub-original"
+      title="保存未加密的原始 EPUB"
+      aria-label={"保存原始 EPUB · " + book.title}
+      disabled={working || !!shelf.snapshot().busy}
+      onClick={() => void save()}
+    >
+      {message || "原件 ↓"}
+    </button>
+  );
+}
+export function LibraryTransfer({
+  shelf,
+  jump,
+}: {
+  shelf: PersonalShelf;
+  jump: (book: string, ch: number, v: number) => void;
+}) {
+  const vault = shelf.journal;
+  const drafts = useDrafts("journal", vault?.owner ?? null);
+  const [stored, setStored] = useState<StudyEntry[]>([]);
+  const [ready, setReady] = useState(!vault);
+  const [warning, warn] = useState("");
+  const [notice, tell] = useState("");
+  async function reload() {
+    if (!vault) return;
+    try {
+      setStored(await vault.list());
+      setReady(true);
+      warn("");
+    } catch {
+      warn("本机笔记未能解密，请保留原设备。仍可单独备份书籍。");
+      setReady(false);
+    }
+  }
+  useEffect(() => {
+    void reload();
+  }, [vault]);
+  const active = Object.entries(drafts.entries).flatMap(([id, d]) =>
+    [d, ...(drafts.alternatives[id] ?? [])]
+      .filter((x) => x.text && !x.envelope)
+      .map((x) => journalEntry(id, x)),
+  );
+  async function resume(n: StudyEntry) {
+    const r = n.ref;
+    const id =
+      n.journalId ||
+      (r && ["verse", n.translationId, r.book, r.chapter, r.verse, r.end ?? r.verse].join("."));
+    if (!id) throw Error();
+    const ok = await drafts.restore(id, {
+      revision: n.revision ?? crypto.randomUUID(),
+      text: n.text,
+      title: n.title,
+      reference: n.reference,
+      updatedAt: n.updatedAt,
+    });
+    return ok ? "已放入草稿，可在「计划」中继续写。已有内容会保留。" : "此版本已在草稿中。";
+  }
+  async function collect() {
+    if (!vault) return;
+    work(true);
+    tell("");
+    try {
+      const { count, unavailable } = await collectNotes(vault);
+      await reload();
+      window.dispatchEvent(new Event("lh:study-notes"));
+      tell(
+        "新增 " +
+          count +
+          " 篇本机副本。" +
+          (unavailable ? unavailable + " 篇无法解密，请在原设备备份。" : ""),
+      );
+    } catch {
+      tell("未能读取账号笔记，离线时仅可备份已存本机的内容。");
+    } finally {
+      work(false);
+    }
+  }
   const { books, busy, markError, saving } = shelf.snapshot();
   const [mode, choose] = useState<"export" | "import">();
   const [password, enter] = useState("");
@@ -100,6 +208,10 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
   const [working, work] = useState(false);
   const blocked = !!busy || working || !!markError || saving;
   const exporting = mode === "export";
+  const include = !!vault && (!selected || selected === "notes");
+  const canExport = !!vault || books.length > 0;
+  const sourceCount = books.filter((b) => b.source).length;
+  const count = new Set([...stored, ...active].map((n) => n.id)).size;
   function reset(next?: typeof mode) {
     choose(next);
     enter("");
@@ -122,6 +234,8 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
     try {
       if (preview) {
         const copies = await shelf.restore(preview, random);
+        await reload();
+        window.dispatchEvent(new Event("lh:study-notes"));
         reset();
         say(
           "已恢复 " +
@@ -129,11 +243,19 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
             " 本书、" +
             preview.marks +
             " 处划线批注。" +
+            (preview.notes
+              ? "含 " + preview.notes.entries.length + " 篇手记，重复项已跳过。"
+              : "") +
             (copies ? "其中 " + copies + " 本另存为副本。" : ""),
         );
       } else if (exporting) {
         if (password !== confirmation) throw new EpubError("两次密码不一致。");
-        download(await shelf.backup(password, random, selected));
+        if (include && (!ready || !drafts.ready || drafts.failed))
+          throw new EpubError("手记还未就绪，请重试或选择仅书籍。");
+        const entries = include ? combineStudy(await vault!.list(), active) : [];
+        download(
+          await shelf.backup(password, random, selected === "books" ? "" : selected, entries),
+        );
       } else {
         if (!source || source.size > BACKUP_LIMIT)
           throw new EpubError("请选择 96 MB 以内的 .galilee 备份。");
@@ -155,11 +277,11 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
           data-testid="library-transfer"
           disabled={!!busy || working}
           aria-expanded={!!mode}
-          onClick={() => reset(mode ? undefined : books.length ? "export" : "import")}
+          onClick={() => reset(mode ? undefined : canExport ? "export" : "import")}
         >
           {mode ? "收起" : "加密备份与换机"}
         </button>
-        {mode && books.length > 0 && (
+        {mode && canExport && (
           <button
             type="button"
             disabled={!!busy || working}
@@ -184,7 +306,13 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
                   .join("、")}
                 {preview.books.length > 4 ? "…" : ""} · {preview.marks} 处划线批注
               </small>
-              <small>同一本书将另存为副本，已有内容不变。</small>
+              <small data-testid="library-inventory">
+                含 {preview.sources} 份 EPUB 原件 · {preview.notes?.entries.length ?? 0} 篇手记
+              </small>
+              {!!preview.notes && (
+                <small>手记在本机重新加密，可在书房查看。相同版本只保留一份。</small>
+              )}
+              {preview.books.length > 0 && <small>同一本书将另存为副本，已有内容不变。</small>}
               <button
                 disabled={blocked}
                 type="button"
@@ -199,7 +327,7 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
               <strong>{exporting ? "创建加密备份" : "在这台设备上恢复"}</strong>
               <small>
                 {exporting
-                  ? "包含重排正文、进度、经文关联和划线批注。请另存原始 EPUB。忘记密码将无法恢复。"
+                  ? "含本机保存的原件、正文、进度及批注。请分开保管密码，遗失后无法找回。"
                   : "选择旧设备导出的 .galilee 文件。验证通过后可预览，确认才写入本机。"}
               </small>
               {exporting ? (
@@ -208,7 +336,11 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
                   value={selected}
                   onChange={(e) => select(e.target.value)}
                 >
-                  <option value="">全部书籍 · {books.length} 本</option>
+                  <option value="">
+                    {vault ? "全部书籍与手记" : "全部书籍"} · {books.length} 本
+                  </option>
+                  {vault && <option value="notes">仅手记 · {count} 篇</option>}
+                  {vault && books.length > 0 && <option value="books">仅书籍与批注</option>}
                   {books.map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.title}
@@ -222,6 +354,26 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
                   data-testid="library-file"
                   onChange={(e) => pick(e.target.files?.[0])}
                 />
+              )}
+              {exporting && selected !== "notes" && sourceCount < books.length && (
+                <small>旧书缺原件时，重新导入同一 EPUB 即可补齐，批注与进度保留。</small>
+              )}
+              {include && exporting && (
+                <>
+                  <small>
+                    本机手记 {count}{" "}
+                    篇，含经文、灵修及草稿。仅限原账号恢复。首次换机请先读取旧笔记。
+                  </small>
+                  <button
+                    type="button"
+                    data-testid="study-pull"
+                    disabled={working}
+                    onClick={() => void collect()}
+                  >
+                    读取账号内已保存的笔记
+                  </button>
+                  {notice && <small role="status">{notice}</small>}
+                </>
               )}
               <input
                 type="password"
@@ -254,6 +406,20 @@ export function LibraryTransfer({ shelf }: { shelf: PersonalShelf }) {
             </>
           )}
         </div>
+      )}
+      {warning && <small role="alert">{warning}</small>}
+      {vault && (
+        <StudyNotes
+          entries={stored}
+          at={shelf.snapshot().ref}
+          jump={jump}
+          resume={resume}
+          remove={async (n) => {
+            await vault.forget(n.id);
+            await reload();
+            window.dispatchEvent(new Event("lh:study-notes"));
+          }}
+        />
       )}
       {message && (
         <small role="status" data-testid="library-feedback">
