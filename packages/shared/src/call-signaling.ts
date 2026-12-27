@@ -3,6 +3,7 @@ export const CALL_SIGNAL_TYPES = [
   "offer",
   "answer",
   "ice",
+  "ice-restart",
   "hangup",
   "ring",
   "screen",

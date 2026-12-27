@@ -117,6 +117,10 @@ public final class NativeCallService extends Service {
     private final Runnable reconnectDeadline = this::stop;
     private final Runnable iceDeadline = this::hangup;
     private final Runnable dial = this::connect;
+    private final Runnable requestIce =
+            () -> {
+                if (!this.connected) send("{\"type\":\"ice-restart\"}");
+            };
     private final Runnable restartIce =
             () -> {
                 if (!this.finished && !this.connected && !reconnecting && ws != null) lost(ws);
@@ -238,11 +242,14 @@ public final class NativeCallService extends Service {
         if (finished) return;
         if (up) {
             everConnected = true;
+            main.removeCallbacks(requestIce);
             main.removeCallbacks(restartIce);
             main.removeCallbacks(iceDeadline);
         } else if (connected) {
             // Give transient route changes time to recover before requesting fresh ICE.
-            main.postDelayed(restartIce, 2000);
+            main.postDelayed(requestIce, 1800);
+            // A legacy caller may not understand the request. Fall back to resume.
+            main.postDelayed(restartIce, 7000);
             main.postDelayed(iceDeadline, 25000);
         }
         connected = up;
@@ -415,6 +422,7 @@ public final class NativeCallService extends Service {
         main.removeCallbacks(dial);
         main.removeCallbacks(reconnectDeadline);
         main.removeCallbacks(iceDeadline);
+        main.removeCallbacks(requestIce);
         main.removeCallbacks(restartIce);
         resumeToken = null;
         request = null;

@@ -1,3 +1,4 @@
+import type { VoiceSlot } from "@logoshome/shared";
 import { VoicePlayer } from "./VoicePlayer";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -10,9 +11,13 @@ import { IconPaperclip } from "./icons";
 export function ChatAttachment({
   conversationId,
   payload,
+  slot,
+  disabled,
   onResize,
 }: {
   conversationId: string;
+  slot?: VoiceSlot;
+  disabled?: boolean;
   payload: Extract<ChatPayload, { kind: "media" }>;
   onResize: () => void;
 }) {
@@ -45,7 +50,9 @@ export function ChatAttachment({
           bytes = await decryptMediaBlob(bytes, { v: 1, k: key, iv });
         }
         if (signal.aborted) return;
-        blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime || "application/octet-stream" }));
+        blobUrl = URL.createObjectURL(
+          new Blob([bytes], { type: mime || "application/octet-stream" }),
+        );
         setUrl(blobUrl);
       } catch {
         if (!signal.aborted) setFailed(true);
@@ -86,7 +93,7 @@ export function ChatAttachment({
       ) : mime.startsWith("video/") ? (
         <video className="chat-media-video" controls src={url} onLoadedMetadata={onResize} />
       ) : payload.voice ? (
-        <VoicePlayer key={url} src={url} voice={payload.voice} />
+        <VoicePlayer key={url} src={url} voice={payload.voice} slot={slot} disabled={disabled} />
       ) : mime.startsWith("audio/") ? (
         <audio className="chat-media-audio" controls src={url} onLoadedMetadata={onResize} />
       ) : (

@@ -1,3 +1,4 @@
+import { voiceDrag } from "@logoshome/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -49,6 +50,8 @@ export function VoiceRecorder({
   const [state, setState] = useState<
     "idle" | "asking" | "recording" | "paused" | "closing" | "preview" | "sending"
   >("idle");
+  const [armed, setArmed] = useState(false);
+  const [locked, setLocked] = useState(false);
   const [held, setHeld] = useState(false);
   const [error, setError] = useState("");
   const [elapsed, setElapsed] = useState(0);
@@ -81,11 +84,15 @@ export function VoiceRecorder({
     setState("idle");
     setError("");
     setHeld(false);
+    setArmed(false);
+    setLocked(false);
   }
   const stop = useCallback(() => {
     const c = active.current;
     gesture.current = null;
     setHeld(false);
+    setLocked(false);
+    setArmed(false);
     if (!c) {
       generation.current++;
       setState((stage) => (stage === "asking" ? "idle" : stage));
@@ -127,6 +134,8 @@ export function VoiceRecorder({
     const epoch = ++generation.current;
     setError("");
     setElapsed(0);
+    setArmed(false);
+    setLocked(false);
     setBars([]);
     setState("asking");
     let stream: MediaStream | undefined;
@@ -226,7 +235,8 @@ export function VoiceRecorder({
       c.pausedAt = undefined;
       setState("recording");
     }
-    for (const track of c.recorder.stream.getAudioTracks()) track.enabled = c.pausedAt === undefined;
+    for (const track of c.recorder.stream.getAudioTracks())
+      track.enabled = c.pausedAt === undefined;
   }
 
   async function submit() {
@@ -234,14 +244,19 @@ export function VoiceRecorder({
     window.dispatchEvent(new Event("lh:voice-start"));
     setState("sending");
     setError("");
-    if (await send(draft.file, draft.voice)) discard();
+    if (await send(draft.file, draft.voice).catch(() => false)) discard();
     else {
       setState("preview");
       setError("chat.voiceRetry");
     }
   }
   return (
-    <div className={"voice-recorder " + state} data-testid="voice-recorder">
+    <div
+      className={"voice-recorder " + state}
+      data-testid="voice-recorder"
+      data-cancel={armed || undefined}
+      data-locked={locked || undefined}
+    >
       {error && (
         <span className="voice-alert" role="alert">
           {t(error)}
@@ -260,7 +275,7 @@ export function VoiceRecorder({
             <Icon name="trash" />
           </button>
           {draft && url ? (
-            <VoicePlayer src={url} voice={draft.voice} />
+            <VoicePlayer disabled={disabled || state === "sending"} src={url} voice={draft.voice} />
           ) : (
             <div className="voice-live">
               <span className="voice-dot" />
@@ -270,15 +285,23 @@ export function VoiceRecorder({
               ) : state === "asking" || state === "closing" ? (
                 <span>{t("common.loading")}</span>
               ) : held ? (
-                <small>{t("chat.slideCancel")}</small>
+                <small role="status">{t(armed ? "chat.releaseCancel" : "chat.slideCancel")}</small>
               ) : (
-                <Waveform bars={bars} />
+                <>
+                  {locked && (
+                    <small className="voice-locked" role="status">
+                      <Icon name="lock" />
+                      {t("chat.voiceLocked")}
+                    </small>
+                  )}
+                  <Waveform bars={bars} />
+                </>
               )}
             </div>
           )}
         </>
       )}
-      {held && state === "recording" && (
+      {held && !armed && state === "recording" && (
         <span className="voice-lock" aria-hidden>
           <Icon name="up" />
           <Icon name="lock" />
@@ -319,28 +342,52 @@ export function VoiceRecorder({
             if (!e.isPrimary || e.button !== 0) return;
             startedByPointer.current = state === "idle";
             if (state !== "idle") return;
+            if (disabled) return;
             e.currentTarget.setPointerCapture(e.pointerId);
-            gesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY, start: performance.now() };
+            gesture.current = {
+              id: e.pointerId,
+              x: e.clientX,
+              y: e.clientY,
+              start: performance.now(),
+            };
             setHeld(true);
             void begin();
           }}
           onPointerMove={(e) => {
             const g = gesture.current;
             if (!g || g.id !== e.pointerId) return;
-            if (g.x - e.clientX > 72) discard();
-            else if (g.y - e.clientY > 64) {
+            const intent = voiceDrag(e.clientX - g.x, e.clientY - g.y);
+            setArmed(intent === "cancel");
+            if (intent === "lock") {
+              setLocked(true);
               gesture.current = null;
               setHeld(false);
             }
           }}
-          onPointerCancel={() => {
-            if (gesture.current) discard();
+          onLostPointerCapture={(e) => {
+            if (gesture.current?.id === e.pointerId) discard();
+          }}
+          onPointerCancel={(e) => {
+            if (gesture.current?.id === e.pointerId) discard();
           }}
           onPointerUp={(e) => {
             if (e.button !== 0 || !e.isPrimary) return;
             const g = gesture.current;
             gesture.current = null;
             setHeld(false);
+            setArmed(false);
+            if (g) {
+              const intent = voiceDrag(e.clientX - g.x, e.clientY - g.y);
+              if (intent === "cancel") {
+                discard();
+                setError("chat.voiceDiscarded");
+                return;
+              }
+              if (intent === "lock") {
+                setLocked(true);
+                return;
+              }
+            }
             // Finish on pointerup. A preceding swipe or permission prompt can
             // suppress the synthetic click on mobile browsers.
             if (!startedByPointer.current || (g && performance.now() - g.start > 500)) stop();

@@ -7,6 +7,7 @@ test("CALL_SIGNAL_TYPES includes core SDP/ICE and screen-share variants", () => 
     "offer",
     "answer",
     "ice",
+    "ice-restart",
     "hangup",
     "screen",
     "screen-offer",

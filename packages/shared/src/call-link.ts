@@ -40,9 +40,19 @@ export class CallLink {
     if (this.pending.length < 96) this.pending.push(data);
   }
 
+  get ready() {
+    return this.online && this.socket?.readyState === WebSocket.OPEN;
+  }
+
   // Probe on foreground wake as well as periodically. A half-open TCP socket
   // can remain OPEN long after a mobile network handover.
   probe = () => {
+    if (this.stopped) return;
+    if (!this.socket && this.retry) {
+      clearTimeout(this.retry);
+      this.connect();
+      return;
+    }
     if (!this.online || !this.socket || this.watchdog) return;
     this.watchdog = setTimeout(() => this.lost(), 5500);
     try {
@@ -53,7 +63,8 @@ export class CallLink {
   };
 
   private connect() {
-    if (this.stopped) return;
+    if (this.stopped || this.socket) return;
+    this.retry = undefined;
     this.watchdog = setTimeout(() => this.lost(), 6000);
     try {
       const suffix = this.joined ? (this.url.includes("?") ? "&" : "?") + "resume=1" : "";
@@ -74,6 +85,9 @@ export class CallLink {
         } catch {
           return;
         }
+        // A notification before the join acknowledgement is not a usable
+        // connection. Keep the handshake deadline running.
+        if (!this.online && type !== "joined" && type !== "hangup") return;
         clearTimeout(this.watchdog);
         this.watchdog = undefined;
         if (type === "pong") return;
@@ -154,7 +168,10 @@ export function iceRecovery(restart: () => Promise<void>) {
   // A blocked TURN path can finish gathering with no candidates. Some engines
   // stay in "new" forever, without emitting a disconnected or failed event.
   function watchInitial() {
-    if (!recovering) timer = setTimeout(() => schedule("stalled"), 6000);
+    if (!recovering) {
+      clearTimeout(timer);
+      timer = setTimeout(() => schedule("stalled"), 6000);
+    }
   }
   function schedule(reason: string) {
     if (reason === "connected") return stop();

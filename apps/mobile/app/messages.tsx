@@ -5,7 +5,7 @@ import InCallManager from "react-native-incall-manager";
 import { toggleCallPush } from "../src/call-alerts";
 import { GroupMembers } from "../src/GroupMembers";
 import { CallLink, type GroupInfo } from "@logoshome/shared";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
   Alert,
@@ -25,7 +25,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useChatDraft } from "../src/use-chat-draft";
 import { PlayVoice, RecordVoice } from "../src/VoiceMessage";
 import { useVisibleReceipt } from "../src/use-visible-receipt";
-import { unreadMessages, chatMatches, messageReceiptState, t, parseChatPayload, formatCallDuration } from "@logoshome/shared";
+import { VoiceQueue, unreadMessages, chatMatches, messageReceiptState, t, parseChatPayload, formatCallDuration } from "@logoshome/shared";
 import { api, getApiBase, getToken, hydrateToken } from "../src/api";
 import { startCallSession, type CallSession } from "../src/call-session";
 import { ensureBase64Globals } from "../src/crypto-polyfill";
@@ -201,6 +201,7 @@ export default function MessagesScreen() {
   }
 
   const selected = conversations.find((c) => c.id === selectedId) ?? null;
+  const voiceQueue = useMemo(() => new VoiceQueue(), [selectedId, selected?.membership.id]);
   const channelRevision = useRef(selected?.channelRevision);
   channelRevision.current = selected?.channelRevision;
   const groupRevision = useRef(selected?.group?.revision);
@@ -832,7 +833,8 @@ export default function MessagesScreen() {
           }
           if (m === "signal-reconnecting" || m === "pc:failed" || m === "pc:disconnected")
             setRecovering(true);
-          if (m === "signal-restored" && callRef.current?.pc.connectionState === "connected")
+          if (m === "signal-restored" && callRef.current?.pc.connectionState === "connected" &&
+            !["failed", "disconnected"].includes(callRef.current.pc.iceConnectionState))
             setRecovering(false);
           if (m === "peer-hangup" || m === "signal-closed") hangup();
         },
@@ -1370,9 +1372,12 @@ export default function MessagesScreen() {
           </>}
           {busy && <ActivityIndicator color="#0f6b5c" />}
           {messages.length === 0 && <Text style={styles.muted}>{t(locale, isChannel ? "channel.noPosts" : "chat.noMessages")}</Text>}
-          {messages.map((m) => {
+          {messages.map((m, index) => {
             if(m.recalledAt)return <Text key={m.id} style={styles.muted}>{t(locale,"msg.recalled")}</Text>;
             const payload = parseChatPayload(plaintexts[m.id]);
+            const next = messages[index + 1];
+            const nextPayload = next && !next.recalledAt && payload?.kind === "media" && payload.voice
+              ? parseChatPayload(plaintexts[next.id]) : null;
             const unlocked = !m.id.startsWith("temp_") && !!payload && payload.kind!=="call" && plaintexts[m.id]!=="[ciphertext]";
             const mine = Boolean(
               (selfUserId && m.senderUserId && m.senderUserId === selfUserId) ||
@@ -1392,6 +1397,8 @@ export default function MessagesScreen() {
                   <PlayVoice
                     locale={locale}
                     media={payload}
+                    slot={{ queue: voiceQueue, id: m.id,
+                      next: nextPayload?.kind === "media" && nextPayload.voice ? next?.id : undefined }}
                     conversationId={selectedId}
                     disabled={callPhase !== "idle"}
                   />
@@ -1470,15 +1477,13 @@ export default function MessagesScreen() {
               </Pressable>
             </View>
           </View>}
-          {callPhase === "idle" && (
-            <RecordVoice
-              key={selectedId}
-              locale={locale}
-              conversationId={selectedId}
-              send={send}
-              disabled={busy}
-            />
-          )}
+          <RecordVoice
+            key={selected.membership.id}
+            locale={locale}
+            conversationId={selectedId}
+            send={send}
+            disabled={busy || callPhase !== "idle"}
+          />
           <TextInput
             style={[styles.input, { height: Math.max(40, Math.min(composerHeight, 140)) }]}
             value={draft.text}

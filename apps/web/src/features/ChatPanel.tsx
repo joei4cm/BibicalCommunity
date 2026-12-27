@@ -21,7 +21,7 @@ import { Fragment, useLayoutEffect, useCallback, useEffect, useMemo, useRef, use
 import { useLocation, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { decryptSessionPayload, deriveSessionKey, encryptSessionPayload } from "@logoshome/crypto";
-import { chatMatches, unreadMessages, isCoworkerAssemblyConversationTitle, messageReceiptState } from "@logoshome/shared";
+import { VoiceQueue, chatMatches, unreadMessages, isCoworkerAssemblyConversationTitle, messageReceiptState } from "@logoshome/shared";
 import { api, apiUrl, getToken } from "../lib/api";
 import { decryptChatMessage, encryptChatMessage, ensureRatchet } from "../lib/secure-chat";
 import { decodeStoredChatMessage } from "../lib/chat-decode";
@@ -1782,6 +1782,7 @@ export function ChatPanel({
   }
 
   const favoriteIds = useMemo(() => new Set(favorites.map((f) => f.messageId)), [favorites]);
+  const voiceQueue = useMemo(() => new VoiceQueue(), [selectedId, selected?.membership.id]);
   const renderedMessages = useMemo(
     () => mergeCallRecords(messages.map((message) => ({
       message,
@@ -1966,6 +1967,7 @@ export function ChatPanel({
     return renderedMessages.map(({ message: m, payload }, idx) => {
       const loading = plaintexts[m.id] == null;
       const prior = renderedMessages[idx - 1];
+      const next = renderedMessages[idx + 1];
       const previous = prior?.message;
       const showDate =
         !previous ||
@@ -2093,6 +2095,11 @@ export function ChatPanel({
                 <ChatAttachment
                   conversationId={selected.id}
                   payload={payload}
+                  disabled={callSessionActive}
+                  slot={payload.voice ? {
+                    queue: voiceQueue, id: m.id,
+                    next: next?.payload?.kind === "media" && next.payload.voice ? next.message.id : undefined,
+                  } : undefined}
                   onResize={() => scrollMessagesToBottom()}
                 />
                 {payload.text ? (
@@ -2184,7 +2191,7 @@ export function ChatPanel({
       );
     });
   }, [
-    renderedMessages,
+    renderedMessages, voiceQueue,
     picked, muted,
     readOnly,
     channel,
@@ -2755,7 +2762,7 @@ export function ChatPanel({
                 }}
               />
               {!draft.trim() ? (
-                <VoiceRecorder
+                <VoiceRecorder key={selected.membership.id}
                   disabled={busy || dmPeerBlocked || callSessionActive}
                   send={sendAttachment}
                 />
