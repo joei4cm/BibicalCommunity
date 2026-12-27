@@ -146,11 +146,12 @@ chatRoutes.get("/conversations", async (c) => {
        WHERE IFNULL(cm.archived, 0) = 0
          AND IFNULL(m.tombstoned, 0) = 0
          AND m.content_type = 'msg'
+         AND m.recalled_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > ?)
          AND m.created_at > IFNULL(cm.last_read_at, 0)
          AND (d.user_id IS NULL OR d.user_id != ?)
        GROUP BY m.conversation_id`,
     )
-      .bind(userId, userId)
+      .bind(userId, Date.now(), userId)
       .all<{ conversationId: string; n: number }>(),
     c.env.DB.prepare(
       `SELECT conversation_id AS conversationId, MAX(created_at) AS lastAt
@@ -319,12 +320,15 @@ chatRoutes.post("/conversations/:id/read", async (c) => {
       .limit(1)
   )[0];
   if (!member) return c.json({ error: "forbidden" }, 403);
-  const at = body.at ?? Date.now();
-  await db
+  // Other devices and delayed retries must never rewind the shared cursor.
+  const now = Date.now();
+  const at = Math.min(body.at ?? now, now);
+  const [updated] = await db
     .update(schema.conversationMembers)
-    .set({ lastReadAt: at })
-    .where(eq(schema.conversationMembers.id, member.id));
-  return c.json({ ok: true, lastReadAt: at });
+    .set({ lastReadAt: sql`max(coalesce(${schema.conversationMembers.lastReadAt}, 0), ${at})` })
+    .where(eq(schema.conversationMembers.id, member.id))
+    .returning({ lastReadAt: schema.conversationMembers.lastReadAt });
+  return c.json({ ok: true, lastReadAt: updated?.lastReadAt ?? at });
 });
 
 const patchConvoSchema = z.object({
@@ -677,7 +681,8 @@ chatRoutes.get("/conversations/:id/messages", async (c) => {
   // Idle polls used to write last_read_at every few seconds.
   const newest = live.reduce((max, m) => Math.max(max, m.createdAt), 0);
   let lastReadAt = member.lastReadAt ?? 0;
-  if (!before && newest > lastReadAt) {
+  // Legacy clients rely on implicit reads. Viewport-aware clients acknowledge separately.
+  if (!before && c.req.query("read") !== "manual" && newest > lastReadAt) {
     lastReadAt = newest;
     await db
       .update(schema.conversationMembers)

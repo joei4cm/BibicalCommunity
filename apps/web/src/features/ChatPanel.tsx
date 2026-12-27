@@ -6,6 +6,7 @@ import { GroupMembers } from "../components/GroupMembers";
 import { useDrafts, type Envelope } from "../lib/drafts";
 import { useOnline } from "../hooks/useOnline";
 import { rowAction, useChatGestures } from "../hooks/useChatGestures";
+import { useThreadReceipt } from "../hooks/useThreadReceipt";
 import { useThreadViewport } from "../hooks/useThreadViewport";
 import { avatarTone, callRecordLabel, chatPreview } from "../lib/chat-display";
 import { VoiceRecorder } from "../components/VoiceRecorder";
@@ -20,7 +21,7 @@ import { Fragment, useLayoutEffect, useCallback, useEffect, useMemo, useRef, use
 import { useLocation, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { decryptSessionPayload, deriveSessionKey, encryptSessionPayload } from "@logoshome/crypto";
-import { isCoworkerAssemblyConversationTitle, messageReceiptState } from "@logoshome/shared";
+import { chatMatches, unreadMessages, isCoworkerAssemblyConversationTitle, messageReceiptState } from "@logoshome/shared";
 import { api, apiUrl, getToken } from "../lib/api";
 import { decryptChatMessage, encryptChatMessage, ensureRatchet } from "../lib/secure-chat";
 import { decodeStoredChatMessage } from "../lib/chat-decode";
@@ -201,7 +202,7 @@ export function ChatPanel({
       setFlash("chat.pinError");
     }
   }
-  const [listTab, setListTab] = useState<"all" | "unread" | "dm" | "group" | "channel" | "archived">("all");
+  const [listTab, setListTab] = useState<"all" | "unread" | "drafts" | "dm" | "group" | "channel" | "archived">("all");
   const [sheet, setSheet] = useState<"none" | "discover" | "compose">("none");
   const [searched, setSearched] = useState(false);
   const [discoverQ, setDiscoverQ] = useState("");
@@ -231,7 +232,7 @@ export function ChatPanel({
   const [history, setHistory] = useState<"end" | "available" | "loading" | "failed">("end");
   const fetchOlder = useRef<() => void>(() => {});
   const anchor = useRef<{ height: number; top: number } | null>(null);
-  const [newCount, setNewCount] = useState(0);
+  const openAtUnread = useRef(false);
   const [unreadStart, setUnreadStart] = useState<string | null>(null);
   const loadedThreadRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -241,6 +242,7 @@ export function ChatPanel({
   const stickToBottomRef = useRef(true);
   const readingPositions = useRef(new Map<string, number>());
   const restoreDistance = useRef<number | undefined>(undefined);
+  const resumingHistory = useRef(false);
   const cacheIds = useRef<string[]>([]);
   const fetchedThread = useRef<string | null>(null);
   const selfDeviceId = useMemo(() => localStorage.getItem("lh.deviceId"), []);
@@ -251,7 +253,8 @@ export function ChatPanel({
     if (!force && !stickToBottomRef.current) return;
     stickToBottomRef.current = true;
     setAwayFromBottom(false);
-    setNewCount(0);
+    openAtUnread.current = false;
+    if (force) setReturnTo(null);
     el.scrollTop = el.scrollHeight;
   }
 
@@ -260,12 +263,12 @@ export function ChatPanel({
     if (!el) return;
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (el.scrollTop < 55 && dist > 120 && history === "available") fetchOlder.current();
-    const near = dist < 96;
+    const near = dist <= 8;
     if (selectedId) {
       if (near) readingPositions.current.delete(selectedId);
       else readingPositions.current.set(selectedId, dist);
     }
-    if (near && !stickToBottomRef.current) setNewCount(0);
+
     if (near !== stickToBottomRef.current) setAwayFromBottom(!near);
     stickToBottomRef.current = near;
   }
@@ -301,6 +304,8 @@ export function ChatPanel({
   const waiting = manager ? (board?.requests?.length ?? 0) : 0;
   const pin = board?.pin;
   const [seek, setSeek] = useState("");
+  const quotePages = useRef(0);
+  const [returnTo, setReturnTo] = useState<{ id: string; offset: number } | null>(null);
   const [membersOpen, setMembersOpen] = useState(false);
   const [clock, setClock] = useState(Date.now);
   const mutedUntil = selected?.group?.members.find(m => m.userId === selfUserId)?.mutedUntil ?? 0;
@@ -438,16 +443,21 @@ export function ChatPanel({
     () => activeConversations.filter((c) => (c.unreadCount ?? 0) > 0),
     [activeConversations],
   );
+  const draftRows = useMemo(() => activeConversations.filter(c => {
+    const entry = drafts.entries[c.id];
+    return entry?.text.trim() || entry?.replyId || entry?.envelope;
+  }), [activeConversations, drafts.entries]);
   const filteredActive = useMemo(() => {
     if (listTab === "archived") return [];
     if (listTab === "all") return activeConversations;
     if (listTab === "unread") return unreadRows;
+    if (listTab === "drafts") return draftRows;
     if (listTab === "group") {
       // Seminars are calendar items now; legacy seminar chats still appear under groups.
       return activeConversations.filter((c) => c.kind === "group" || c.kind === "seminar");
     }
     return activeConversations.filter((c) => c.kind === listTab);
-  }, [activeConversations, listTab, unreadRows]);
+  }, [activeConversations, listTab, unreadRows, draftRows]);
 
   const refreshConversations = useCallback(async (opts?: { quiet?: boolean; force?: boolean }) => {
     if (!getToken()) {
@@ -616,14 +626,14 @@ export function ChatPanel({
 
   const loadMessages = useCallback(
     async (conversationId: string, mode: "full" | "incremental" | "older", signal: AbortSignal) => {
-      const hadUnread =
-        (conversationsRef.current.find((c) => c.id === conversationId)?.unreadCount ?? 0) > 0;
+      const thread = conversationsRef.current.find(c => c.id === conversationId);
       const initialRows = messageRowsRef.current;
       const older = mode === "older";
       const cursor = older ? oldestRef.current : mode === "incremental" ? cursorRef.current : null;
       const initial = loadedThreadRef.current !== conversationId;
       const direction = older ? "before" : "after";
-      const qs = new URLSearchParams({ limit: cursor && !older ? "100" : "50" });
+      const pageSize = initial ? Math.min(200, Math.max(50, (thread?.unreadCount ?? 0) + 10)) : 50;
+      const qs = new URLSearchParams({ read: "manual", limit: cursor && !older ? "100" : String(pageSize) });
       if (!older && changeRef.current != null) qs.set("sinceChange", String(changeRef.current));
       if (cursor) {
         qs.set(direction, String(cursor.createdAt));
@@ -667,14 +677,7 @@ export function ChatPanel({
         oldestRef.current = res.messages[0] ?? null;
         setHistory(res.hasMore && oldestRef.current ? "available" : "end");
       }
-      if (initial && hadUnread) {
-        const row = conversationsRef.current.find((c) => c.id === conversationId);
-        const first = res.messages.find(
-          (m) =>
-            m.createdAt > (row?.membership.lastReadAt ?? 0) && m.senderUserId !== selfUserIdRef.current,
-        );
-        if (first) setUnreadStart(first.id);
-      }
+      const readAt = Math.max(thread?.membership.lastReadAt ?? 0, res.lastReadAt ?? 0);
       const after = !older && cursor != null;
       const incoming = res.messages.filter((m) => m.expiresAt == null || m.expiresAt > now);
       const durableKnown = initialRows.filter((m) => !m.id.startsWith("temp_"));
@@ -684,11 +687,13 @@ export function ChatPanel({
       for (const row of incoming) updates.delete(row.id);
       if (!older) changeRef.current = res.messageRevision;
       const fresh = after ? incoming.filter((m) => !knownIds.has(m.id)) : incoming;
-      if (!initial && !older && !stickToBottomRef.current) {
-        const count = fresh.filter(
-          (m) => m.senderUserId !== selfUserIdRef.current && !knownIds.has(m.id),
-        ).length;
-        if (count) setNewCount((n) => n + count);
+      const unread = unreadMessages(fresh, selfUserIdRef.current, readAt, now);
+      if (initial && unread.length) {
+        openAtUnread.current = !resumingHistory.current;
+        setUnreadStart(unread[0]!.id);
+      } else if (!older && !stickToBottomRef.current && unread.length) {
+        const first = unreadMessages(initialRows, selfUserIdRef.current, readAt, now)[0] ?? unread[0]!;
+        setUnreadStart(first.id);
       }
       const unchanged = after
         ? !incoming.length
@@ -706,7 +711,7 @@ export function ChatPanel({
           );
       if (
         !updates.size && unchanged &&
-        !hadUnread &&
+        !initial && readAt === (thread?.membership.lastReadAt ?? 0) &&
         !durableKnown.some((m) => m.expiresAt != null && m.expiresAt <= now)
       ) {
         if (res.peerLastReadAt !== undefined) {
@@ -751,18 +756,21 @@ export function ChatPanel({
           }
           return live;
         });
-        // GET messages marks the thread read when something new arrived.
+        // Keep unread badges until the server confirms the visible cursor.
         setConversations((prev) => {
           const next = prev.map((c) =>
             c.id === conversationId
               ? {
                   ...c,
-                  unreadCount: 0,
+                  unreadCount: c.membership.archived ? 0 : Math.max(
+                    unreadMessages(live, me, Math.max(readAt, c.membership.lastReadAt ?? 0), now).length,
+                    res.hasMore && !after && readAt === (c.membership.lastReadAt ?? 0) ? c.unreadCount ?? 0 : 0,
+                  ),
                   peerLastReadAt:
                     res.peerLastReadAt !== undefined ? res.peerLastReadAt : c.peerLastReadAt,
                   membership: {
                     ...c.membership,
-                    lastReadAt: res.lastReadAt ?? c.membership.lastReadAt,
+                    lastReadAt: Math.max(readAt, c.membership.lastReadAt ?? 0),
                   },
                   lastMessageAt: live[live.length - 1]?.createdAt ?? c.lastMessageAt,
                 }
@@ -771,7 +779,7 @@ export function ChatPanel({
           conversationsRef.current = next;
           return next;
         });
-        if (hadUnread || (after && fresh.some((m) => m.senderUserId !== me))) onBadgesRef.current?.();
+        if (after && unread.length) onBadgesRef.current?.();
       }
       const convo = conversationsRef.current.find((c) => c.id === conversationId);
       const peer = (convo?.peerUserIds ?? []).find(Boolean) ?? null;
@@ -851,7 +859,10 @@ export function ChatPanel({
         }
         oldestRef.current = res.messages[0] ?? null;
         setHistory(res.hasMore && oldestRef.current ? "available" : "end");
-        setMessages(mergePage());
+        const merged = mergePage();
+        const firstUnread = unreadMessages(merged, me, readAt, now)[0];
+        if (firstUnread) setUnreadStart(firstUnread.id);
+        setMessages(merged);
         setPlaintexts((prev) => ({ ...prev, ...decoded }));
         return;
       }
@@ -984,6 +995,7 @@ export function ChatPanel({
     selectedIdRef.current = selectedId;
     setBoardTab(null);
     setSeek("");
+    setReturnTo(null);
     setMembersOpen(false);
     cursorRef.current = null;
     changeRef.current = undefined;
@@ -991,7 +1003,7 @@ export function ChatPanel({
     anchor.current = null;
     setHistory("end");
     setUnreadStart(null);
-    setNewCount(0);
+    openAtUnread.current = false;
     setSearchOpen(false);
     setTask(null);
     setTeamOpen(false);
@@ -1007,6 +1019,7 @@ export function ChatPanel({
     setMessages([]);
     setPlaintexts({});
     restoreDistance.current = selectedId ? readingPositions.current.get(selectedId) : undefined;
+    resumingHistory.current = restoreDistance.current !== undefined;
     fetchedThread.current = null;
     cacheIds.current = [];
     setAwayFromBottom(false);
@@ -1056,6 +1069,17 @@ export function ChatPanel({
   useLayoutEffect(() => {
     const el = messagesRef.current;
     if (!el || !messages.length || messages !== messageRowsRef.current) return;
+    if (openAtUnread.current && unreadStart) {
+      const marker = el.querySelector<HTMLElement>(".im-unread");
+      if (marker) {
+        // Heights above the divider change as ciphertext is replaced by text.
+        el.scrollTop += marker.getBoundingClientRect().top - el.getBoundingClientRect().top - 12;
+        if (loadedThreadRef.current === selectedId) openAtUnread.current = false;
+        stickToBottomRef.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 8;
+        setAwayFromBottom(!stickToBottomRef.current);
+        return;
+      }
+    }
     const distance = restoreDistance.current;
     if (distance !== undefined && el.scrollHeight > el.clientHeight) {
       restoreDistance.current = undefined;
@@ -1063,7 +1087,7 @@ export function ChatPanel({
       stickToBottomRef.current = false;
       setAwayFromBottom(true);
     } else scrollMessagesToBottom();
-  }, [messages, plaintexts]);
+  }, [messages, plaintexts, unreadStart, selectedId]);
 
   // Expiration must not depend on network availability or polling frequency.
   useEffect(() => {
@@ -1084,6 +1108,30 @@ export function ChatPanel({
     return () => window.clearTimeout(timer);
   }, [messages]);
   const [syncState, setSyncState] = useState<"loading" | "ready" | "offline">("loading");
+  const pendingReads = useMemo(() => unreadMessages(messages, selfUserId,
+    selected?.membership.lastReadAt ?? 0, Date.now()), [messages, selfUserId, selected?.membership.lastReadAt]);
+  const latestUnread = pendingReads.at(-1);
+  const newCount = Math.max(pendingReads.length, selected?.unreadCount ?? 0);
+  const partial = newCount > pendingReads.length && history !== "end";
+  const confirmRead = useCallback((id: string, at: number) => {
+    if (id !== selectedIdRef.current) return;
+    const remaining = unreadMessages(messageRowsRef.current, selfUserIdRef.current, at, Date.now()).length;
+    setConversations(prev => {
+      const next = prev.map(c => c.id !== id || (c.membership.lastReadAt ?? 0) > at ? c : {
+        ...c, unreadCount: remaining, membership: { ...c.membership, lastReadAt: at },
+      });
+      conversationsRef.current = next;
+      return next;
+    });
+    onBadgesRef.current?.();
+    void refreshConversations({quiet:true, force:true});
+  }, [refreshConversations]);
+  useThreadReceipt(selected?.id,
+    online && !awayFromBottom && syncState === "ready" && !callSessionActive &&
+    !task && !membersOpen && !boardTab && !teamOpen && !searchOpen && !actions &&
+    latestUnread && plaintexts[latestUnread.id] != null && plaintexts[latestUnread.id] !== "[ciphertext]"
+      ? latestUnread.createdAt : undefined,
+    messagesRef, confirmRead);
   // Only one thread request at a time. Back off on failure, resume on reconnect.
   useEffect(() => {
     if (!selectedId) return;
@@ -1779,29 +1827,53 @@ export function ChatPanel({
   const jump = useCallback((id: string) => {
     const target = document.getElementById("bubble-" + id);
     if (!target) return;
-    target.scrollIntoView({ block: "center" });
+    const el = messagesRef.current;
+    if (!el || !el.contains(target)) return;
+    const rect = target.getBoundingClientRect();
+    el.scrollTop += rect.top - el.getBoundingClientRect().top - Math.max(10, (el.clientHeight - rect.height) / 2);
     target.animate(
       [{ boxShadow: "0 0 0 3px var(--lh-accent)" }, { boxShadow: "0 0 0 3px transparent" }],
       { duration: 1600 },
     );
   }, []);
+  function locate(id: string, origin?: string) {
+    const el = messagesRef.current;
+    if (el && !seek && el.scrollHeight > el.clientHeight) {
+      const top = el.getBoundingClientRect().top;
+      const source = origin ? document.getElementById("bubble-" + origin) :
+        Array.from(el.querySelectorAll<HTMLElement>(".chat-bubble")).find(b => b.getBoundingClientRect().bottom > top);
+      if (source) setReturnTo({ id: source.id, offset: source.getBoundingClientRect().top - top });
+    }
+    quotePages.current = 0;
+    if (seek === id) setReturnTo(null);
+    setSeek(seek === id ? "" : id);
+  }
   useEffect(() => {
     if (!seek) return;
-    if (pin?.id !== seek) {
-      setSeek("");
-      return;
-    }
     if (document.getElementById("bubble-" + seek)) {
       jump(seek);
       setSeek("");
       return;
     }
-    if (history === "available") fetchOlder.current();
-    else if (history !== "loading") {
+    if ((history === "loading" && online) || syncState === "loading") return;
+    // Remote quotes can reference arbitrary IDs. Bound the work per user gesture.
+    if (online && history === "available" && (pin?.id === seek || quotePages.current < 5)) {
+      quotePages.current++;
+      fetchOlder.current();
+    } else {
       setSeek("");
+      setReturnTo(null);
       setFlash("chat.replyMissing");
     }
-  }, [seek, pin?.id, history, messages, jump]);
+  }, [seek, pin?.id, history, messages, jump, online, syncState]);
+  function returnToSource() {
+    const el = messagesRef.current;
+    const source = returnTo && document.getElementById(returnTo.id);
+    if (el && source) {
+      el.scrollTop += source.getBoundingClientRect().top - el.getBoundingClientRect().top - returnTo.offset;
+    } else setFlash("chat.replyMissing");
+    setReturnTo(null);
+  }
   async function changePin(messageId: string | null) {
     if (!board || !manager || !selectedId) return;
     const prompt = messageId
@@ -1823,9 +1895,15 @@ export function ChatPanel({
     drafts.edit(selectedId, { replyId: id });
     requestAnimationFrame(() => composerRef.current?.focus());
   }
-  function quote(id: string) {
+  function quote(id: string, origin?: string) {
     const row = byId.get(id);
     if (!row || (row.message.expiresAt && row.message.expiresAt <= Date.now())) {
+      if (!row && history !== "end" && online && !messages.some(m => m.id === id)) {
+        return <button type="button" className="im-quote" data-testid="quote-locate"
+          onClick={() => locate(id, origin)}>
+          <strong>{t(seek === id ? "common.loading" : "chat.original")}</strong>
+        </button>;
+      }
       return <span className="im-quote">{t("chat.replyMissing")}</span>;
     }
     const author =
@@ -1833,7 +1911,7 @@ export function ChatPanel({
         ? t("chat.me")
         : peerLabels[row.message.senderUserId ?? ""] || (selected && convoLabel(selected));
     return (
-      <button type="button" className="im-quote" onClick={() => jump(id)}>
+      <button type="button" className="im-quote" onClick={() => locate(id, origin)}>
         <strong>{author}</strong>
         <span>{row.text.slice(0, 160)}</span>
       </button>
@@ -1910,7 +1988,9 @@ export function ChatPanel({
               })}
             </time>
           )}
-          {m.id === unreadStart && <span className="im-unread">{t("chat.unreadLine")}</span>}
+          {m.id === unreadStart && <span className="im-unread" data-testid="chat-unread-line">
+            {t(partial ? "chat.moreUnread" : "chat.unreadLine")}
+          </span>}
         </>
       );
       if (m.recalledAt) return <Fragment key={m.id}>{separator}
@@ -2001,7 +2081,7 @@ export function ChatPanel({
                 <Icon name="reply" />
               </span>
             )}
-            {payload && payload.kind !== "call" && payload.replyTo && quote(payload.replyTo)}
+            {payload && payload.kind !== "call" && payload.replyTo && quote(payload.replyTo, m.id)}
             {!grouped && !mine && !channel && selected.kind !== "dm" && m.senderUserId && (
               <strong className="im-author">
                 {peerLabels[m.senderUserId] ?? m.senderUserId.slice(0, 10)}
@@ -2117,12 +2197,19 @@ export function ChatPanel({
     i18n.language,
     t,
     byId,
-    unreadStart,
+    seek, history, online,
+    unreadStart, partial,
     peerLabels,
     selfUserId,
     selfDeviceId,
     favoriteIds,
   ]);
+
+  function previewFor(c: Conversation) {
+    const latest = previews[c.id];
+    return latest && latest.at > (c.membership.joinedAt ?? 0) && latest.at >= (c.lastMessageAt ?? 0)
+      ? latest.text : null;
+  }
 
   const visibleConversations = useMemo(() => {
     const q = listQuery.trim().toLowerCase();
@@ -2133,11 +2220,10 @@ export function ChatPanel({
         (b.lastMessageAt ?? b.createdAt) - (a.lastMessageAt ?? a.createdAt),
     );
     if (!q) return sorted;
-    return sorted.filter((c) => {
-      const label = convoLabel(c).toLowerCase();
-      return label.includes(q) || c.peers?.some((p) => p.uid?.toLowerCase().includes(q));
-    });
-  }, [archivedConversations, filteredActive, listQuery, listTab, peerLabels, pins, t]);
+    return sorted.filter(c => chatMatches(q, [
+      convoLabel(c), drafts.entries[c.id]?.text, previewFor(c), ...(c.peers ?? []).map(p => p.uid),
+    ]));
+  }, [archivedConversations, filteredActive, listQuery, listTab, peerLabels, pins, t, drafts.entries, previews]);
 
   const matches = useMemo(() => {
     const q = composeFilter.trim().toLowerCase();
@@ -2387,12 +2473,12 @@ export function ChatPanel({
                   <button
                     type="button"
                     data-testid="pin-banner"
-                    onClick={() => setSeek(seek ? "" : pin.id)}
+                    onClick={() => locate(pin.id)}
                   >
                     <Icon name="pin" />
                     <b>{t("board.pinned")}</b>
                     <span>
-                      {seek ? t("common.loading") : byId.get(pin.id)?.text || t("board.locate")}
+                      {seek === pin.id ? t("common.loading") : byId.get(pin.id)?.text || t("board.locate")}
                     </span>
                   </button>
                   {manager && (
@@ -2568,14 +2654,21 @@ export function ChatPanel({
                 </button>
               </div>
             )}
+            {returnTo && !seek && (
+              <button type="button" className="jump-return" data-testid="quote-return"
+                onClick={returnToSource} aria-label={t("chat.return")} title={t("chat.return")}>
+                <Icon name="reply" />
+              </button>
+            )}
             {awayFromBottom && (
               <button
                 type="button"
                 className="jump-latest"
+                title={t("chat.latest")}
                 onClick={() => scrollMessagesToBottom(true)}
               >
                 <Icon name="down" />
-                {t("chat.latest")} {newCount > 0 && <b>{newCount > 99 ? "99+" : newCount}</b>}
+                <span>{t("chat.latest")}</span> {newCount > 0 && <b>{newCount > 99 ? "99+" : newCount}</b>}
               </button>
             )}
             {note === "channel_changed" ? <p className="im-banner" role="alert">{t("msg.conflict")}</p> : note === "group_changed" ? <p className="im-banner" role="alert">{t("group.changed")}</p> :
@@ -2732,12 +2825,13 @@ export function ChatPanel({
                     [
                       ["all", "chat.all"],
                       ["unread", "comms.unread"],
+                      ["drafts", "chat.draftLabel"],
                       ["dm", "chat.dm"],
                       ["group", "chat.group"],
                       ["channel", "chat.channel"],
                       ["archived", "chat.tabArchived"],
                     ] as const
-                  ).map(([id, key]) => (
+                  ).filter(([id]) => id !== "drafts" || draftRows.length || listTab === id).map(([id, key]) => (
                     <button
                       key={id}
                       type="button"
@@ -2751,6 +2845,7 @@ export function ChatPanel({
                       }}
                     >
                       {t(key)}
+                      {id === "drafts" && draftRows.length > 0 && <b> {draftRows.length}</b>}
                       {id === "unread" && unreadRows.length > 0 && <b> {unreadRows.length}</b>}
                     </button>
                   ))}
@@ -2807,7 +2902,7 @@ export function ChatPanel({
                       <strong>
                         {listQuery.trim()
                           ? t("chat.noMatch")
-                          : listTab === "unread"
+                          : listTab === "drafts" ? t("chat.noDrafts") : listTab === "unread"
                             ? t("chat.noUnread")
                             : listTab === "archived"
                               ? t("chat.archivedEmpty")
@@ -2821,7 +2916,7 @@ export function ChatPanel({
                         >
                           {t("chat.clearSearch")}
                         </button>
-                      ) : listTab === "unread" ? (
+                      ) : listTab === "unread" || listTab === "drafts" ? (
                         <button
                           className="im-note-action"
                           type="button"
@@ -2851,9 +2946,8 @@ export function ChatPanel({
                   {visibleConversations.map((c) => {
                     const label = convoLabel(c);
                     const unread = c.unreadCount ?? 0;
-                    const draftText = drafts.entries[c.id]?.text.trim();
-                    const latest = (previews[c.id]?.at ?? 0) > (c.membership.joinedAt ?? 0) ? previews[c.id] : undefined;
-                    const preview = latest && latest.at >= (c.lastMessageAt ?? 0) ? latest.text : null;
+                    const draftText = drafts.entries[c.id]?.text.trim() || (drafts.entries[c.id]?.replyId ? t("chat.reply") : "");
+                    const preview = previewFor(c);
                     const expanded = openRow === c.id;
                     const pinned = pins.includes(c.id);
                     return (
@@ -2889,7 +2983,7 @@ export function ChatPanel({
                               {c.group?.pendingCount ? <b className="gb-count">{t("board.requests")} · {c.group.pendingCount} </b>:null}
                               {draftText ? (
                                 <>
-                                  <b className="draft-label">{t("chat.draftLabel")} · </b>
+                                  <b className="draft-label">{t(drafts.entries[c.id]?.envelope ? "draft.pending" : "chat.draftLabel")} · </b>
                                   {draftText}
                                 </>
                               ) : preview ? (

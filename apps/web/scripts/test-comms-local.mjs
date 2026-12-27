@@ -6,6 +6,19 @@ import { url, id, pair } from "./local-chat-pair.mjs";
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 const errors = [];
 const signals = new Map();
+async function shot(p, name) {
+  if (process.env.READING_SHOTS)
+    await p.screenshot({ path: process.env.READING_SHOTS + "/" + name + ".png" });
+}
+async function direct(p) {
+  return p.evaluate(async () => {
+    const response = await fetch("/v1/chat/conversations", {
+      headers: { Authorization: "Bearer " + localStorage.getItem("lh.token") },
+    });
+    const { conversations } = await response.json();
+    return conversations.find((c) => c.kind === "dm");
+  });
+}
 try {
   const { a, b } = await pair(browser, errors, {
     init(p) {
@@ -96,7 +109,7 @@ try {
   });
   await b.goto(url + "/app/chat");
   await b.locator(".convo-row").filter({ hasText: "清晨" }).click();
-  await id(b, "chat-older").click();
+  await id(b, "quote-locate").click();
   await b.locator("button.im-quote").waitFor();
   await b.locator(".im-thread").getByText("早安，平安！", { exact: true }).first().waitFor();
   assert.equal(await b.locator(".chat-bubble").count(), 4);
@@ -104,6 +117,11 @@ try {
   await b.locator(".im-action-trigger").nth(2).click();
   await b.locator(".im-actions button").first().click();
   await id(b, "chat-composer").fill("我把阅读笔记也带上");
+  await shot(b, "desktop");
+  assert.ok(
+    await id(b, "chat-list-tabs").evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+    "Desktop should fit the draft tab without hiding archive",
+  );
   await b.locator(".convo-row").filter({ hasText: "晨祷伙伴" }).click();
   await id(b, "reply-draft").waitFor({ state: "hidden" });
   assert.equal(await id(b, "chat-composer").inputValue(), "");
@@ -131,6 +149,11 @@ try {
   await id(a, "chat-back-list").click();
   await a.locator(".convo-row-preview").filter({ hasText: "草稿 · 我的草稿" }).waitFor();
   assert.equal(await id(a, "chat-convo-badge").count(), 0);
+  await id(a, "chat-tab-drafts").click();
+  await id(a, "chat-search").fill("小溪 草稿");
+  assert.equal(await a.locator(".convo-row").count(), 1);
+  await shot(a, "drafts");
+  await id(a, "chat-tab-all").click();
   await id(a, "chat-search").fill("不存在的昵称");
   await a.getByText("清空搜索").click();
   await id(a, "chat-search").fill("小溪");
@@ -140,6 +163,10 @@ try {
   await box.press("Enter");
   await id(a, "chat-retry").waitFor();
   assert.match(await a.locator(".draft-pending").innerText(), /发送未确认/);
+  assert.equal(await box.inputValue(), "我的草稿");
+  await id(a, "chat-back-list").click();
+  await a.locator(".convo-row").filter({ hasText: "发送未确认" }).click();
+  await id(a, "chat-retry").waitFor();
   assert.equal(await box.inputValue(), "我的草稿");
   await a.unroute("**/messages");
   await box.press("Enter");
@@ -155,17 +182,87 @@ try {
   await log.evaluate((el) => {
     el.scrollTop = 0;
   });
-  await a.getByText("回到最新消息").waitFor();
-  await b.getByText(/平安 44/).first().waitFor();
+  await a.locator(".jump-latest").waitFor();
+  await b
+    .getByText(/平安 44/)
+    .first()
+    .waitFor();
   await id(b, "chat-composer").fill("新消息提示");
   await id(b, "chat-composer").press("Enter");
-  await a.locator(".jump-latest b", {hasText:/^1$/}).waitFor();
+  await a.locator(".jump-latest b", { hasText: /^1$/ }).waitFor();
   assert.ok(await log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight > 96));
+  await shot(a, "reading");
+  await a.waitForTimeout(600);
+  const pending = await direct(a);
+  assert.equal(pending.unreadCount, 1, "Background polling must not acknowledge unseen messages");
   await id(a, "chat-back-list").click();
+  await id(a, "chat-convo-badge").waitFor();
   await a.locator(".convo-row").filter({ hasText: "小溪" }).click();
-  await a.getByText("回到最新消息").click();
+  const ack = a.waitForResponse((r) => r.url().endsWith("/read") && r.ok());
+  let dropped = 0;
+  await a.route(
+    "**/read",
+    (r) => {
+      dropped++;
+      return r.abort();
+    },
+    { times: 1 },
+  );
+  await a.locator(".jump-latest").click();
   await a.locator(".jump-latest").waitFor({ state: "hidden" });
   assert.ok(await log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 5));
+  const { lastReadAt } = await (await ack).json();
+  assert.equal(dropped, 1);
+  assert.equal((await direct(a)).unreadCount, 0);
+  const stale = await a.evaluate(
+    async ({ id, at }) => {
+      const res = await fetch("/v1/chat/conversations/" + id + "/read", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + localStorage.getItem("lh.token"),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ at }),
+      });
+      return res.json();
+    },
+    { id: pending.id, at: lastReadAt - 10000 },
+  );
+  assert.equal(stale.lastReadAt, lastReadAt, "A delayed receipt cannot rewind a newer device");
+  await id(a, "chat-back-list").click();
+  await id(a, "chat-search").fill("新消息提示");
+  await a.locator(".convo-row").filter({ hasText: "小溪" }).waitFor();
+  await id(a, "chat-search").fill("");
+  // Opening a long unread page should land on the boundary, not the last line.
+  const sent = b.waitForResponse(
+    (r) => r.url().endsWith("/messages") && r.ok() && r.request().method() === "POST",
+  );
+  await id(b, "chat-composer").fill(
+    "下周的读经安排\n" + Array.from({ length: 36 }, (_, n) => "第 " + (n + 1) + " 天").join("\n"),
+  );
+  await id(b, "chat-composer").press("Enter");
+  await sent;
+  await a.goto(url + "/app/chat");
+  await a.locator(".convo-row").filter({ hasText: "小溪" }).click();
+  await log.getByText(/下周的读经安排/).waitFor();
+  await id(a, "chat-unread-line").waitFor();
+  await a.waitForTimeout(650);
+  const offset = await log.evaluate(
+    (el) =>
+      el.querySelector(".im-unread").getBoundingClientRect().top - el.getBoundingClientRect().top,
+  );
+  assert.ok(offset >= -1 && offset < 60, "Unread line should be in view, got " + offset);
+  assert.equal((await direct(a)).unreadCount, 1);
+  await shot(a, "unread");
+  const quote = log.locator("button.im-quote").first();
+  await quote.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  const beforeJump = await log.evaluate((el) => el.scrollTop);
+  await quote.click();
+  await id(a, "quote-return").click();
+  assert.ok(
+    Math.abs((await log.evaluate((el) => el.scrollTop)) - beforeJump) < 3,
+    "Returning from a quote must preserve the exact reading position",
+  );
   await id(a, "chat-back-list").click();
   for (const tab of ["calendar", "inbox", "contacts"]) {
     await id(a, "comms-tab-" + tab).click();

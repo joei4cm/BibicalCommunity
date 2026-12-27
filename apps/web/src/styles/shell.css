@@ -179,7 +179,7 @@
   }
   .app-main > .app-folio.chat-page:has(.im-shell) {
     max-width: none;
-    --rail: clamp(300px, 27vw, 390px);
+    --rail: clamp(314px, 30vw, 390px);
   }
   .im-sidebar .section-head .page-title {
     font-size: 1.35rem;

@@ -90,6 +90,7 @@ jobs:
           trap 'kill "$worker" "$web" || true' EXIT
           curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "http://localhost:$LOCAL_WEB_PORT/health"
           trap 'echo "::error::Failed browser check $BASH_COMMAND"' ERR
+          CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-comms-local.mjs
           CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-channels.mjs
           CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-draft-backup.mjs
       - name: Group roles, encrypted delivery and concurrent moderation

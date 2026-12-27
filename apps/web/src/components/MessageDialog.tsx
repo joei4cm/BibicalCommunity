@@ -259,7 +259,7 @@ export function TaskDialog({
             value={query}
             disabled={locked}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("chat.search")}
+            placeholder={t("chat.directorySearch")}
           />
           <div className="im-destinations">
             {list.length === 0 && <p>{t("msg.empty")}</p>}

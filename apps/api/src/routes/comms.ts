@@ -22,10 +22,11 @@ async function countChatUnread(env: Env, userId: string): Promise<number> {
      WHERE IFNULL(cm.archived, 0) = 0
        AND IFNULL(m.tombstoned, 0) = 0
        AND m.content_type = 'msg'
+       AND m.recalled_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > ?)
        AND m.created_at > IFNULL(cm.last_read_at, 0)
        AND (d.user_id IS NULL OR d.user_id != ?)`,
   )
-    .bind(userId, userId)
+    .bind(userId, Date.now(), userId)
     .first<{ n: number }>();
   return Number(row?.n ?? 0);
 }
