@@ -175,7 +175,17 @@ export function StudySheet(props: StudyProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      {organizing && <ClipPanel target={props.clipTarget} close={() => organize(false)} />}
+      {organizing && (
+        <ClipPanel
+          library={() => {
+            positions.current.library = 0;
+            changeTab("library");
+            if (body.current) body.current.scrollTop = 0;
+          }}
+          target={props.clipTarget}
+          close={() => organize(false)}
+        />
+      )}
       <div className="study-frame">
         <header
           className="study-cover"

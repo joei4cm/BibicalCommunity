@@ -1,3 +1,4 @@
+import type { ClipVault, ClipWrite } from "./clip-vault.js";
 import {
   readMarks,
   markKey,
@@ -54,7 +55,7 @@ export interface EpubStore {
     edit: (value: StudyMark | null) => StudyMark | null,
   ): Promise<StudyMark | null>;
   dump(id: string): Promise<EpubRows>;
-  restore(books: LibraryRows): Promise<void>;
+  restore(books: LibraryRows, clips?: ClipWrite): Promise<void>;
   wipe(): Promise<void>;
   list(): Promise<EpubBook[]>;
   marks(id: string): Promise<StudyMark[]>;
@@ -305,6 +306,7 @@ export class PersonalShelf {
     random: (n: number) => Uint8Array,
     selection = "",
     entries: import("./study-records.js").StudyEntry[] = [],
+    clips?: ClipVault,
   ) {
     return this.transfer("正在加密书库…", async () => {
       const { sealLibrary } = await import("./epub-backup.js");
@@ -319,12 +321,19 @@ export class PersonalShelf {
         random,
         (n) => this.set({ busy: "已压缩 " + n + " / " + books.length + " 本，正在加密…" }),
         notes,
+        await clips?.export(),
       );
     });
   }
   inspect(bytes: Uint8Array, password: string) {
     return this.transfer("正在解密并检查备份…", async () => {
       const preview = await (await import("./epub-backup.js")).openLibrary(bytes, password);
+      if (preview.clips && preview.clips.owner !== (this.journal?.owner ?? null))
+        throw new EpubError(
+          preview.clips.owner
+            ? "此备份含私人摘录，请先登录原账号。"
+            : "请使用访客身份恢复这份摘录。",
+        );
       if (preview.notes) {
         if (!this.journal) throw new EpubError("此备份包含私人笔记，请先登录原账号。");
         await this.journal.check(preview.notes.owner);
@@ -332,11 +341,15 @@ export class PersonalShelf {
       return preview;
     });
   }
-  restore(preview: import("./epub-backup.js").LibraryPreview, random: (n: number) => Uint8Array) {
+  restore(
+    preview: import("./epub-backup.js").LibraryPreview,
+    random: (n: number) => Uint8Array,
+    clips?: ClipVault,
+  ) {
     return this.transfer("正在恢复书库…", async () => {
       const copies = await (
         await import("./epub-backup.js")
-      ).restoreLibrary(this.store, preview, random, this.journal);
+      ).restoreLibrary(this.store, preview, random, this.journal, clips);
       await this.refresh();
       return copies;
     });

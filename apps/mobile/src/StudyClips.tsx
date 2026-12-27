@@ -1,21 +1,51 @@
-import { createContext, useContext, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+  useRef,
+  useState,
+} from "react";
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  TextInput,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { randomUUID } from "expo-crypto";
 import {
   appendClips,
   clipIndex,
   clipLimit,
-  prependClip,
-  toggleClip,
+  filterClips,
+  clipStatus,
   type EpubRef,
   type StudyClip,
   type StudyVault,
 } from "@logoshome/bible";
 
-export function useStudyClips() {
-  const [rows, update] = useState<StudyClip[]>([]);
-  return { rows, update };
+import { clipVault } from "./study-vault";
+import { getToken, getApiBase } from "./api";
+
+export function useStudyClips(enabled = true) {
+  const token = getToken(),
+    server = getApiBase();
+  const vault = useMemo(() => clipVault(), [token, server]);
+  const [requested, request] = useState<typeof vault>();
+  const state = useSyncExternalStore(vault.subscribe, vault.snapshot);
+  useEffect(() => {
+    if (enabled) void vault.refresh();
+  }, [vault, enabled]);
+  const retry = state.status === "locked" || state.status === "failed";
+  const blocked =
+    state.status === "locked" || state.status === "loading" || state.status === "restoring";
+  return { ...state, vault, retry, blocked, backupRequested: requested === vault, request };
 }
 export const Clips = createContext<ReturnType<typeof useStudyClips> | null>(null);
 export function ClipButton({ item, id }: { item: StudyClip; id: string }) {
@@ -28,10 +58,10 @@ export function ClipButton({ item, id }: { item: StudyClip; id: string }) {
       testID={"clip-" + id}
       accessibilityRole="button"
       accessibilityLabel={(active ? "移出摘录 " : "摘录 ") + item.source}
-      accessibilityState={{ selected: active, disabled: full }}
-      disabled={full}
+      accessibilityState={{ selected: active, disabled: full || tray.blocked }}
+      disabled={full || tray.blocked}
       style={[s.action, active && s.primary]}
-      onPress={() => tray.update((rows) => toggleClip(rows, item))}
+      onPress={() => tray.vault.change(item, active ? "remove" : "add")}
     >
       <Text style={active ? s.white : s.accent}>
         {active ? "✓ 已摘" : full ? "摘录已满" : "＋ 摘录"}
@@ -47,20 +77,25 @@ export function ClipPanel({
   draft,
   vault,
   close,
+  library,
 }: {
   label: string;
   at: EpubRef;
   draft: ClipDraft;
   vault?: StudyVault;
   close: () => void;
+  library: () => void;
 }) {
-  const { rows, update } = useContext(Clips)!;
+  const tray = useContext(Clips)!;
+  const { rows } = tray;
+  const [query, search] = useState("");
+  const matches = filterClips(rows, query);
   const [status, tell] = useState("");
   const [busy, work] = useState(false);
   const [expanded, expand] = useState(false);
   const writing = useRef(false);
-  const text = appendClips("", rows);
-  const next = appendClips(draft.text, rows);
+  const text = appendClips("", matches);
+  const next = appendClips(draft.text, matches);
   async function copy() {
     try {
       if (!(await Clipboard.setStringAsync(text))) throw new Error();
@@ -104,7 +139,12 @@ export function ClipPanel({
     }
   }
   return (
-    <View style={s.pane} accessibilityViewIsModal onAccessibilityEscape={close}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      style={s.pane}
+      accessibilityViewIsModal
+      onAccessibilityEscape={close}
+    >
       <View style={s.bar}>
         <Text style={s.title}>
           研经摘录　{rows.length} / {clipLimit}
@@ -113,23 +153,71 @@ export function ClipPanel({
           <Text style={s.accent}>继续研读</Text>
         </Pressable>
       </View>
-      <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
-        <Text style={s.meta}>摘录暂存在阅读页，离开前请{vault ? "保存或" : ""}复制留存。</Text>
-        {rows.map((row, i) => (
+      <TextInput
+        style={s.find}
+        testID="clips-search"
+        accessibilityLabel="搜索摘录"
+        placeholder="搜索经文、词义或出处"
+        placeholderTextColor="#526b62"
+        value={query}
+        onChangeText={(value) => {
+          search(value);
+          tell("");
+        }}
+        clearButtonMode="while-editing"
+      />
+      <View style={s.bar}>
+        <Text style={[s.meta, s.fill]} testID="clips-status">
+          {clipStatus[tray.status]}
+          {matches !== rows && " · 匹配 " + matches.length + " 条"}
+        </Text>
+        {!tray.retry && (
+          <Pressable
+            accessibilityRole="button"
+            style={s.action}
+            testID="clips-backup"
+            disabled={busy || tray.blocked}
+            onPress={() => {
+              tray.request(tray.vault);
+              close();
+              library();
+            }}
+          >
+            <Text style={s.accent}>备份全部摘录 ›</Text>
+          </Pressable>
+        )}
+        {tray.retry && (
+          <Pressable
+            style={s.action}
+            accessibilityRole="button"
+            testID="clips-retry"
+            onPress={() => tray.vault.refresh()}
+          >
+            <Text style={s.accent}>重试</Text>
+          </Pressable>
+        )}
+      </View>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={{ paddingBottom: 24 }}
+      >
+        {!matches.length && <Text style={s.meta}>没有匹配的摘录，请换一个词。</Text>}
+        {matches.map((row, i) => (
           <View key={row.source + "\n" + row.text} style={s.card}>
             <Text style={s.accent}>{row.source}</Text>
             <Text style={s.body} selectable>
               {row.text}
             </Text>
             <View style={s.actions}>
-              {i > 0 && (
+              {row !== rows[0] && (
                 <Pressable
                   accessibilityRole="button"
                   disabled={busy}
                   style={s.action}
                   testID={"clips-first-" + i}
                   onPress={() => {
-                    update((rows) => prependClip(rows, i));
+                    tray.vault.change(row, "first");
                     tell("已移至首条");
                   }}
                 >
@@ -143,7 +231,7 @@ export function ClipPanel({
                 testID={"clips-remove-" + i}
                 onPress={() => {
                   if (rows.length === 1) close();
-                  update((rows) => toggleClip(rows, row));
+                  tray.vault.change(row, "remove");
                   tell("已移出");
                 }}
               >
@@ -173,10 +261,11 @@ export function ClipPanel({
         <Pressable
           accessibilityRole="button"
           testID="clips-copy"
+          disabled={!matches.length}
           style={[s.action, s.fill]}
           onPress={copy}
         >
-          <Text style={s.accent}>复制全文</Text>
+          <Text style={s.accent}>{matches === rows ? "复制全文" : "复制结果"}</Text>
         </Pressable>
         {vault && (
           <Pressable
@@ -192,10 +281,19 @@ export function ClipPanel({
           </Pressable>
         )}
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 const s = StyleSheet.create({
+  find: {
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    color: "#123c35",
+    backgroundColor: "#e9f1ee",
+    fontSize: 16,
+    marginBottom: 6,
+  },
   pane: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: "#fffdf8",

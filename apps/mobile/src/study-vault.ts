@@ -1,4 +1,10 @@
-import { StudyVault, type EpubStore, type CloudNote } from "@logoshome/bible";
+import {
+  ClipVault,
+  type StudyClip,
+  StudyVault,
+  type EpubStore,
+  type CloudNote,
+} from "@logoshome/bible";
 import { api } from "./api";
 import { comparisonKey } from "./study-owner";
 import { sqliteBooks } from "./epub-library";
@@ -28,4 +34,21 @@ export async function collectNotes(vault: StudyVault) {
   await vault.check();
   const { annotations } = await api<{ annotations: CloudNote[] }>("/v1/annotations");
   return vault.pull(annotations, decryptJson);
+}
+
+export function clipVault() {
+  return new ClipVault(async () => {
+    const scope = await comparisonKey();
+    const owner =
+      scope === "lh.study.compare.guest"
+        ? null
+        : JSON.parse(scope.slice("lh.study.compare.".length))[1];
+    return {
+      owner,
+      scope,
+      store: sqliteBooks(scope),
+      cipher: journalCipher<StudyClip[]>(() => journalName(scope)),
+      current: async () => (await comparisonKey()) === scope,
+    };
+  });
 }

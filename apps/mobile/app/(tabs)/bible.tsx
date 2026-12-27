@@ -192,8 +192,8 @@ export default function BibleScreen() {
   const apiBase = getApiBase();
   const studyLang = bookLocaleKey(locale);
   const bookNameLocale = studyLang;
-  const clips = useStudyClips();
   const [studying, setStudying] = useState(false);
+  const clips = useStudyClips(studying);
   const currentBook = getBook(bookId) ?? books.find((b) => b.id === "John") ?? books[0];
   const picked = getBook(pickerBook) ?? currentBook;
   const chapterOptions = Array.from({ length: picked?.chapters ?? 1 }, (_, i) => i + 1);

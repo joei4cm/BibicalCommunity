@@ -1,7 +1,7 @@
 import { Clips, ClipButton, ClipPanel, type ClipDraft, type useStudyClips } from "./StudyClips";
 import { PersonalBooks, useBooks, BookReaderModal } from "./PersonalBooks";
 import { Parallel } from "./Parallel";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -214,6 +214,7 @@ function StudyContent(props: Props) {
   });
   const [article, setArticle] = useState<AquiferItem | Classic | WordSelection>();
   const [swipe] = useState(studySwipe);
+  const pages = useRef<ScrollView>(null);
   const [organizing, organize] = useState(false);
   const reference = title + ":" + formatVerseNumLabel(verse, verses[index]?.verseEnd);
   const covered = tray.visible || !!article || organizing;
@@ -549,6 +550,17 @@ function StudyContent(props: Props) {
                     text: verses[index]?.text ?? "",
                   }}
                 />
+                {props.clips.retry && !props.clips.rows.length && (
+                  <Pressable
+                    testID="clips-retry"
+                    style={s.button}
+                    onPress={() => props.clips.vault.refresh()}
+                  >
+                    <Text style={s.emphasis}>
+                      {props.clips.status === "locked" ? "重试读取" : "重试保存"}
+                    </Text>
+                  </Pressable>
+                )}
                 {!!props.clips.rows.length && (
                   <Pressable
                     testID="clips-open"
@@ -559,7 +571,14 @@ function StudyContent(props: Props) {
                       organize(true);
                     }}
                   >
-                    <Text style={s.emphasis}>整理 {props.clips.rows.length}</Text>
+                    <Text style={s.emphasis}>
+                      {props.clips.retry
+                        ? "未保存"
+                        : props.clips.status === "saving"
+                          ? "保存中"
+                          : "整理"}{" "}
+                      {props.clips.rows.length}
+                    </Text>
                   </Pressable>
                 )}
               </View>
@@ -588,6 +607,7 @@ function StudyContent(props: Props) {
           </View>
           <ScrollView
             keyboardShouldPersistTaps="handled"
+            ref={pages}
             key={ref + tab + (tab === "studyArt" ? (scene?.id ?? "") : (path?.title.en ?? ""))}
             contentContainerStyle={s.content}
           >
@@ -978,6 +998,10 @@ function StudyContent(props: Props) {
         {tray.visible && <ComparisonPane tray={tray} current={ref} onJump={onJump} />}
         {organizing && (
           <ClipPanel
+            library={() => {
+              setTab("library");
+              pages.current?.scrollTo({ y: 0, animated: false });
+            }}
             label={reference}
             at={{ book, chapter, verse, end: verses[index]?.verseEnd }}
             draft={props.draft}

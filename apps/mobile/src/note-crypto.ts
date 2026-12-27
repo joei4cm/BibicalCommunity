@@ -51,17 +51,23 @@ export async function encryptJson(value: unknown, aad?: string) {
 export async function decryptJson<T>(ciphertext: string, iv: string, aad?: string): Promise<T> {
   return open<T>(await loadKey(NOTE_KEY_STORAGE), ciphertext, iv, aad);
 }
-export function journalCipher(
+export function journalCipher<T = import("@logoshome/bible").StudyEntry>(
   name: () => Promise<string>,
-): import("@logoshome/bible").DeviceCipher {
+): import("@logoshome/bible").DeviceCipher<T> {
   let key: Promise<Uint8Array> | undefined;
-  const load = () => (key ??= name().then(loadKey));
+  const load = () =>
+    (key ??= name()
+      .then(loadKey)
+      .catch((error) => {
+        key = undefined;
+        throw error;
+      }));
   return {
     async seal(data, aad) {
       return seal(await load(), data, aad);
     },
     async open(ciphertext, iv, aad) {
-      return open<import("@logoshome/bible").StudyEntry>(await load(), ciphertext, iv, aad);
+      return open<T>(await load(), ciphertext, iv, aad);
     },
   };
 }
