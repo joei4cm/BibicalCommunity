@@ -2420,7 +2420,7 @@ export function ChatPanel({
               className="btn ghost im-back"
               data-testid="chat-back-list"
               aria-label={t("chat.back")}
-              onClick={() => setSelectedId(null)}
+              {...rowAction(true, () => setSelectedId(null))}
             >
               <IconChevronLeft />
             </button>

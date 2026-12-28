@@ -406,6 +406,11 @@ try {
     await a.locator(".voice-recorder.recording").waitFor();
     await a.locator(".voice-recorder[data-locked=true]").waitFor();
     await shot(a, "voice-locked");
+    // After a flick Chromium can omit the compatibility click on the back
+    // button. Reproduce that even on browsers that normally deliver it.
+    await id(a, "chat-back-list").evaluate((button) => {
+      button.addEventListener("click", (event) => event.stopPropagation(), { once: true });
+    });
     // Leaving a live take must stop the mic and save the late recorder event.
     await id(a, "chat-back-list").tap();
     await id(a, "chat-back-list").waitFor({ state: "hidden" });
