@@ -52,8 +52,8 @@ export function createPeerConnection(
       if (pc.connectionState === "connected" || pc.connectionState === "connecting") {
         callbacks.onConnectionStateChange?.("connected");
       }
-    } else if (ice === "failed") {
-      callbacks.onConnectionStateChange?.("failed");
+    } else if (ice === "failed" || ice === "disconnected") {
+      callbacks.onConnectionStateChange?.(ice);
     }
   };
 

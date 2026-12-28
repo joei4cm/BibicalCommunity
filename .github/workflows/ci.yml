@@ -93,6 +93,7 @@ jobs:
           CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-comms-local.mjs
           CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-channels.mjs
           CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-draft-backup.mjs
+          VOICE_ONLY=1 CHROMIUM_PATH=$(command -v google-chrome) node apps/web/scripts/test-mobile-media.mjs
       - name: Group roles, encrypted delivery and concurrent moderation
         env:
           WRANGLER_SEND_METRICS: "false"

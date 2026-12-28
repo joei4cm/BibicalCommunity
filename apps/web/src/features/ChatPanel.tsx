@@ -9,7 +9,7 @@ import { rowAction, useChatGestures } from "../hooks/useChatGestures";
 import { useThreadReceipt } from "../hooks/useThreadReceipt";
 import { useThreadViewport } from "../hooks/useThreadViewport";
 import { avatarTone, callRecordLabel, chatPreview } from "../lib/chat-display";
-import { VoiceRecorder } from "../components/VoiceRecorder";
+import { VoiceRecorder, type RecordedVoice } from "../components/VoiceRecorder";
 import type { VoiceNote } from "../lib/voice-message";
 import { watchChat } from "../lib/chat-updates";
 import { ChatAttachment } from "../components/ChatAttachment";
@@ -17,11 +17,11 @@ import { byMessageTime, mergeMessagePage, type MessageCursor } from "../lib/chat
 import { ChannelJoin } from "../components/ChannelActions";
 import { MessageActions } from "../components/MessageActions";
 import { MessageSearch } from "../components/MessageSearch";
-import { Fragment, useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { decryptSessionPayload, deriveSessionKey, encryptSessionPayload } from "@logoshome/crypto";
-import { chatMatches, unreadMessages, isCoworkerAssemblyConversationTitle, messageReceiptState } from "@logoshome/shared";
+import { VoiceDrafts, type VoiceDelivery, formatCallDuration, VoiceQueue, chatMatches, unreadMessages, isCoworkerAssemblyConversationTitle, messageReceiptState } from "@logoshome/shared";
 import { api, apiUrl, getToken } from "../lib/api";
 import { decryptChatMessage, encryptChatMessage, ensureRatchet } from "../lib/secure-chat";
 import { decodeStoredChatMessage } from "../lib/chat-decode";
@@ -145,6 +145,20 @@ export function ChatPanel({
   const [groupPick, setGroupPick] = useState<string[]>([]);
   const [selfUserId, setSelfUserId] = useState(() => localStorage.getItem("lh.userId"));
   const drafts = useDrafts("chat", selfUserId);
+  const recordings = useMemo(() => new VoiceDrafts<RecordedVoice>(), [selfUserId]);
+  const voiceDrafts = useSyncExternalStore(recordings.subscribe, recordings.snapshot);
+  useEffect(() => {
+    const forgetOtherSession = (event: StorageEvent) => {
+      if (!event.key || event.key === "lh.userId" || event.key === "lh.apiBase") recordings.clear();
+    };
+    window.addEventListener("storage", forgetOtherSession);
+    window.addEventListener("lh:forget-drafts", recordings.clear);
+    return () => {
+      window.removeEventListener("storage", forgetOtherSession);
+      window.removeEventListener("lh:forget-drafts", recordings.clear);
+      recordings.clear();
+    };
+  }, [recordings]);
   const entry = selectedId ? drafts.entries[selectedId] : undefined;
   const draft = entry?.text ?? "";
   const replyId = entry?.replyId;
@@ -445,8 +459,8 @@ export function ChatPanel({
   );
   const draftRows = useMemo(() => activeConversations.filter(c => {
     const entry = drafts.entries[c.id];
-    return entry?.text.trim() || entry?.replyId || entry?.envelope;
-  }), [activeConversations, drafts.entries]);
+    return entry?.text.trim() || entry?.replyId || entry?.envelope || voiceDrafts.get(c.membership.id)?.clip;
+  }), [activeConversations, drafts.entries, voiceDrafts]);
   const filteredActive = useMemo(() => {
     if (listTab === "archived") return [];
     if (listTab === "all") return activeConversations;
@@ -1456,10 +1470,12 @@ export function ChatPanel({
   async function sendEncryptedPayload(
     payload: ChatPayload,
     prepare?: (envelope: Envelope) => Promise<void>,
+    delivery?: VoiceDelivery,
   ) {
     if (!selectedId) return;
     const conversationId = selectedId;
-    const plaintext = encodeChatPayload(
+    const session = getToken();
+    const plaintext = delivery?.pending?.plaintext ?? encodeChatPayload(
       payload.kind !== "call" && replyId ? { ...payload, replyTo: replyId } : payload,
     );
     let peers = peersFor(conversationId);
@@ -1476,7 +1492,7 @@ export function ChatPanel({
     try {
       // Always refresh recipients before new broadcasts. Retries use the exact
       // saved envelope, including its original audience.
-      if (channel && !(prepare && entry?.envelope)) {
+      if (channel && !delivery?.pending && !(prepare && entry?.envelope)) {
         const audience = await api<{ peerUserIds?: string[] }>("/v1/chat/channels/" + conversationId);
         peers = audience.peerUserIds ?? [];
         if (!peers.length || !selfUserId) {
@@ -1485,7 +1501,9 @@ export function ChatPanel({
         }
       }
       const groupLike = channel || selected?.kind === "group" || selected?.kind === "seminar";
-      if (prepare && entry?.envelope) {
+      if (delivery?.pending) {
+        ({ ratchetHeader, ciphertext, mode, expiresAt } = delivery.pending);
+      } else if (prepare && entry?.envelope) {
         ({ ratchetHeader, ciphertext, mode, expiresAt } = entry.envelope);
       } else if (groupLike && peers.length >= 1 && selfUserId) {
         const fanout = await encryptGroupFanout({
@@ -1505,8 +1523,18 @@ export function ChatPanel({
         mode = enc.mode;
       }
 
+      if (delivery) {
+        if (!session || session !== getToken()) throw new Error("send_cancelled");
+        delivery.pending ??= {
+          requestId: crypto.randomUUID(), plaintext, ratchetHeader, ciphertext, mode, expiresAt,
+        };
+      }
+
       // Show the bubble as soon as ciphertext is ready — do not wait for POST or reload.
-      if (selectedIdRef.current === conversationId) {
+      const alreadyVisible = delivery && messageRowsRef.current.some(m =>
+        !m.id.startsWith("temp_") && m.senderUserId === selfUserId &&
+        m.ciphertext === ciphertext && m.ratchetHeader === ratchetHeader);
+      if (!alreadyVisible && selectedIdRef.current === conversationId) {
         paintOptimisticMessage(tempId, plaintext, { expiresAt, ratchetHeader, ciphertext });
         painted = true;
         requestAnimationFrame(() => {
@@ -1520,7 +1548,7 @@ export function ChatPanel({
         {
           method: "POST",
           body: JSON.stringify({
-            requestId: prepare ? entry?.revision : undefined,
+            requestId: delivery?.pending?.requestId ?? (prepare ? entry?.revision : undefined),
             ratchetHeader,
             ciphertext,
             contentType: "msg",
@@ -1579,51 +1607,64 @@ export function ChatPanel({
     }
   }
 
-  async function sendAttachment(file: File, voice?: VoiceNote) {
+  async function sendAttachment(file: File, voice?: VoiceNote, delivery?: VoiceDelivery) {
     if (readOnly || muted || alone || !selectedId || !getToken() || busy || dmPeerBlocked) return false;
     setBusy(true);
-    let caption = "";
-
+    const session = getToken();
     try {
-      const minted = await api<{ key: string; putUrl: string }>("/v1/media/upload-url", {
-        method: "POST",
-      });
-      const raw = await file.arrayBuffer();
-      const { encryptMediaBlob } = await import("../lib/media-crypto");
-      const { ciphertext, contentKey } = await encryptMediaBlob(raw);
-      const putRes = await fetch(apiUrl(minted.putUrl), {
-        method: "PUT",
-        headers: {
-          Authorization: `Bearer ${getToken()}`,
-          "Content-Type": "application/octet-stream",
-        },
-        body: ciphertext,
-      });
-      if (!putRes.ok) throw new Error("media_upload_failed");
-      caption = voice ? "" : draft.trim();
+      const retry = !!delivery?.pending;
+      let payload = delivery?.pending ? parseChatPayload(delivery.pending.plaintext) : undefined;
+      if (!payload) {
+        const minted = await api<{ key: string; putUrl: string }>("/v1/media/upload-url", {
+          method: "POST",
+        });
+        const raw = await file.arrayBuffer();
+        const { encryptMediaBlob } = await import("../lib/media-crypto");
+        const { ciphertext, contentKey } = await encryptMediaBlob(raw);
+        if (getToken() !== session) return false;
+        const putRes = await fetch(apiUrl(minted.putUrl), {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${getToken()}`,
+            "Content-Type": "application/octet-stream",
+          },
+          body: ciphertext,
+        });
+        if (!putRes.ok) throw new Error("media_upload_failed");
+        const caption = voice ? "" : draft.trim();
 
+        payload = {
+          v: 1,
+          kind: "media",
+          mediaKey: minted.key,
+          mime: file.type || "application/octet-stream",
+          name: file.name || "file",
+          text: caption || undefined,
+          voice,
+          enc: contentKey,
+        };
+      }
+      if (getToken() !== session) return false;
       if (selectedIdRef.current === selectedId) {
         setEmojiOpen(false);
         stickToBottomRef.current = true;
       }
-      await sendEncryptedPayload({
-        v: 1,
-        kind: "media",
-        mediaKey: minted.key,
-        mime: file.type || "application/octet-stream",
-        name: file.name || "file",
-        text: caption || undefined,
-        voice,
-        enc: contentKey,
-      });
+      await sendEncryptedPayload(payload, undefined, delivery);
+
       // Voice notes carry the reply reference but never send the typed caption.
-      if (entry) drafts.clearIfUnchanged(selectedId, entry.revision, !!voice);
+      const sentReply = payload.kind !== "call" ? payload.replyTo : undefined;
+      if (entry && (!retry || sentReply === entry.replyId))
+        drafts.clearIfUnchanged(selectedId, entry.revision, !!voice);
       requestAnimationFrame(() => {
         if (selectedIdRef.current === selectedId) scrollMessagesToBottom(true);
       });
       return true;
     } catch (e) {
-      if (voice) return false;
+      if (voice) {
+        if (delivery && ["channel_changed", "group_changed", "group_muted"].includes(normalizeErrorCode(e)))
+          delivery.pending = undefined;
+        return false;
+      }
       if (selectedIdRef.current === selectedId) setNote(e instanceof Error ? e.message : "error");
       return false;
     } finally {
@@ -1782,6 +1823,7 @@ export function ChatPanel({
   }
 
   const favoriteIds = useMemo(() => new Set(favorites.map((f) => f.messageId)), [favorites]);
+  const voiceQueue = useMemo(() => new VoiceQueue(), [selectedId, selected?.membership.id]);
   const renderedMessages = useMemo(
     () => mergeCallRecords(messages.map((message) => ({
       message,
@@ -1966,6 +2008,7 @@ export function ChatPanel({
     return renderedMessages.map(({ message: m, payload }, idx) => {
       const loading = plaintexts[m.id] == null;
       const prior = renderedMessages[idx - 1];
+      const next = renderedMessages[idx + 1];
       const previous = prior?.message;
       const showDate =
         !previous ||
@@ -2093,6 +2136,11 @@ export function ChatPanel({
                 <ChatAttachment
                   conversationId={selected.id}
                   payload={payload}
+                  disabled={callSessionActive}
+                  slot={payload.voice ? {
+                    queue: voiceQueue, id: m.id,
+                    next: next?.payload?.kind === "media" && next.payload.voice ? next.message.id : undefined,
+                  } : undefined}
                   onResize={() => scrollMessagesToBottom()}
                 />
                 {payload.text ? (
@@ -2184,7 +2232,7 @@ export function ChatPanel({
       );
     });
   }, [
-    renderedMessages,
+    renderedMessages, voiceQueue,
     picked, muted,
     readOnly,
     channel,
@@ -2221,9 +2269,10 @@ export function ChatPanel({
     );
     if (!q) return sorted;
     return sorted.filter(c => chatMatches(q, [
+      voiceDrafts.get(c.membership.id)?.clip ? t("chat.voice") : undefined,
       convoLabel(c), drafts.entries[c.id]?.text, previewFor(c), ...(c.peers ?? []).map(p => p.uid),
     ]));
-  }, [archivedConversations, filteredActive, listQuery, listTab, peerLabels, pins, t, drafts.entries, previews]);
+  }, [archivedConversations, filteredActive, listQuery, listTab, peerLabels, pins, t, drafts.entries, previews, voiceDrafts]);
 
   const matches = useMemo(() => {
     const q = composeFilter.trim().toLowerCase();
@@ -2755,7 +2804,9 @@ export function ChatPanel({
                 }}
               />
               {!draft.trim() ? (
-                <VoiceRecorder
+                <VoiceRecorder key={selected.membership.id}
+                  store={recordings}
+                  membership={selected.membership.id}
                   disabled={busy || dmPeerBlocked || callSessionActive}
                   send={sendAttachment}
                 />
@@ -2946,7 +2997,10 @@ export function ChatPanel({
                   {visibleConversations.map((c) => {
                     const label = convoLabel(c);
                     const unread = c.unreadCount ?? 0;
-                    const draftText = drafts.entries[c.id]?.text.trim() || (drafts.entries[c.id]?.replyId ? t("chat.reply") : "");
+                    const recording = voiceDrafts.get(c.membership.id);
+                    const draftText = recording?.clip
+                      ? t("chat.voice") + " " + formatCallDuration(Math.ceil(recording.clip.voice.durationMs / 1000))
+                      : drafts.entries[c.id]?.text.trim() || (drafts.entries[c.id]?.replyId ? t("chat.reply") : "");
                     const preview = previewFor(c);
                     const expanded = openRow === c.id;
                     const pinned = pins.includes(c.id);
@@ -2983,7 +3037,7 @@ export function ChatPanel({
                               {c.group?.pendingCount ? <b className="gb-count">{t("board.requests")} · {c.group.pendingCount} </b>:null}
                               {draftText ? (
                                 <>
-                                  <b className="draft-label">{t(drafts.entries[c.id]?.envelope ? "draft.pending" : "chat.draftLabel")} · </b>
+                                  <b className="draft-label">{t(recording?.delivery.pending || drafts.entries[c.id]?.envelope ? "draft.pending" : "chat.draftLabel")} · </b>
                                   {draftText}
                                 </>
                               ) : preview ? (

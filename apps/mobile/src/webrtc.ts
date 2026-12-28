@@ -73,6 +73,13 @@ export function createPeerConnection(
     callbacks.onConnectionStateChange?.((pc as { connectionState?: string }).connectionState ?? "unknown");
   });
 
+  // Some OS handovers only deliver the ICE event, not connectionstatechange.
+  (pc as unknown as { addEventListener(type: string, listener: () => void): void }).addEventListener("iceconnectionstatechange", () => {
+    const ice = pc.iceConnectionState;
+    if (ice === "failed" || ice === "disconnected") callbacks.onConnectionStateChange?.(ice);
+    if ((ice === "connected" || ice === "completed") && pc.connectionState === "connected")
+      callbacks.onConnectionStateChange?.("connected");
+  });
   return pc;
 }
 

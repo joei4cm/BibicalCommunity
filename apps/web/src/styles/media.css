@@ -717,3 +717,54 @@
     padding-block: 0.15rem;
   }
 }
+
+.voice-recorder[data-cancel] .voice-live,
+.voice-recorder[data-cancel] .voice-live small {
+  color: var(--lh-danger);
+}
+.voice-recorder[data-cancel] .voice-main {
+  color: white;
+  background: var(--lh-danger);
+}
+.voice-recorder .voice-locked {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  gap: .22rem;
+  font-weight: 600;
+  color: var(--lh-accent);
+}
+.voice-recorder .voice-locked .ui-icon {
+  width: 1rem;
+}
+.voice-player[data-playing] .voice-speed,
+.voice-player[data-seeking] .voice-speed {
+  background: var(--lh-accent);
+  color: var(--lh-on-accent);
+}
+.voice-player[data-seeking] .voice-wave {
+  transform: scaleY(1.18);
+}
+.voice-track input[type="range"] {
+  touch-action: pan-y;
+}
+.voice-player[data-seeking] time {
+  font-weight: 650;
+}
+
+/* Leave the last message readable while a voice draft waits for a retry. */
+.voice-recorder.preview:has(.voice-alert) {
+  flex-wrap: wrap;
+}
+.voice-recorder.preview .voice-alert {
+  position: static;
+  transform: none;
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  max-width: 100%;
+  border-radius: 0.65rem;
+  padding: 0.38rem 0.65rem;
+  background: var(--lh-accent-soft);
+  color: var(--lh-accent);
+  font-size: 0.8rem;
+}

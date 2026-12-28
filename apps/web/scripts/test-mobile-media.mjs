@@ -45,7 +45,8 @@ const init = async (p) => {
           window.shell.listeners.push(this);
           window.shell.room = u.searchParams.get("conversationId");
         }
-        if (u.pathname.endsWith("/ws") && !u.searchParams.has("listen")) window.callSockets.push(this);
+        if (u.pathname.endsWith("/ws") && !u.searchParams.has("listen"))
+          window.callSockets.push(this);
       }
     };
     window.inputs = [];
@@ -65,7 +66,9 @@ const init = async (p) => {
         super({ ...config, ...(relay ? { iceTransportPolicy: "relay" } : {}) });
         window.peers.push(this);
         this.iceErrors = [];
-        this.addEventListener("icecandidateerror", (e) => this.iceErrors.push([e.url, e.errorText]));
+        this.addEventListener("icecandidateerror", (e) =>
+          this.iceErrors.push([e.url, e.errorText]),
+        );
       }
     };
     const open = navigator.mediaDevices?.getUserMedia.bind(navigator.mediaDevices);
@@ -77,7 +80,8 @@ const init = async (p) => {
       };
   }, process.env.TEST_RELAY === "1");
   p.on("response", (r) => {
-    if (r.status() >= 400) console.log("HTTP", r.status(), new URL(r.url()).pathname.split("/").at(-1));
+    if (r.status() >= 400)
+      console.log("HTTP", r.status(), new URL(r.url()).pathname.split("/").at(-1));
   });
 };
 const shot = async (p, name) => {
@@ -108,6 +112,42 @@ async function connect(video) {
   }
   if (process.env.TEST_RECONNECT) {
     const endpoints = [a, b];
+    if (process.env.TEST_ONE_SIDED) {
+      // Only the answerer reports ICE trouble. Both real signal sockets stay open.
+      for (const p of endpoints)
+        await p.evaluate(() => {
+          window.signal = window.callSockets.at(-1);
+          window.initialIce = window.peers
+            .at(-1)
+            .localDescription.sdp.match(/^a=ice-ufrag:(.*)$/m)[1];
+        });
+      await b.evaluate(() => {
+        const pc = window.peers.at(-1);
+        Object.defineProperty(pc, "iceConnectionState", {
+          configurable: true,
+          value: "disconnected",
+        });
+        pc.dispatchEvent(new Event("iceconnectionstatechange"));
+        delete pc.iceConnectionState;
+      });
+      for (const p of endpoints) {
+        await p.waitForFunction(
+          () => {
+            const pc = window.peers.at(-1);
+            return (
+              pc.connectionState === "connected" &&
+              pc.signalingState === "stable" &&
+              pc.localDescription.sdp.match(/^a=ice-ufrag:(.*)$/m)[1] !== window.initialIce
+            );
+          },
+          undefined,
+          { timeout: 10000 },
+        );
+        await id(p, "call-timer").waitFor({ timeout: 6000 });
+        assert.ok(await p.evaluate(() => window.signal === window.callSockets.at(-1)));
+      }
+      console.log("Answerer-only ICE recovery kept signaling alive");
+    }
     for (const p of endpoints) {
       await p.evaluate(() => {
         window.oldDescription = window.peers.at(-1).localDescription.sdp;
@@ -116,7 +156,9 @@ async function connect(video) {
     }
     await id(a, "call-size").tap();
     await a.locator(".call-compact").waitFor();
-    await Promise.all((video ? endpoints : [b]).map((p) => p.evaluate(() => window.oldSocket.close())));
+    await Promise.all(
+      (video ? endpoints : [b]).map((p) => p.evaluate(() => window.oldSocket.close())),
+    );
     for (const p of endpoints) {
       await p.waitForFunction(() => {
         const pc = window.peers.at(-1);
@@ -152,7 +194,8 @@ async function received(video) {
             (s) =>
               s.type === "inbound-rtp" &&
               s.kind === kind &&
-              (kind === "video" ? s.framesDecoded : s.bytesReceived) > (window.previous?.[s.id] ?? 0),
+              (kind === "video" ? s.framesDecoded : s.bytesReceived) >
+                (window.previous?.[s.id] ?? 0),
           ),
         );
       },
@@ -229,7 +272,7 @@ try {
   }
   if (process.env.RTC_TEST_MODULE) {
     await (await import("./check-rtc-media.mjs")).checkMedia(a, b);
-  } else if (process.env.UI_ONLY) {
+  } else if (process.env.UI_ONLY || process.env.VOICE_ONLY) {
     // Deny one request and verify the user can record again without reloading.
     await a.evaluate(() => {
       const original = navigator.mediaDevices.getUserMedia;
@@ -255,11 +298,27 @@ try {
     assert.equal(await a.evaluate(() => window.inputs.at(-1).enabled), true);
     await a.waitForTimeout(800);
     await shot(a, "recording");
+    const beforePreview = [];
+    const watchUpload = (req) => {
+      if (req.url().endsWith("/v1/media/upload-url")) beforePreview.push(req.url());
+    };
+    a.on("request", watchUpload);
     await id(a, "voice-stop").tap();
     await id(a, "voice-send").waitFor();
-    await id(a, "voice-play").click();
-    await a.waitForFunction(() => document.querySelector(".voice-player audio")?.currentTime > 0.12);
+    // Reproduce the compatibility click delivered after the stop pointerup.
+    await id(a, "voice-send").dispatchEvent("click", { detail: 1 });
+    await a.locator(".voice-recorder.preview [data-testid=voice-play]").click();
+    await a.waitForFunction(
+      () => document.querySelector(".voice-player audio")?.currentTime > 0.12,
+    );
+    assert.equal(beforePreview.length, 0);
+    a.off("request", watchUpload);
     await shot(a, "voice-review");
+    await id(a, "chat-back-list").tap();
+    await a.locator(".convo-row-preview").filter({ hasText: "草稿 · 语音消息" }).waitFor();
+    await shot(a, "voice-draft");
+    await a.locator(".convo-row").first().tap();
+    await id(a, "voice-send").waitFor();
     await a.route("**/v1/media/put/**", (r) => r.abort(), { times: 1 });
     await id(a, "voice-send").tap();
     await a.locator(".voice-alert").waitFor();
@@ -274,7 +333,9 @@ try {
     assert.equal(await b.locator(".voice-player audio").evaluate((el) => el.paused), true);
     await b.locator(".voice-track input").fill("0.5");
     assert.ok(
-      await b.locator(".voice-player audio").evaluate((el) => Math.abs(el.currentTime - 0.5) < 0.12),
+      await b
+        .locator(".voice-player audio")
+        .evaluate((el) => Math.abs(el.currentTime - 0.5) < 0.12),
     );
     const track = await b.locator(".voice-track input").boundingBox();
     const scrub = await b.context().newCDPSession(b);
@@ -309,20 +370,92 @@ try {
     await touch("touchStart");
     await a.locator(".voice-recorder.recording").waitFor();
     await touch("touchMove", -112);
+    await a.locator(".voice-recorder[data-cancel=true]").waitFor();
+    await shot(a, "voice-cancel");
+    await touch("touchMove", -12);
+    await a.locator(".voice-recorder[data-cancel=true]").waitFor({ state: "hidden" });
+    await touch("touchMove", -112);
+    await a.locator(".voice-recorder[data-cancel=true]").waitFor();
     await touch("touchEnd");
     await id(a, "voice-start").waitFor();
     await touch("touchStart");
     await a.locator(".voice-recorder.recording").waitFor();
-    await touch("touchMove", 0, -80);
+    await touch("touchMove", -75, -110);
+    await a.locator(".voice-recorder[data-locked=true]").waitFor();
     await touch("touchEnd");
     await a.waitForTimeout(750);
     await a.locator(".voice-recorder.recording").waitFor();
-    await id(a, "voice-stop").tap();
-    await id(a, "voice-send").waitFor();
-    await id(a, "voice-discard").tap();
+    await a.locator(".voice-recorder[data-locked=true]").waitFor();
+    await shot(a, "voice-locked");
+    // Leaving a live take must stop the mic and save the late recorder event.
+    await id(a, "chat-back-list").tap();
+    await a.locator(".convo-row-preview .draft-label").waitFor();
+    assert.ok(await a.evaluate(() => window.inputs.every((t) => t.readyState === "ended")));
+    await a.locator(".convo-row").first().tap();
     await session.detach();
+    let uploads = 0;
+    const attempts = [];
+    const receipts = [];
+    a.on("request", (req) => {
+      if (req.method() === "PUT" && req.url().includes("/v1/media/put/")) uploads++;
+    });
+    await a.route("**/v1/chat/conversations/*/messages", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      attempts.push(route.request().postDataJSON());
+      const response = await route.fetch();
+      receipts.push((await response.json()).id);
+      if (attempts.length === 1) return route.abort();
+      return route.fulfill({ response });
+    });
+    await id(a, "voice-send").tap();
+    await a.locator(".voice-alert").filter({ hasText: "发送未确认" }).waitFor();
+    await shot(a, "voice-retry");
+    await id(a, "chat-back-list").tap();
+    await a.locator(".convo-row").first().tap();
+    await id(a, "voice-send").tap();
+    await id(a, "voice-start").waitFor();
+    assert.equal(uploads, 1);
+    assert.equal(attempts.length, 2);
+    assert.ok(attempts[0].requestId && receipts[0]);
+    assert.deepEqual(attempts[0], attempts[1]);
+    assert.equal(receipts[0], receipts[1]);
+    await id(b, "voice-player").nth(1).waitFor();
+    assert.equal(await id(b, "voice-player").count(), 2);
+    await a.unroute("**/v1/chat/conversations/*/messages");
+    console.log(
+      "voice drafts survive navigation, one upload and receipt after a lost acknowledgement",
+    );
+    await b.locator(".voice-track input").first().fill("0");
+    await id(b, "voice-play").first().tap();
+    await b.waitForFunction(
+      () => document.querySelectorAll(".voice-player audio")[1].currentTime > 0.04,
+    );
+    const audios = b.locator(".voice-player audio");
+    assert.equal(await audios.first().evaluate((el) => el.ended), true);
+    assert.equal(await audios.nth(1).evaluate((el) => el.playbackRate), 1.5);
+    await shot(b, "voice-continuous");
+    await b.waitForFunction(() => document.querySelectorAll(".voice-player audio")[1].ended);
+    await id(b, "voice-speed").last().tap();
+    assert.equal(await audios.first().evaluate((el) => el.playbackRate), 2);
+    await id(b, "voice-speed").first().tap();
+    assert.equal(await audios.nth(1).evaluate((el) => el.playbackRate), 1);
+    await id(b, "voice-play").first().tap();
+    await b.waitForFunction(() => !document.querySelector(".voice-player audio").paused);
+    await b.evaluate(() => window.dispatchEvent(new Event("lh:call-start")));
+    await b.waitForFunction(() =>
+      Array.from(document.querySelectorAll(".voice-player audio")).every((el) => el.paused),
+    );
+    console.log("continuous playback, shared speed and call interruption passed");
     console.log("mic denial, hold to cancel and slide to lock passed");
     console.log("record, preview, failed upload, retry, playback, speed, discard passed");
+  } else {
+    await connect(false);
+    await shot(a, "voice-call");
+    await hangup();
+    await connect(true);
+    await hangup();
+  }
+  if (process.env.UI_ONLY && !process.env.VOICE_ONLY && !process.env.RTC_TEST_MODULE) {
     await id(a, "chat-call").tap();
     await id(b, "call-accept").waitFor({ timeout: 10000 });
     await shot(b, "incoming-audio");
@@ -330,7 +463,10 @@ try {
     await id(a, "call-overlay").waitFor({ state: "hidden", timeout: 4500 });
     await a.waitForFunction(() => window.inputs.every((t) => t.readyState === "ended"));
     for (const page of [a, b]) {
-      await page.locator('[data-testid="chat-call-record"][data-call-event="declined"]').first().waitFor();
+      await page
+        .locator('[data-testid="chat-call-record"][data-call-event="declined"]')
+        .first()
+        .waitFor();
       assert.equal(await id(page, "chat-call-record").count(), 1);
     }
     await id(a, "call-redial").tap();
@@ -397,7 +533,9 @@ try {
       await touch.detach();
       assert.equal(await id(p, "call-self").getAttribute("data-left"), "false");
       assert.equal(await id(p, "call-self").getAttribute("data-top"), "true");
-      await p.evaluate(() => (window.beforeMinimize = document.querySelector(".call-local").srcObject));
+      await p.evaluate(
+        () => (window.beforeMinimize = document.querySelector(".call-local").srcObject),
+      );
       await id(p, "call-size").tap();
       await p.locator(".call-compact").waitFor();
       assert.ok(await id(p, "call-size").isVisible());
@@ -462,12 +600,6 @@ try {
     assert.equal(await id(a, "call-overlay").count(), 0);
     assert.ok(await a.evaluate(() => window.inputs.every((t) => t.readyState === "ended")));
     console.log("incoming, decline, video accept, mute, camera, hangup, capture release passed");
-  } else {
-    await connect(false);
-    await shot(a, "voice-call");
-    await hangup();
-    await connect(true);
-    await hangup();
   }
   assert.deepEqual(errors, []);
 } catch (e) {

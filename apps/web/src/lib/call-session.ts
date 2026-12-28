@@ -93,7 +93,14 @@ export async function startCallSession(opts: {
   const quality = recoveryVideo(() => pc.getSenders().find((sender) => sender.track?.kind === "video"));
   let gotRemoteAnswer = false;
   const recovery = iceRecovery(async () => {
-    if (closed || role !== "caller" || !gotRemoteAnswer || reofferInFlight) return;
+    if (closed || reofferInFlight || (channel instanceof CallLink && !channel.ready)) return;
+    // One-sided network changes may be visible only to the answerer.
+    // Preserve the live signaling connection and let only the caller offer.
+    if (role === "callee") {
+      if (pc.remoteDescription) sendSignal({ type: "ice-restart" });
+      return;
+    }
+    if (!gotRemoteAnswer) return;
     reofferInFlight = true;
     try {
       await refreshIce();
@@ -170,6 +177,15 @@ export async function startCallSession(opts: {
 
   const channel = opts.wsUrl ? new CallLink(opts.wsUrl, opts.onNote) : openSignalingChannel(null);
 
+  // A brief outage can leave the same pair selected. In that case the
+  // engine never emits a second connectionstatechange after renegotiation.
+  function reconcileConnection() {
+    if (closed || pc.connectionState !== "connected" ||
+      (pc.iceConnectionState !== "connected" && pc.iceConnectionState !== "completed")) return false;
+    callbacks.onConnectionStateChange?.("connected");
+    return true;
+  }
+
   async function applyRemoteOffer(sdp: string, asScreen = false) {
     // Skip exact duplicate replay (listen buffer + Accept initialOfferSdp).
     if (!asScreen && pc.remoteDescription?.type === "offer" && pc.remoteDescription.sdp === sdp) {
@@ -186,7 +202,10 @@ export async function startCallSession(opts: {
       if (closed) return;
     }
     await handleRemoteOffer(pc, { type: "offer", sdp }, callbacks);
-    if (restarting) quality.negotiated();
+    if (restarting) {
+      quality.negotiated();
+      reconcileConnection();
+    }
     await flushPendingIce();
     opts.onNote?.(asScreen ? "answered-screen-offer" : "answered-remote-offer");
   }
@@ -244,6 +263,10 @@ export async function startCallSession(opts: {
     const raw = "data" in ev ? ev.data : (ev as CustomEvent).detail;
     const msg = parseSignal(raw);
     if (!msg.type) return;
+    if (msg.type === "ice-restart") {
+      if (role === "caller" && gotRemoteAnswer) recovery.schedule("peer-request");
+      return;
+    }
     if (msg.resume && (msg.type === "peer-joined" || msg.type === "joined") && gotRemoteAnswer) {
       recovery.schedule("resume");
       return;
@@ -264,8 +287,8 @@ export async function startCallSession(opts: {
       }
       await handleRemoteAnswer(pc, { type: "answer", sdp: msg.sdp });
       if (gotRemoteAnswer && msg.type === "answer") quality.negotiated();
-      if (pc.connectionState === "connected") recovery.stop();
-      else if (!gotRemoteAnswer && role === "caller" && !closed) recovery.watchInitial();
+      if (!reconcileConnection() && !gotRemoteAnswer && role === "caller" && !closed)
+        recovery.watchInitial();
       gotRemoteAnswer = true;
       await flushPendingIce();
       opts.onNote?.(msg.type === "screen-answer" ? "got-screen-answer" : "got-remote-answer");

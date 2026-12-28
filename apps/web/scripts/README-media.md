@@ -34,9 +34,17 @@ Run `pnpm --filter @logoshome/web build` followed by `node apps/web/scripts/chec
 With Vite and the development Worker running, configure a dedicated test coturn with both UDP and TCP listeners. Set `TURN_URIS` to an array containing its UDP URL only to exercise the server's TCP fallback. A browser governed by a proxy-only WebRTC policy also needs a working HTTP CONNECT proxy with access to that TURN endpoint. If the proxy listens locally, set `TURN_TEST_PROXY_PORT` to its port. This option is restricted to loopback and used only by the Playwright process. Leave it unset on a network with direct TURN access.
 
 ```sh
-TEST_RELAY=1 TEST_RECONNECT=1 TEST_BRIDGE=1 node apps/web/scripts/test-mobile-media.mjs
+TEST_RELAY=1 TEST_RECONNECT=1 TEST_ONE_SIDED=1 TEST_BRIDGE=1 node apps/web/scripts/test-mobile-media.mjs
 ```
 
 The check inspects each selected local ICE candidate. With a proxy it requires a TCP or TLS relay. It cuts the answerer's signaling connection during audio and both connections during video. After a new ICE username fragment is negotiated on each endpoint, inbound audio bytes and decoded video frames must increase again. For an initial outage drill, make the isolated test relay unavailable for the first three seconds of the audio call, then bring it back. The initial answer watchdog should retry without another incoming ring.
 
 `TEST_BRIDGE=1` runs Capacitor's JS plugin dispatch with simulated Android and iOS callbacks. It exercises push registration, token rotation, delivery after listener suspension, expired and dismissed notifications, delayed output switching, rejection, external devices, and teardown. The push HTTP endpoint is mocked in this mode. Validate the production provider and physical audio paths separately on signed devices.
+
+With `TEST_ONE_SIDED=1` and `TEST_RECONNECT=1`, only the answerer receives a simulated ICE disconnect first. Both endpoints must negotiate fresh ICE credentials on the original sockets and return to the active call timer before testing socket loss. Deploy the Worker with support for the `ice-restart` request before rolling out clients. Only the caller originates a new offer.
+
+Run `VOICE_ONLY=1 node apps/web/scripts/test-mobile-media.mjs` with local Vite and Wrangler to test microphone denial, recording, gesture reversal, locking, preview, upload retry, waveform scrubbing, adjacent playback at shared speed and interruption. This uses Chromium's synthetic microphone, two disposable accounts, and no TURN server.
+
+The voice pass also leaves an active recording, reopens its draft, and drops the first successful message response **after** the local Worker commits it. A retry must reuse the same request ID, recipient envelope and encrypted upload, return the same message ID, and leave exactly two distinct notes in the receiver's timeline for the playback check.
+
+An unsent recording belongs to the current messaging screen and membership. Switching conversations preserves it. Closing the screen, reloading or signing out clears it. This is session-only recovery. Neither the raw recording nor the retry envelope is part of text-draft backup. Native recording files are temporary and are deleted on send, discard or screen teardown.

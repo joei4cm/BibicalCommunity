@@ -292,7 +292,12 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
             let timeout = DispatchWorkItem { [weak self] in self?.ended?(.failed) }
             iceDeadline = timeout
             DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: timeout)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+                guard let self = self, !self.connected, self.iceDeadline === timeout else { return }
+                self.send(["type": "ice-restart"])
+            }
+            // Keep a healthy signal path while waiting for the restart offer.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
                 guard let self = self, !self.connected, !self.recovery.active,
                       self.iceDeadline === timeout, let task = self.socket else { return }
                 self.lost(task)

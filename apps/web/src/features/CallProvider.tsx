@@ -500,7 +500,10 @@ export function CallProvider({ children }: { children: ReactNode }) {
             if (!active()) return;
             if (m === "signal-error") return;
             if (m === "signal-reconnecting" || m === "signal-restored") {
-              setCallNote(m === "signal-reconnecting" ? t("chat.reconnecting") : null);
+              const pc = callRef.current?.pc;
+              const restored = m === "signal-restored" && pc?.connectionState === "connected" &&
+                pc.iceConnectionState !== "disconnected" && pc.iceConnectionState !== "failed";
+              setCallNote(restored ? null : t("chat.reconnecting"));
               return;
             }
             if (m === "signal-closed") {

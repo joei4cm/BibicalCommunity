@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { voiceDrag, type VoiceDelivery, type VoiceDrafts } from "@logoshome/shared";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import {
   MAX_RECORD_MS,
@@ -11,9 +12,10 @@ import { formatCallDuration } from "../lib/call-duration";
 import { VoicePlayer, Waveform } from "./VoicePlayer";
 import { Icon, IconSend } from "./icons";
 
-type Draft = { file: File; voice: VoiceNote };
+export type RecordedVoice = { file: File; voice: VoiceNote };
 type Capture = {
   recorder: MediaRecorder;
+  save: (clip?: RecordedVoice) => void;
   started: number;
   pausedAt?: number;
   samples: number[];
@@ -36,24 +38,39 @@ function release(c: Capture) {
 // Always review before sending, including after a phone interruption.
 export function VoiceRecorder({
   disabled,
+  store,
+  membership,
   send,
 }: {
   disabled: boolean;
-  send: (file: File, voice: VoiceNote) => Promise<boolean>;
+  store: VoiceDrafts<RecordedVoice>;
+  membership: string;
+  send: (file: File, voice: VoiceNote, delivery: VoiceDelivery) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
   const active = useRef<Capture | null>(null);
   const generation = useRef(0);
   const startedByPointer = useRef(false);
+  const sendPress = useRef<HTMLButtonElement | null>(null);
   const gesture = useRef<{ id: number; x: number; y: number; start: number } | null>(null);
-  const [state, setState] = useState<
-    "idle" | "asking" | "recording" | "paused" | "closing" | "preview" | "sending"
-  >("idle");
+  const [capture, setState] = useState<"idle" | "asking" | "recording" | "paused" | "closing">(
+    "idle",
+  );
+  const [armed, setArmed] = useState(false);
+  const [locked, setLocked] = useState(false);
   const [held, setHeld] = useState(false);
   const [error, setError] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const [bars, setBars] = useState<number[]>([]);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const row = useSyncExternalStore(store.subscribe, store.snapshot).get(membership);
+  const draft = row?.clip;
+  const state = draft
+    ? row.sending
+      ? "sending"
+      : "preview"
+    : capture === "idle" && row
+      ? "closing"
+      : capture;
   const [url, setUrl] = useState("");
   useEffect(() => {
     if (!draft) {
@@ -77,15 +94,19 @@ export function VoiceRecorder({
   }, []);
   function discard() {
     cancel();
-    setDraft(null);
+    store.discard(membership);
     setState("idle");
     setError("");
     setHeld(false);
+    setArmed(false);
+    setLocked(false);
   }
   const stop = useCallback(() => {
     const c = active.current;
     gesture.current = null;
     setHeld(false);
+    setLocked(false);
+    setArmed(false);
     if (!c) {
       generation.current++;
       setState((stage) => (stage === "asking" ? "idle" : stage));
@@ -105,12 +126,12 @@ export function VoiceRecorder({
     window.addEventListener("pagehide", stop);
     document.addEventListener("visibilitychange", hide);
     return () => {
-      cancel();
+      stop();
       window.removeEventListener("lh:call-start", stop);
       window.removeEventListener("pagehide", stop);
       document.removeEventListener("visibilitychange", hide);
     };
-  }, [cancel, stop]);
+  }, [stop]);
   useEffect(() => {
     if (!error) return;
     const timer = setTimeout(() => setError(""), 5000);
@@ -127,6 +148,8 @@ export function VoiceRecorder({
     const epoch = ++generation.current;
     setError("");
     setElapsed(0);
+    setArmed(false);
+    setLocked(false);
     setBars([]);
     setState("asking");
     let stream: MediaStream | undefined;
@@ -145,7 +168,13 @@ export function VoiceRecorder({
         audioBitsPerSecond: 48000,
       });
       const parts: Blob[] = [];
-      const c: Capture = { recorder, started: performance.now(), samples: [] };
+      const save = store.reserve(membership);
+      if (!save) {
+        stream.getTracks().forEach((track) => track.stop());
+        setState("idle");
+        return;
+      }
+      const c: Capture = { recorder, save, started: performance.now(), samples: [] };
       active.current = c;
       recorder.ondataavailable = (e) => {
         if (e.data.size) parts.push(e.data);
@@ -156,6 +185,7 @@ export function VoiceRecorder({
         release(c);
         const durationMs = c.duration ?? duration(c);
         if (!parts.length || durationMs < MIN_RECORD_MS) {
+          c.save();
           setError(durationMs < MIN_RECORD_MS ? "chat.voiceShort" : "chat.recordFailed");
           setState("idle");
           return;
@@ -163,8 +193,8 @@ export function VoiceRecorder({
         const type = recorder.mimeType || parts[0]!.type;
         const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
         const file = new File(parts, t("chat.voice") + "." + ext, { type });
-        setDraft({ file, voice: { durationMs, waveform: voicePeaks(c.samples) } });
-        setState("preview");
+        c.save({ file, voice: { durationMs, waveform: voicePeaks(c.samples) } });
+        setState("idle");
       };
       recorder.onerror = () => {
         if (active.current === c) {
@@ -226,25 +256,26 @@ export function VoiceRecorder({
       c.pausedAt = undefined;
       setState("recording");
     }
-    for (const track of c.recorder.stream.getAudioTracks()) track.enabled = c.pausedAt === undefined;
+    for (const track of c.recorder.stream.getAudioTracks())
+      track.enabled = c.pausedAt === undefined;
   }
 
   async function submit() {
     if (!draft || disabled || state !== "preview") return;
     window.dispatchEvent(new Event("lh:voice-start"));
-    setState("sending");
     setError("");
-    if (await send(draft.file, draft.voice)) discard();
-    else {
-      setState("preview");
-      setError("chat.voiceRetry");
-    }
+    await store.submit(membership, (clip, delivery) => send(clip.file, clip.voice, delivery));
   }
   return (
-    <div className={"voice-recorder " + state} data-testid="voice-recorder">
-      {error && (
+    <div
+      className={"voice-recorder " + state}
+      data-testid="voice-recorder"
+      data-cancel={armed || undefined}
+      data-locked={locked || undefined}
+    >
+      {(error || row?.failed) && (
         <span className="voice-alert" role="alert">
-          {t(error)}
+          {t(error || (row?.delivery.pending ? "chat.voiceUnconfirmed" : "chat.voiceRetry"))}
         </span>
       )}
       {state !== "idle" && (
@@ -260,7 +291,7 @@ export function VoiceRecorder({
             <Icon name="trash" />
           </button>
           {draft && url ? (
-            <VoicePlayer src={url} voice={draft.voice} />
+            <VoicePlayer disabled={disabled || state === "sending"} src={url} voice={draft.voice} />
           ) : (
             <div className="voice-live">
               <span className="voice-dot" />
@@ -270,15 +301,23 @@ export function VoiceRecorder({
               ) : state === "asking" || state === "closing" ? (
                 <span>{t("common.loading")}</span>
               ) : held ? (
-                <small>{t("chat.slideCancel")}</small>
+                <small role="status">{t(armed ? "chat.releaseCancel" : "chat.slideCancel")}</small>
               ) : (
-                <Waveform bars={bars} />
+                <>
+                  {locked && (
+                    <small className="voice-locked" role="status">
+                      <Icon name="lock" />
+                      {t("chat.voiceLocked")}
+                    </small>
+                  )}
+                  <Waveform bars={bars} />
+                </>
               )}
             </div>
           )}
         </>
       )}
-      {held && state === "recording" && (
+      {held && !armed && state === "recording" && (
         <span className="voice-lock" aria-hidden>
           <Icon name="up" />
           <Icon name="lock" />
@@ -299,12 +338,44 @@ export function VoiceRecorder({
         <button
           type="button"
           className="voice-main"
+          key="send"
           data-testid="voice-send"
-          onClick={submit}
-          aria-label={t("chat.send")}
+          onPointerDown={(e) => {
+            sendPress.current = e.isPrimary && e.button === 0 ? e.currentTarget : null;
+          }}
+          onPointerCancel={() => {
+            sendPress.current = null;
+          }}
+          onClick={(e) => {
+            // The stop gesture may produce a delayed click after MediaRecorder
+            // has finalized. Only a new press on this preview may send it.
+            // Keyboard and assistive activations use click detail zero.
+            const pressed = sendPress.current === e.currentTarget;
+            sendPress.current = null;
+            if (pressed || e.detail === 0) void submit();
+          }}
+          aria-label={t(row?.failed ? "comms.retry" : "chat.send")}
           disabled={disabled || state === "sending"}
         >
-          {state === "sending" ? "…" : <IconSend />}
+          {state === "sending" ? (
+            "…"
+          ) : row?.failed ? (
+            <svg
+              aria-hidden="true"
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M3 4v6h6M3.4 10a9 9 0 1 1 1.8 8" />
+            </svg>
+          ) : (
+            <IconSend />
+          )}
         </button>
       ) : (
         <button
@@ -319,28 +390,52 @@ export function VoiceRecorder({
             if (!e.isPrimary || e.button !== 0) return;
             startedByPointer.current = state === "idle";
             if (state !== "idle") return;
+            if (disabled) return;
             e.currentTarget.setPointerCapture(e.pointerId);
-            gesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY, start: performance.now() };
+            gesture.current = {
+              id: e.pointerId,
+              x: e.clientX,
+              y: e.clientY,
+              start: performance.now(),
+            };
             setHeld(true);
             void begin();
           }}
           onPointerMove={(e) => {
             const g = gesture.current;
             if (!g || g.id !== e.pointerId) return;
-            if (g.x - e.clientX > 72) discard();
-            else if (g.y - e.clientY > 64) {
+            const intent = voiceDrag(e.clientX - g.x, e.clientY - g.y);
+            setArmed(intent === "cancel");
+            if (intent === "lock") {
+              setLocked(true);
               gesture.current = null;
               setHeld(false);
             }
           }}
-          onPointerCancel={() => {
-            if (gesture.current) discard();
+          onLostPointerCapture={(e) => {
+            if (gesture.current?.id === e.pointerId) discard();
+          }}
+          onPointerCancel={(e) => {
+            if (gesture.current?.id === e.pointerId) discard();
           }}
           onPointerUp={(e) => {
             if (e.button !== 0 || !e.isPrimary) return;
             const g = gesture.current;
             gesture.current = null;
             setHeld(false);
+            setArmed(false);
+            if (g) {
+              const intent = voiceDrag(e.clientX - g.x, e.clientY - g.y);
+              if (intent === "cancel") {
+                discard();
+                setError("chat.voiceDiscarded");
+                return;
+              }
+              if (intent === "lock") {
+                setLocked(true);
+                return;
+              }
+            }
             // Finish on pointerup. A preceding swipe or permission prompt can
             // suppress the synthetic click on mobile browsers.
             if (!startedByPointer.current || (g && performance.now() - g.start > 500)) stop();
@@ -351,7 +446,13 @@ export function VoiceRecorder({
             else if (state === "recording" || state === "paused") stop();
           }}
         >
-          {state === "idle" ? <Icon name="mic" /> : <span className="voice-stop" />}
+          {state === "idle" ? (
+            <Icon name="mic" />
+          ) : armed ? (
+            <Icon name="trash" />
+          ) : (
+            <span className="voice-stop" />
+          )}
         </button>
       )}
     </div>

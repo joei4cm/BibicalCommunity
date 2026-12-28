@@ -31,7 +31,18 @@ test("a half-open socket is replaced, stale events are ignored, and closing canc
   const notes: string[] = [];
   const link = new CallLink("wss://local.test/ws?token=example", (msg) => notes.push(msg));
   link.send({ type: "ring" });
+  sockets[0]!.received("pong");
+  assert.equal(link.ready, false);
+  t.mock.timers.tick(6000);
+  link.probe(); // returning online bypasses backoff without spawning duplicate sockets
+  link.probe();
+  assert.equal(sockets.length, 2);
+  sockets.shift();
+  assert.equal(sockets[0]!.url, "wss://local.test/ws?token=example");
   sockets[0]!.received("joined");
+  assert.equal(link.ready, true);
+  assert.deepEqual(sockets[0]!.sent, ['{"type":"ring"}']);
+  notes.length = 0;
   link.probe();
   t.mock.timers.tick(5500);
   link.send({ type: "ice" });

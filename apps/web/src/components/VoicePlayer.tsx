@@ -1,3 +1,4 @@
+import { nextVoiceRate, voiceFraction, type VoiceSlot } from "@logoshome/shared";
 import { useState, useRef, useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { VoiceNote } from "../lib/voice-message";
@@ -22,45 +23,91 @@ export function Waveform({ bars, progress = 1 }: { bars: number[]; progress?: nu
     </span>
   );
 }
-export function VoicePlayer({ src, voice }: { src: string; voice: VoiceNote }) {
+export function VoicePlayer({
+  src,
+  voice,
+  slot,
+  disabled,
+}: {
+  src: string;
+  voice: VoiceNote;
+  slot?: VoiceSlot;
+  disabled?: boolean;
+}) {
   const { t } = useTranslation();
   const ref = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
   const speed = useSyncExternalStore(subscribe, () => playbackRate);
+  const drag = useRef<{ pointer: number; resume: boolean } | null>(null);
   const [seeking, setSeeking] = useState(false);
   useEffect(() => {
     if (ref.current) ref.current.playbackRate = speed;
   }, [speed]);
   const [failed, setFailed] = useState(false);
   const length = voice.durationMs / 1000;
+  const queue = slot?.queue;
+  const id = slot?.id;
+  function pause() {
+    if (id) queue?.pause(id);
+    if (drag.current) drag.current.resume = false;
+    ref.current?.pause();
+  }
+  function play(continued = false) {
+    const el = ref.current;
+    if (!el || disabled || (continued && document.hidden)) return;
+    window.dispatchEvent(new Event("lh:voice-start"));
+    if (id) queue?.start(id);
+    if (el.error) el.load();
+    if (continued || el.ended) el.currentTime = 0;
+    el.playbackRate = playbackRate;
+    setFailed(false);
+    void el.play().catch((err) => {
+      if (err.name !== "AbortError") {
+        if (id) queue?.pause(id);
+        setFailed(true);
+      }
+    });
+  }
   useEffect(() => {
     const el = ref.current!;
-    const pause = () => el.pause();
+    if (disabled) pause();
+    const unregister = id && !disabled ? queue?.register(id, () => play(true)) : undefined;
+    const hide = () => {
+      if (document.hidden) pause();
+    };
     window.addEventListener("lh:call-start", pause);
     window.addEventListener("lh:voice-start", pause);
+    document.addEventListener("visibilitychange", hide);
     return () => {
-      pause();
+      unregister?.();
+      el.pause();
+      document.removeEventListener("visibilitychange", hide);
       window.removeEventListener("lh:call-start", pause);
       window.removeEventListener("lh:voice-start", pause);
     };
-  }, []);
-  function toggle() {
+  }, [queue, id, disabled]);
+  function point(e: React.PointerEvent<HTMLInputElement>) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return voiceFraction(e.clientX - rect.left, rect.width) * length;
+  }
+  function finishSeek(e: React.PointerEvent<HTMLInputElement>, cancelled = false) {
+    const motion = drag.current;
+    if (!motion || motion.pointer !== e.pointerId) return;
+    drag.current = null;
     const el = ref.current!;
-    if (!el.paused) {
-      el.pause();
-      return;
-    }
-    window.dispatchEvent(new Event("lh:voice-start"));
-    if (failed) el.load();
-    el.playbackRate = speed;
-    setFailed(false);
-    void el.play().catch((err) => {
-      if (err.name !== "AbortError") setFailed(true);
-    });
+    if (!cancelled) el.currentTime = point(e);
+    setPosition(el.currentTime);
+    setSeeking(false);
+    if (motion.resume) play();
   }
   return (
-    <div className="voice-player" data-testid="voice-player">
+    <div
+      className="voice-player"
+      data-testid="voice-player"
+      data-seeking={seeking || undefined}
+      data-playing={playing || undefined}
+    >
       <audio
         ref={ref}
         src={src}
@@ -68,11 +115,12 @@ export function VoicePlayer({ src, voice }: { src: string; voice: VoiceNote }) {
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onTimeUpdate={(e) => {
-          if (!seeking && !e.currentTarget.ended) setPosition(e.currentTarget.currentTime);
+          if (!drag.current && !e.currentTarget.ended) setPosition(e.currentTarget.currentTime);
         }}
         onEnded={() => {
           setPlaying(false);
           setPosition(0);
+          if (!disabled && slot && !drag.current) slot.queue.finish(slot.id, slot.next);
         }}
         onError={() => setFailed(true)}
       />
@@ -81,43 +129,63 @@ export function VoicePlayer({ src, voice }: { src: string; voice: VoiceNote }) {
         data-testid="voice-play"
         type="button"
         aria-label={t(playing ? "chat.voicePause" : "chat.voicePlay")}
-        onClick={toggle}
+        disabled={disabled}
+        onClick={() => (ref.current?.paused ? play() : pause())}
       >
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
           <path d={playing ? "M6 4h4v16H6zM14 4h4v16h-4z" : "M6 3v18l15-9z"} />
         </svg>
       </button>
       <div className="voice-track">
-        {voice.waveform.length > 0 && <Waveform bars={voice.waveform} progress={position / length} />}
+        {voice.waveform.length > 0 && (
+          <Waveform bars={voice.waveform} progress={position / length} />
+        )}
         <input
           type="range"
           min={0}
           max={length}
           step={0.05}
           aria-label={t("chat.voiceSeek")}
-          aria-valuetext={formatCallDuration(position) + " / " + formatCallDuration(Math.ceil(length))}
-          onPointerDown={() => setSeeking(true)}
-          onPointerUp={() => setSeeking(false)}
-          onPointerCancel={() => setSeeking(false)}
-          onBlur={() => setSeeking(false)}
+          aria-valuetext={
+            formatCallDuration(position) + " / " + formatCallDuration(Math.ceil(length))
+          }
+          disabled={disabled}
+          onPointerDown={(e) => {
+            if (!e.isPrimary || e.button !== 0) return;
+            e.preventDefault();
+            const el = ref.current!;
+            drag.current = { pointer: e.pointerId, resume: !el.paused };
+            el.pause();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            setPosition(point(e));
+            setSeeking(true);
+          }}
+          onPointerMove={(e) => {
+            if (drag.current?.pointer === e.pointerId) setPosition(point(e));
+          }}
+          onPointerUp={(e) => finishSeek(e)}
+          onPointerCancel={(e) => finishSeek(e, true)}
+          onLostPointerCapture={(e) => finishSeek(e, true)}
           value={Math.min(position, length)}
           onChange={(e) => {
+            if (drag.current) return;
             const value = e.target.valueAsNumber;
             ref.current!.currentTime = value;
             setPosition(value);
           }}
         />
         <time>
-          {playing || position > 0 ? formatCallDuration(position) + " / " : ""}
+          {playing || seeking || position > 0 ? formatCallDuration(position) + " / " : ""}
           {formatCallDuration(Math.ceil(length))}
         </time>
       </div>
       <button
         type="button"
         className="voice-speed"
+        data-testid="voice-speed"
         aria-label={t("chat.voiceSpeed") + " " + speed + "×"}
         onClick={() => {
-          playbackRate = speed === 2 ? 1 : speed + 0.5;
+          playbackRate = nextVoiceRate(speed);
           window.dispatchEvent(new Event("lh:voice-speed"));
         }}
       >

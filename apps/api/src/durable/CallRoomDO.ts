@@ -163,7 +163,7 @@ export class CallRoomDO implements DurableObject {
         fromWs.send(JSON.stringify({ type: "native-accepted", resumeToken: session.resumeToken }));
         return;
       }
-      if (!["hangup", "answer", "screen-answer", "ice"].includes(String(type))) return;
+      if (!["hangup", "answer", "screen-answer", "ice", "ice-restart"].includes(String(type))) return;
     }
     if (!isCallSignalType(type)) {
       fromWs.send(JSON.stringify({ type: "error", error: "invalid_type" }));
@@ -175,7 +175,9 @@ export class CallRoomDO implements DurableObject {
     const from = fromUserId ?? "anonymous";
     // Older native clients send a bare hangup when the user rejects the invite.
     if (!session.active && type === "hangup" && !payload.reason) payload.reason = "declined";
-    const stamped = JSON.stringify({ ...payload, from: fromUserId });
+    const stamped = type === "ice-restart"
+      ? JSON.stringify({ type, from: fromUserId })
+      : JSON.stringify({ ...payload, from: fromUserId });
 
     if (type === "ring") {
       if (this.buffered?.ring || this.owner) return;
