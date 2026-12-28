@@ -426,6 +426,8 @@ try {
     console.log(
       "voice drafts survive navigation, one upload and receipt after a lost acknowledgement",
     );
+    // Continuous playback intentionally pauses for a hidden document.
+    await b.bringToFront();
     await b.locator(".voice-track input").first().fill("0");
     await id(b, "voice-play").first().tap();
     await b.waitForFunction(
@@ -477,6 +479,7 @@ try {
     await b.locator(".voice-text p").filter({ hasText: "离线识别" }).waitFor();
     console.log("local speech track, cleanup and unavailable-language fallback passed");
 
+    await a.bringToFront();
     const records = () =>
       a.evaluate(async () => {
         const db = await new Promise((resolve) => {
@@ -499,6 +502,16 @@ try {
             !new TextDecoder().decode(row.data).includes("waveform"),
         );
       });
+    async function verifyRecords(count) {
+      // The UI can repaint before the IndexedDB transaction commits. Wait for
+      // the durable result even when screenshot capture is disabled in CI.
+      let values = await records();
+      for (let i = 0; i < 60 && values.length !== count; i++) {
+        await a.waitForTimeout(100);
+        values = await records();
+      }
+      assert.deepEqual(values, Array(count).fill(true));
+    }
     async function take() {
       await id(a, "voice-start").tap();
       await a.locator(".voice-recorder.recording").waitFor();
@@ -509,8 +522,7 @@ try {
     await take();
     await id(a, "chat-back-list").tap();
     await a.locator(".draft-label").first().waitFor();
-    for (let i = 0; i < 60 && (await records()).length !== 1; i++) await a.waitForTimeout(100);
-    assert.deepEqual(await records(), [true]);
+    await verifyRecords(1);
     await a.reload();
     await a.locator(".convo-row-preview .draft-label").first().waitFor();
     await a.locator(".convo-row").first().tap();
@@ -533,14 +545,13 @@ try {
     await id(a, "voice-send").tap();
     await id(a, "voice-queue").locator(":scope > div").nth(2).waitFor();
     await shot(a, "voice-queued");
-    assert.deepEqual(await records(), [true, true, true]);
+    await verifyRecords(3);
     assert.equal(await id(b, "voice-player").count(), 2);
     await a.context().setOffline(false);
     await id(b, "voice-player").nth(3).waitFor({ timeout: 30000 });
     await b.getByText("排队的平安问候", { exact: true }).first().waitFor();
     await id(a, "voice-queue").waitFor({ state: "hidden" });
-    for (let i = 0; i < 40 && (await records()).length; i++) await a.waitForTimeout(100);
-    assert.deepEqual(await records(), []);
+    await verifyRecords(0);
     assert.equal(await id(b, "voice-player").count(), 4);
     console.log("encrypted recording reload, playback and mixed offline sends passed");
     console.log("continuous playback, shared speed and call interruption passed");
@@ -701,6 +712,13 @@ try {
   }
   assert.deepEqual(errors, []);
 } catch (e) {
+  if (process.env.GITHUB_ACTIONS) {
+    // Include the failing assertion location in the check itself. Avoid
+    // printing message bodies, credentials, request dumps or full URLs.
+    const line = e.stack?.match(/test-mobile-media\.mjs:(\d+):/)?.[1] ?? 1;
+    const summary = String(e.message).split("\n")[0].split("http")[0].slice(0, 110);
+    console.error(`::error file=apps/web/scripts/test-mobile-media.mjs,line=${line}::${e.name} at line ${line} — ${summary}`);
+  }
   for (const p of [a, b])
     if (p && !p.isClosed()) {
       await shot(p, p === a ? "failure-a" : "failure-b");
