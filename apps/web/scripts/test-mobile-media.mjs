@@ -298,15 +298,24 @@ try {
     assert.equal(await a.evaluate(() => window.inputs.at(-1).enabled), true);
     await a.waitForTimeout(800);
     await shot(a, "recording");
+    const beforePreview = [];
+    const watchUpload = (req) => {
+      if (req.url().endsWith("/v1/media/upload-url")) beforePreview.push(req.url());
+    };
+    a.on("request", watchUpload);
     await id(a, "voice-stop").tap();
     await id(a, "voice-send").waitFor();
-    await id(a, "voice-play").click();
+    // Reproduce the compatibility click delivered after the stop pointerup.
+    await id(a, "voice-send").dispatchEvent("click", { detail: 1 });
+    await a.locator(".voice-recorder.preview [data-testid=voice-play]").click();
     await a.waitForFunction(
       () => document.querySelector(".voice-player audio")?.currentTime > 0.12,
     );
+    assert.equal(beforePreview.length, 0);
+    a.off("request", watchUpload);
     await shot(a, "voice-review");
     await id(a, "chat-back-list").tap();
-    await a.locator(".convo-row-preview").filter({ hasText: "语音消息" }).waitFor();
+    await a.locator(".convo-row-preview").filter({ hasText: "草稿 · 语音消息" }).waitFor();
     await shot(a, "voice-draft");
     await a.locator(".convo-row").first().tap();
     await id(a, "voice-send").waitFor();

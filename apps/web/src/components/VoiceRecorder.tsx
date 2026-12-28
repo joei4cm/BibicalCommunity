@@ -51,6 +51,7 @@ export function VoiceRecorder({
   const active = useRef<Capture | null>(null);
   const generation = useRef(0);
   const startedByPointer = useRef(false);
+  const sendPress = useRef<HTMLButtonElement | null>(null);
   const gesture = useRef<{ id: number; x: number; y: number; start: number } | null>(null);
   const [capture, setState] = useState<"idle" | "asking" | "recording" | "paused" | "closing">(
     "idle",
@@ -337,8 +338,22 @@ export function VoiceRecorder({
         <button
           type="button"
           className="voice-main"
+          key="send"
           data-testid="voice-send"
-          onClick={submit}
+          onPointerDown={(e) => {
+            sendPress.current = e.isPrimary && e.button === 0 ? e.currentTarget : null;
+          }}
+          onPointerCancel={() => {
+            sendPress.current = null;
+          }}
+          onClick={(e) => {
+            // The stop gesture may produce a delayed click after MediaRecorder
+            // has finalized. Only a new press on this preview may send it.
+            // Keyboard and assistive activations use click detail zero.
+            const pressed = sendPress.current === e.currentTarget;
+            sendPress.current = null;
+            if (pressed || e.detail === 0) void submit();
+          }}
           aria-label={t(row?.failed ? "comms.retry" : "chat.send")}
           disabled={disabled || state === "sending"}
         >
