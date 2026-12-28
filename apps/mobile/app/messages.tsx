@@ -1,3 +1,12 @@
+import NetInfo from "@react-native-community/netinfo";
+import { mobileVoiceDisk } from "../src/voice-disk";
+import {
+  type Outgoing,
+  voiceTarget,
+  voiceAudience,
+  watchCallQuality,
+  type CallQuality,
+} from "@logoshome/shared";
 import { useMessageTools } from "../src/MessageTools";
 import { canPublish, channelInvitePath, channelInviteToken, type ChannelPreview, type MessageActivity } from "@logoshome/shared";
 import { JoinGroup, GroupTools, useMobileBoard } from "../src/GroupBoard";
@@ -24,7 +33,7 @@ import { useRouter, useLocalSearchParams } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useChatDraft } from "../src/use-chat-draft";
 import { randomUUID } from "expo-crypto";
-import { createVoiceDrafts, PlayVoice, RecordVoice } from "../src/VoiceMessage";
+import { type Clip, createVoiceDrafts, uploadVoice, PlayVoice, RecordVoice } from "../src/VoiceMessage";
 import { useVisibleReceipt } from "../src/use-visible-receipt";
 import { type VoiceDelivery, VoiceQueue, unreadMessages, chatMatches, messageReceiptState, t, parseChatPayload, formatCallDuration } from "@logoshome/shared";
 import { api, getApiBase, getToken, hydrateToken } from "../src/api";
@@ -99,6 +108,7 @@ export default function MessagesScreen() {
   const [routeBusy, setRouteBusy] = useState(false);
   const [routeError, setRouteError] = useState(false);
   const speaker = route === "speaker";
+  const [quality,setQuality] = useState<CallQuality>();
   const [recovering, setRecovering] = useState(false);
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
@@ -203,9 +213,33 @@ export default function MessagesScreen() {
 
   const selected = conversations.find((c) => c.id === selectedId) ?? null;
   const endpoint = getApiBase();
-  const recordings = useMemo(() => createVoiceDrafts(), [endpoint, selfUserId]);
+  const recordings = useMemo(
+    () => createVoiceDrafts(selfUserId ? mobileVoiceDisk(endpoint, selfUserId) : undefined),
+    [endpoint, selfUserId],
+  );
+  const savingOfflineText = useRef(false);
+  const [connected, setConnected] = useState<boolean | null>(null);
+  useEffect(
+    () =>
+      NetInfo.addEventListener((info) =>
+        setConnected(
+          info.isConnected === false || info.isInternetReachable === false ? false : info.isConnected,
+        ),
+      ),
+    [],
+  );
   const voiceDrafts = useSyncExternalStore(recordings.subscribe, recordings.snapshot);
-  useEffect(() => recordings.clear, [recordings]);
+  useEffect(() => {
+    void recordings.restore();
+    return recordings.clear;
+  }, [recordings]);
+  const queued = useMemo(
+    () =>
+      [...voiceDrafts]
+        .filter(([key]) => key.startsWith("take:"))
+        .sort((a, b) => (a[1].delivery.queuedAt ?? 0) - (b[1].delivery.queuedAt ?? 0)),
+    [voiceDrafts],
+  );
   const voiceQueue = useMemo(() => new VoiceQueue(), [selectedId, selected?.membership.id]);
   const channelRevision = useRef(selected?.channelRevision);
   channelRevision.current = selected?.channelRevision;
@@ -272,6 +306,8 @@ export default function MessagesScreen() {
     isChannel,
   );
   function voicePreview(membership: string) {
+    const waiting=queued.find(([,r])=>r.membership===membership);
+    if(waiting)return " · "+t(locale,waiting[1].failed?"chat.queueReview":"chat.queueWaiting");
     const row = voiceDrafts.get(membership);
     if (!row?.clip) return "";
     const label = t(locale, row.delivery.pending ? "draft.pending" : "chat.draftLabel");
@@ -636,17 +672,29 @@ export default function MessagesScreen() {
     }
   }
 
-  async function send(envelope?: string, retry = false, delivery?: VoiceDelivery) {
+  async function send(envelope?: string, retry = false, delivery?: VoiceDelivery, thread = selected) {
     const session = getToken();
     const server = getApiBase();
-    if (readOnly || muted || alone || !selected || !selectedId || !session || !selfUserId) return false;
+    if (!thread || !session || !selfUserId || (!delivery?.target && (readOnly || muted || alone))) return false;
+    const isChannel = thread.kind === "channel";
+    if(!envelope&&!retry&&connected===false&&composer&&draft.ready&&!draft.pending&&!draft.sending){
+      if (savingOfflineText.current) return false;
+      savingOfflineText.current = true;
+      try {
+        const stored = await recordings.enqueueText(draft.text.trim(), voiceTarget(thread));
+        if (stored && composer.read().revision === draft.revision) await composer.edit("");
+        return stored;
+      } finally {
+        savingOfflineText.current = false;
+      }
+    }
     const attempt = envelope ? undefined : composer?.begin(retry);
     if (!envelope && !attempt) return false;
-    const conversationId = selectedId;
+    const conversationId = thread.id;
     const text = envelope ?? attempt!.text;
-    let peers = selected.peerUserIds ?? [];
-    let expiresAt = selected?.disappearingTtlSec
-      ? Date.now() + selected.disappearingTtlSec * 1000
+    let peers = thread.peerUserIds ?? [];
+    let expiresAt = thread.disappearingTtlSec
+      ? Date.now() + thread.disappearingTtlSec * 1000
       : undefined;
     const tempId = `temp_${Date.now().toString(36)}`;
     let requestId: string | undefined;
@@ -657,14 +705,15 @@ export default function MessagesScreen() {
       let mode: string;
 
       if (isChannel && !attempt?.pending && !delivery?.pending) {
-        const audience = await api<{ peerUserIds: string[] }>("/v1/chat/channels/" + conversationId);
+        const audience = await api<{ revision?: string; peerUserIds: string[] }>("/v1/chat/channels/" + conversationId);
+        if (delivery?.target && audience.revision !== thread.channelRevision) throw new Error("channel_changed");
         peers = audience.peerUserIds??[];
         if (!peers.length || !selfUserId) throw new Error("channel_empty");
       }
       const pending = delivery?.pending ?? attempt?.pending;
       if (pending) {
         ({ ratchetHeader, ciphertext, mode, expiresAt } = pending);
-      } else if ((selected.kind === "group" || isChannel) && peers.length >= 1 && selfUserId) {
+      } else if ((thread.kind === "group" || isChannel) && peers.length >= 1 && selfUserId) {
         const fanout = await encryptGroupFanout({
           conversationId,
           plaintext: text,
@@ -685,6 +734,7 @@ export default function MessagesScreen() {
       if (delivery) {
         delivery.pending ??= { requestId: randomUUID(), plaintext: text, ratchetHeader, ciphertext, mode, expiresAt };
         requestId = delivery.pending.requestId;
+        await delivery.checkpoint?.();
       } else requestId = await attempt?.prepare({ ratchetHeader, ciphertext, mode, expiresAt });
       if (getToken() !== session || getApiBase() !== server) throw new Error("send_cancelled");
       const createdAt = Date.now();
@@ -697,11 +747,11 @@ export default function MessagesScreen() {
         createdAt,
         expiresAt: expiresAt ?? null,
       };
-      if (activeId.current !== conversationId) throw new Error("send_cancelled");
+      if (!delivery && activeId.current !== conversationId) throw new Error("send_cancelled");
       const alreadyVisible = delivery && messagesRef.current.some(m =>
         !m.id.startsWith("temp_") && m.senderUserId === selfUserId &&
         m.ciphertext === ciphertext && m.ratchetHeader === ratchetHeader);
-      if (!alreadyVisible) {
+      if (!alreadyVisible && activeId.current === conversationId) {
         setMessages((prev) => {
           const next = [...prev, optimistic];
           messagesRef.current = next;
@@ -767,6 +817,42 @@ export default function MessagesScreen() {
     }
   }
 
+
+  async function deliverQueued({ clip, text }: Outgoing<Clip>, delivery: VoiceDelivery) {
+    const session = getToken();
+    const target = delivery.target;
+    if (!target || !session || !selfUserId || endpoint !== getApiBase()) return false;
+    const list = await api<{ conversations: Conversation[] }>("/v1/chat/conversations");
+    const thread = list.conversations.find(
+      (c) => c.id === target.id && c.membership.id === target.membership,
+    );
+    if (
+      !thread ||
+      session !== getToken() ||
+      voiceAudience(thread) !== target.audience ||
+      (thread.kind === "channel" && !canPublish(thread.membership.role)) ||
+      (thread.group?.members.find((m) => m.userId === selfUserId)?.mutedUntil ?? 0) > Date.now() ||
+      (delivery.pending?.expiresAt ?? Infinity) <= Date.now()
+    )
+      return false;
+    if (text) return send(text, false, delivery, thread);
+    if (!clip) return false;
+    const raw = delivery.pending?.plaintext ?? (await uploadVoice(clip, locale, session, endpoint));
+    if (session !== getToken() || endpoint !== getApiBase()) return false;
+    return send(raw, false, delivery, thread);
+  }
+  useEffect(() => {
+    if (!connected || busy || callPhase !== "idle" || !queued.length) return;
+    const run = () => {
+      if (AppState.currentState === "active") void recordings.drain(deliverQueued);
+    };
+    const timer = setTimeout(run, 350);
+    const watch = AppState.addEventListener("change", run);
+    return () => {
+      clearTimeout(timer);
+      watch.remove();
+    };
+  }, [recordings, queued, connected, busy, callPhase]);
   async function prepareIce() {
     try {
       const turn = await api<{
@@ -925,6 +1011,14 @@ export default function MessagesScreen() {
     return () => clearTimeout(timeout);
   }, [callPhase]);
 
+  useEffect(() => {
+    setQuality(undefined);
+    if (callPhase !== "connected" || recovering) return;
+    return watchCallQuality(async () => {
+      const stats = await callRef.current?.pc.getStats();
+      return stats ? Array.from(stats.values()) : [];
+    },setQuality);
+  }, [callPhase,recovering]);
   useEffect(() => {
     if (!recovering) return;
     const timer = setTimeout(() => {
@@ -1235,6 +1329,11 @@ export default function MessagesScreen() {
                       ? formatCallDuration(elapsed)
                       : t(locale, "chat.callConnecting")}
               </Text>
+              {quality && callPhase==="connected" && !recovering && <Text style={styles.callCaption}>
+                {t(locale, `chat.quality.${quality.level}`)}
+                {quality.rtt!=null && ` · ${quality.rtt} ms`}
+                {!!quality.loss && ` · ${t(locale,"chat.loss")} ${quality.loss}%`}
+              </Text>}
               {routeError && !!localUrl && (
                 <Text accessibilityRole="alert" style={styles.callCaption}>
                   {t(locale, "chat.routeFailed")}
@@ -1500,14 +1599,45 @@ export default function MessagesScreen() {
               </Pressable>
             </View>
           </View>}
+          {recordings.storageError && <Text accessibilityRole="alert">{t(locale, "chat.voiceStorage")}</Text>}
+          {queued
+            .filter(([, row]) => row.membership === selected.membership.id)
+            .map(([key, row], i) => (
+              <View key={key} style={styles.ttlRow}>
+                <Text style={styles.muted}>
+                  {t(
+                    locale,
+                    row.failed ? "chat.queueReview" : row.sending ? "common.loading" : "chat.queueWaiting",
+                  )}{" "}
+                  · {row.text?.slice(0, 20) || formatCallDuration(Math.ceil(row.clip!.durationMs / 1000))}
+                </Text>
+                {row.failed && i === 0 && (
+                  <Pressable
+                    style={styles.btnGhost}
+                    disabled={!connected || callPhase !== "idle"}
+                    onPress={() => void recordings.submitQueued(key, deliverQueued)}
+                  >
+                    <Text>{t(locale, "comms.retry")}</Text>
+                  </Pressable>
+                )}
+                <Pressable
+                  style={styles.btnGhost}
+                  disabled={row.sending}
+                  onPress={() => recordings.discard(key)}
+                >
+                  <Text>{t(locale, "chat.queueCancel")}</Text>
+                </Pressable>
+              </View>
+            ))}
           <RecordVoice
+            queue={connected===false?async()=>{await recordings.enqueue(selected.membership.id,voiceTarget(selected))}:undefined}
             key={selected.membership.id}
             locale={locale}
             conversationId={selectedId}
             send={(raw,delivery) => send(raw, false, delivery)}
             membership={selected.membership.id}
             store={recordings}
-            disabled={busy || callPhase !== "idle"}
+            disabled={!selfUserId || !recordings.ready || busy || callPhase !== "idle"}
           />
           <TextInput
             style={[styles.input, { height: Math.max(40, Math.min(composerHeight, 140)) }]}

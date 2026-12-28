@@ -104,6 +104,7 @@ async function connect(video) {
   await id(b, "call-accept").click();
   for (const p of [a, b]) await p.evaluate(() => (window.previous = undefined));
   await received(video);
+  await id(a, "call-quality").waitFor({ timeout: 12000 });
   await shot(a, video ? "connected-video" : "connected-audio");
   if (testBridge) {
     await b.waitForFunction(() => window.shell.removed === 1);
@@ -445,6 +446,103 @@ try {
     await b.waitForFunction(() =>
       Array.from(document.querySelectorAll(".voice-player audio")).every((el) => el.paused),
     );
+    // Decode an actual received clip and feed a synthetic OS recognizer.
+    // Forbid a cloud fallback, default mic capture or automatic transcription.
+    await b.evaluate(() => {
+      window.SpeechRecognition = class {
+        processLocally = false;
+        static async available(options) {
+          return options.processLocally ? "available" : "unavailable";
+        }
+        start(track) {
+          if (!this.processLocally || track?.kind !== "audio" || window.inputs.includes(track))
+            throw Error("wrong input");
+          window.recognitionTrack = track;
+        }
+        stop() {
+          this.onresult({ results: [{ 0: { transcript: "测试转写" }, isFinal: true }] });
+          this.onend();
+        }
+        abort() {}
+      };
+    });
+    await id(b, "voice-text").first().tap();
+    await b.getByText("测试转写").waitFor();
+    assert.equal(await b.evaluate(() => window.recognitionTrack.readyState), "ended");
+    await id(b, "voice-text").first().tap();
+    await b.evaluate(() => {
+      window.SpeechRecognition.available = async () => "unavailable";
+    });
+    await id(b, "voice-text").first().tap();
+    await b.locator(".voice-text p").filter({ hasText: "离线识别" }).waitFor();
+    console.log("local speech track, cleanup and unavailable-language fallback passed");
+
+    const records = () =>
+      a.evaluate(async () => {
+        const db = await new Promise((resolve) => {
+          const req = indexedDB.open("lh-secure");
+          req.onsuccess = () => resolve(req.result);
+        });
+        const rows = await new Promise((resolve) => {
+          const req = db
+            .transaction("kv")
+            .objectStore("kv")
+            .getAll(IDBKeyRange.bound("voice.v1:", "voice.v1:\uffff"));
+          req.onsuccess = () => resolve(req.result);
+        });
+        db.close();
+        return rows.map(
+          (row) =>
+            Object.keys(row).sort().join(",") === "data,revision" &&
+            row.data instanceof ArrayBuffer &&
+            row.data.byteLength > 100 &&
+            !new TextDecoder().decode(row.data).includes("waveform"),
+        );
+      });
+    async function take() {
+      await id(a, "voice-start").tap();
+      await a.locator(".voice-recorder.recording").waitFor();
+      await a.waitForTimeout(950);
+      await id(a, "voice-stop").tap();
+      await id(a, "voice-send").waitFor();
+    }
+    await take();
+    await id(a, "chat-back-list").tap();
+    await a.locator(".draft-label").first().waitFor();
+    for (let i = 0; i < 60 && (await records()).length !== 1; i++) await a.waitForTimeout(100);
+    assert.deepEqual(await records(), [true]);
+    await a.reload();
+    await a.locator(".convo-row-preview .draft-label").first().waitFor();
+    await a.locator(".convo-row").first().tap();
+    await id(a, "voice-send").waitFor();
+    await a.locator(".voice-recorder [data-testid=voice-play]").tap();
+    await a.waitForFunction(
+      () => document.querySelector(".voice-recorder audio")?.currentTime > 0.05,
+    );
+    assert.equal(await id(b, "voice-player").count(), 2);
+    await a.context().setOffline(true);
+    await a.waitForFunction(() => !navigator.onLine);
+    await id(a, "voice-send").tap();
+    await id(a, "voice-queue").waitFor();
+    await id(a, "chat-composer").fill("排队的平安问候");
+    await a.locator(".im-send").tap();
+    await id(a, "voice-queue")
+      .getByText(/排队的平安问候/)
+      .waitFor();
+    await take();
+    await id(a, "voice-send").tap();
+    await id(a, "voice-queue").locator(":scope > div").nth(2).waitFor();
+    await shot(a, "voice-queued");
+    assert.deepEqual(await records(), [true, true, true]);
+    assert.equal(await id(b, "voice-player").count(), 2);
+    await a.context().setOffline(false);
+    await id(b, "voice-player").nth(3).waitFor({ timeout: 30000 });
+    await b.getByText("排队的平安问候", { exact: true }).first().waitFor();
+    await id(a, "voice-queue").waitFor({ state: "hidden" });
+    for (let i = 0; i < 40 && (await records()).length; i++) await a.waitForTimeout(100);
+    assert.deepEqual(await records(), []);
+    assert.equal(await id(b, "voice-player").count(), 4);
+    console.log("encrypted recording reload, playback and mixed offline sends passed");
     console.log("continuous playback, shared speed and call interruption passed");
     console.log("mic denial, hold to cancel and slide to lock passed");
     console.log("record, preview, failed upload, retry, playback, speed, discard passed");

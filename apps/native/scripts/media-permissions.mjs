@@ -22,6 +22,11 @@ export function androidPermissions(xml) {
       );
     }
   }
+  if (!xml.includes("android.speech.RecognitionService")) {
+    const query = '<intent><action android:name="android.speech.RecognitionService" /></intent>';
+    if (xml.includes("</queries>")) xml = xml.replace("</queries>", query + "</queries>");
+    else declarations.push("    <queries>" + query + "</queries>");
+  }
   if (!declarations.length) return xml;
   if (!xml.includes("</manifest>")) throw new Error("Invalid Android manifest");
   return xml.replace("</manifest>", declarations.join("\n") + "\n</manifest>");
@@ -29,6 +34,7 @@ export function androidPermissions(xml) {
 
 export function iosPermissions(xml) {
   const entries = Object.entries({
+    NSSpeechRecognitionUsageDescription: "Transcribe a voice message on this device when you choose Transcribe.",
     NSMicrophoneUsageDescription: "Record voice messages and let people hear you in calls.",
     NSCameraUsageDescription: "Share your video during a video call.",
   })

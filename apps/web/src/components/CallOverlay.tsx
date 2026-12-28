@@ -1,3 +1,4 @@
+import { watchCallQuality, type CallQuality } from "@logoshome/shared";
 import { useCallPreview } from "../hooks/useCallPreview";
 import { outputControl } from "../lib/call-output";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -9,6 +10,7 @@ export type CallPhase = "idle" | "outgoing" | "incoming" | "connecting" | "conne
 
 export function CallOverlay({
   open,
+  pc,
   phase,
   peerLabel,
   note,
@@ -27,6 +29,7 @@ export function CallOverlay({
   onFlipCamera,
 }: {
   open: boolean;
+  pc?: RTCPeerConnection;
   phase: CallPhase;
   peerLabel: string;
   note?: string | null;
@@ -56,6 +59,12 @@ export function CallOverlay({
   const [routeBusy, setRouteBusy] = useState(false);
   const [routeError, setRouteError] = useState(false);
   const output = useRef<Awaited<ReturnType<typeof outputControl>>>(null);
+  const [quality, setQuality] = useState<CallQuality>();
+  useEffect(() => {
+    setQuality(undefined);
+    if (!open || !pc || phase !== "connected") return;
+    return watchCallQuality(async () => Array.from((await pc.getStats()).values()), setQuality);
+  }, [open, pc, phase]);
   const mediaReady = open && !!localStream;
   useEffect(() => {
     const audio = remoteAudioRef.current;
@@ -100,7 +109,8 @@ export function CallOverlay({
         setRouteError(false);
       }
     } catch (error) {
-      if (output.current === controller && (error as Error).name !== "AbortError") setRouteError(true);
+      if (output.current === controller && (error as Error).name !== "AbortError")
+        setRouteError(true);
     } finally {
       if (output.current === controller) setRouteBusy(false);
     }
@@ -157,7 +167,8 @@ export function CallOverlay({
     void display.play().catch(() => {});
     return () => {
       display.removeEventListener("playing", update);
-      for (const event of ["mute", "unmute", "ended"]) videoTrack.removeEventListener(event, update);
+      for (const event of ["mute", "unmute", "ended"])
+        videoTrack.removeEventListener(event, update);
       display.srcObject = null;
     };
   }, [videoTrack, open]);
@@ -274,6 +285,22 @@ export function CallOverlay({
             <time className="call-timer" data-testid="call-timer">
               {formatCallDuration(elapsedSec)}
             </time>
+          )}
+          {quality && phase === "connected" && !note && (
+            <div className="call-quality" data-level={quality.level} data-testid="call-quality">
+              <span aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+              {t("chat.quality." + quality.level)}
+              {quality.rtt != null && <span>{quality.rtt} ms</span>}
+              {!!quality.loss && (
+                <span>
+                  {t("chat.loss")} {quality.loss}%
+                </span>
+              )}
+            </div>
           )}
           {micMuted && (
             <span className="call-muted">

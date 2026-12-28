@@ -98,16 +98,67 @@ export async function draftEncryptionKey(account: string): Promise<CryptoKey> {
       req.onerror = () => reject(req.error);
     });
     if (existing) return existing;
-    const key = await crypto.subtle.generateKey(
-      { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
-    );
+    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+      "encrypt",
+      "decrypt",
+    ]);
     return await new Promise<CryptoKey>((resolve, reject) => {
       const tx = db.transaction(STORE, "readwrite");
       const store = tx.objectStore(STORE);
       const req = store.get(id);
-      req.onsuccess = () => { if (!req.result) store.put(key, id); };
+      req.onsuccess = () => {
+        if (!req.result) store.put(key, id);
+      };
       tx.oncomplete = () => resolve(req.result ?? key);
       tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+// Compare the nonce under the same transaction as the write. A stale tab
+// must not revive a removed take or submit its own version of the envelope.
+export type SealedVoice = { revision: string; data: ArrayBuffer };
+export async function voiceRecords(prefix: string): Promise<[string, SealedVoice][]> {
+  const db = await openDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const entries: [string, SealedVoice][] = [];
+      const tx = db.transaction(STORE);
+      const cursor = tx.objectStore(STORE).openCursor(IDBKeyRange.bound(prefix, prefix + "\uffff"));
+      cursor.onsuccess = () => {
+        const item = cursor.result;
+        if (item) {
+          entries.push([String(item.key), item.value]);
+          item.continue();
+        }
+      };
+      tx.oncomplete = () => resolve(entries);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function replaceVoice(key: string, expected: string | undefined, value?: SealedVoice) {
+  const db = await openDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      const store = tx.objectStore(STORE);
+      const before = store.get(key);
+      before.onsuccess = () => {
+        if (before.result?.revision !== expected) {
+          tx.abort();
+          return;
+        }
+        if (value) store.put(value, key);
+        else store.delete(key);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error("stale_voice"));
     });
   } finally {
     db.close();

@@ -1,6 +1,7 @@
 
 // AppDelegate.swift is compiled by the generated Xcode target.
 import AVFoundation
+import Speech
 import UserNotifications
 
 extension AppDelegate {
@@ -43,6 +44,8 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
     let identifier = "CallAudio"
     let jsName = "CallAudio"
     let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "transcribe", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "cancelTranscription", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "prepareCalls", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "disableCalls", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "callSettings", returnType: CAPPluginReturnPromise),
@@ -51,6 +54,74 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "current", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "reset", returnType: CAPPluginReturnPromise)
     ]
+    private var recognition: SFSpeechRecognitionTask?
+    private var speechCall: CAPPluginCall?
+    private var engine: SFSpeechRecognizer?
+
+    private func finishSpeech(_ text: String?) {
+        guard let call = speechCall else { return }
+        speechCall = nil
+        recognition?.cancel()
+        recognition = nil
+        engine = nil
+        if let text = text { call.resolve(["text": text]) }
+        else { call.reject("speechUnavailable") }
+    }
+
+    @objc func cancelTranscription(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.finishSpeech(nil)
+            call.resolve()
+        }
+    }
+
+    @objc func transcribe(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.finishSpeech(nil)
+            self.speechCall = call
+            SFSpeechRecognizer.requestAuthorization { status in
+                DispatchQueue.main.async {
+                    guard self.speechCall === call else { return }
+                    guard status == .authorized,
+                          let engine = SFSpeechRecognizer(locale: Locale(identifier: call.getString("lang") ?? "zh-CN")),
+                          engine.supportsOnDeviceRecognition,
+                          let data = Data(base64Encoded: call.getString("pcm") ?? ""),
+                          !data.isEmpty, data.count <= 1936000, data.count % 2 == 0,
+                          let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1),
+                          let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(data.count/2)),
+                          let channel = buffer.floatChannelData?[0] else {
+                        self.finishSpeech(nil)
+                        return
+                    }
+                    buffer.frameLength = buffer.frameCapacity
+                    data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+                        for index in 0..<(data.count/2) {
+                            let bits = UInt16(bytes[2*index]) | UInt16(bytes[2*index+1]) << 8
+                            channel[index] = Float(Int16(bitPattern: bits)) / 32768
+                        }
+                    }
+                    let request = SFSpeechAudioBufferRecognitionRequest()
+                    request.requiresOnDeviceRecognition = true
+                    request.shouldReportPartialResults = false
+                    self.engine = engine
+                    self.recognition = engine.recognitionTask(with: request) { result, error in
+                        DispatchQueue.main.async {
+                            guard self.speechCall === call else { return }
+                            if let result = result, result.isFinal {
+                                self.finishSpeech(result.bestTranscription.formattedString)
+                            } else if error != nil { self.finishSpeech(nil) }
+                        }
+                    }
+                    request.append(buffer)
+                    request.endAudio()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 75) { [weak self, weak call] in
+                        if let call = call, self?.speechCall === call { self?.finishSpeech(nil) }
+                    }
+                }
+            }
+        }
+    }
+
     private let audio = AVAudioSession.sharedInstance()
     private var original: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
 

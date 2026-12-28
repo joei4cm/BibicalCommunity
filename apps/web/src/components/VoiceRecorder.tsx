@@ -40,11 +40,13 @@ export function VoiceRecorder({
   disabled,
   store,
   membership,
+  queue,
   send,
 }: {
   disabled: boolean;
   store: VoiceDrafts<RecordedVoice>;
   membership: string;
+  queue: () => Promise<void>;
   send: (file: File, voice: VoiceNote, delivery: VoiceDelivery) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
@@ -264,6 +266,7 @@ export function VoiceRecorder({
     if (!draft || disabled || state !== "preview") return;
     window.dispatchEvent(new Event("lh:voice-start"));
     setError("");
+    if (!navigator.onLine && !row?.delivery.pending) return queue();
     await store.submit(membership, (clip, delivery) => send(clip.file, clip.voice, delivery));
   }
   return (
@@ -273,9 +276,13 @@ export function VoiceRecorder({
       data-cancel={armed || undefined}
       data-locked={locked || undefined}
     >
-      {(error || row?.failed) && (
+      {(error || row?.failed || row?.unsaved) && (
         <span className="voice-alert" role="alert">
-          {t(error || (row?.delivery.pending ? "chat.voiceUnconfirmed" : "chat.voiceRetry"))}
+          {t(
+            row?.unsaved
+              ? "chat.voiceStorage"
+              : error || (row?.delivery.pending ? "chat.voiceUnconfirmed" : "chat.voiceRetry"),
+          )}
         </span>
       )}
       {state !== "idle" && (
