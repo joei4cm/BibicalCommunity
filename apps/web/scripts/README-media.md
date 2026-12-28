@@ -44,3 +44,7 @@ The check inspects each selected local ICE candidate. With a proxy it requires a
 With `TEST_ONE_SIDED=1` and `TEST_RECONNECT=1`, only the answerer receives a simulated ICE disconnect first. Both endpoints must negotiate fresh ICE credentials on the original sockets and return to the active call timer before testing socket loss. Deploy the Worker with support for the `ice-restart` request before rolling out clients. Only the caller originates a new offer.
 
 Run `VOICE_ONLY=1 node apps/web/scripts/test-mobile-media.mjs` with local Vite and Wrangler to test microphone denial, recording, gesture reversal, locking, preview, upload retry, waveform scrubbing, adjacent playback at shared speed and interruption. This uses Chromium's synthetic microphone, two disposable accounts, and no TURN server.
+
+The voice pass also leaves an active recording, reopens its draft, and drops the first successful message response **after** the local Worker commits it. A retry must reuse the same request ID, recipient envelope and encrypted upload, return the same message ID, and leave exactly two distinct notes in the receiver's timeline for the playback check.
+
+An unsent recording belongs to the current messaging screen and membership. Switching conversations preserves it. Closing the screen, reloading or signing out clears it. This is session-only recovery. Neither the raw recording nor the retry envelope is part of text-draft backup. Native recording files are temporary and are deleted on send, discard or screen teardown.

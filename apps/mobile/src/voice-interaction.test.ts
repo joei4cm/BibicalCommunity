@@ -29,9 +29,17 @@ mock("react-native", {
     },
   },
 });
-mock("./api", {});
+mock("./api", {
+  getToken: () => "test-session",
+  getApiBase: () => "https://local.invalid",
+  api: async () => ({ key: "test-file", putUrl: "/put" }),
+});
 const deleted: string[] = [];
-mock("expo-file-system", { deleteAsync: async (path: string) => deleted.push(path) });
+mock("expo-file-system", {
+  EncodingType: { Base64: "base64" },
+  readAsStringAsync: async () => btoa("test voice bytes"),
+  deleteAsync: async (path: string) => deleted.push(path),
+});
 let stops = 0;
 let permission = async () => ({ granted: true });
 let sample: (value: object) => void;
@@ -93,8 +101,14 @@ mock("expo-av", {
   },
 });
 const { VoiceQueue } = require("@logoshome/shared");
-const { RecordVoice, PlayVoice } = require("./VoiceMessage");
-const props = { locale: "zh-CN", conversationId: "test", disabled: false };
+const { RecordVoice, PlayVoice, createVoiceDrafts } = require("./VoiceMessage");
+const props = {
+  membership: "a",
+  store: createVoiceDrafts(),
+  locale: "zh-CN",
+  conversationId: "test",
+  disabled: false,
+};
 const point = (pageX: number, pageY: number) => ({ nativeEvent: { pageX, pageY } });
 
 test("recording cancels on left release, locks up, keeps a metered preview on background and ignores late permission", async () => {
@@ -118,6 +132,20 @@ test("recording cancels on left release, locks up, keeps a metered preview on ba
   assert.deepEqual(clip.waveform, Array(36).fill(50));
   await act(async () => view.unmount());
   assert.equal(changes.size, 0);
+  await act(async () => {
+    view = create(
+      React.createElement(RecordVoice, { ...props, membership: "b", send: assert.fail }),
+    );
+  });
+  assert.equal(view.root.findAllByType(PlayVoice).length, 0);
+  await act(async () => view.unmount());
+  await act(async () => {
+    view = create(React.createElement(RecordVoice, { ...props, send: assert.fail }));
+  });
+  assert.equal(view.root.findByType(PlayVoice).props.clip.uri, "file://clip2");
+  await act(async () => props.store.discard("a"));
+  assert.equal(deleted.at(-1), "file://clip2");
+  await act(async () => view.unmount());
   const composer = (disabled: boolean) =>
     React.createElement(RecordVoice, { ...props, disabled, send: assert.fail });
   await act(async () => {
@@ -129,6 +157,14 @@ test("recording cancels on left release, locks up, keeps a metered preview on ba
   await act(async () => view.update(composer(false)));
   assert.equal(view.root.findByType(PlayVoice).props.clip.uri, "file://clip3");
   await act(async () => view.unmount());
+  props.store.clear();
+  await act(async () => {
+    view = create(composer(false));
+  });
+  await act(async () => button().onResponderGrant(point(200, 180)));
+  await act(async () => view.unmount());
+  assert.equal(props.store.snapshot().get("a")?.clip?.uri, "file://clip4");
+  props.store.clear();
   const pending = Promise.withResolvers<{ granted: boolean }>();
   permission = () => pending.promise;
   await act(async () => {
@@ -137,7 +173,7 @@ test("recording cancels on left release, locks up, keeps a metered preview on ba
   await act(async () => button().onResponderGrant(point(200, 180)));
   await act(async () => button().onResponderRelease(point(60, 180)));
   await act(async () => pending.resolve({ granted: true }));
-  assert.equal(stops, 3);
+  assert.equal(stops, 4);
   assert.equal(button().accessibilityState.disabled, false);
   await act(async () => view.unmount());
 });
@@ -187,4 +223,50 @@ test("native seek, speed, adjacent playback and background interruption", async 
   assert.equal(sounds.length, 2);
   await act(async () => view.unmount());
   assert.equal(changes.size, 0);
+});
+
+test("native retry reuses an uploaded recording after leaving and reopening the conversation", async (t) => {
+  const store = createVoiceDrafts();
+  store.reserve("a")({ uri: "file://unconfirmed", durationMs: 1500, waveform: [60] });
+  let uploads = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    uploads++;
+    return { ok: true };
+  });
+  const posts: string[] = [];
+  const send = async (raw: string, delivery: any) => {
+    posts.push(raw);
+    if (posts.length === 1) {
+      delivery.pending = {
+        plaintext: raw,
+        requestId: crypto.randomUUID(),
+        mode: "test",
+        ratchetHeader: "header",
+        ciphertext: "ciphertext",
+      };
+      return false;
+    }
+    return true;
+  };
+  const composer = () => React.createElement(RecordVoice, { ...props, store, send });
+  let view: any;
+  const submit = async () => {
+    await act(async () => {
+      view = create(composer());
+    });
+    await act(async () => {
+      view.root.findByProps({ testID: "voice-send" }).props.onPress();
+      for (let i = 0; i < 100 && store.snapshot().get("a")?.sending; i++)
+        await new Promise((r) => setTimeout(r, 5));
+    });
+    await act(async () => view.unmount());
+  };
+  await submit();
+  assert.equal(store.snapshot().get("a")?.failed, true);
+  await submit();
+  assert.equal(uploads, 1);
+  assert.equal(posts.length, 2);
+  assert.equal(posts[0], posts[1]);
+  assert.equal(store.snapshot().size, 0);
+  assert.equal(deleted.at(-1), "file://unconfirmed");
 });

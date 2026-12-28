@@ -9,6 +9,8 @@ import {
   voiceFraction,
   nextVoiceRate,
   type VoiceSlot,
+  type VoiceDelivery,
+  VoiceDrafts,
   encodeChatPayload,
   formatCallDuration,
   MAX_RECORD_MS,
@@ -26,14 +28,20 @@ function remove(uri: string | null) {
   if (uri) void files.deleteAsync(uri, { idempotent: true }).catch(() => {});
 }
 
-async function upload(clip: Clip, locale: LocaleCode) {
+export function createVoiceDrafts() {
+  return new VoiceDrafts<Clip>((clip) => remove(clip.uri));
+}
+
+async function upload(clip: Clip, locale: LocaleCode, session: string, server: string) {
   const base64 = await files.readAsStringAsync(clip.uri, { encoding: files.EncodingType.Base64 });
   const raw = b64ToBytes(base64);
   const { ciphertext, contentKey } = await encryptMediaBlob(raw.buffer as ArrayBuffer);
+  if (session !== getToken() || server !== getApiBase()) throw new Error("send_cancelled");
   const { key, putUrl } = await api<{ key: string; putUrl: string }>("/v1/media/upload-url", {
     method: "POST",
   });
-  const res = await fetch(getApiBase() + putUrl, {
+  if (session !== getToken() || server !== getApiBase()) throw new Error("send_cancelled");
+  const res = await fetch(server + putUrl, {
     method: "PUT",
     body: ciphertext,
     headers: { Authorization: "Bearer " + getToken(), "Content-Type": "application/octet-stream" },
@@ -336,26 +344,27 @@ export function RecordVoice({
   locale,
   conversationId,
   send,
+  store,
+  membership,
   disabled,
 }: {
   locale: LocaleCode;
   conversationId: string;
-  send: (raw: string) => Promise<boolean>;
+  send: (raw: string, delivery: VoiceDelivery) => Promise<boolean>;
+  membership: string;
+  store: VoiceDrafts<Clip>;
   disabled: boolean;
 }) {
   const recording = useRef<Audio.Recording | null>(null);
   const epoch = useRef(0);
-  const [clip, setClip] = useState<Clip | null>(null);
+  const row = useSyncExternalStore(store.subscribe, store.snapshot).get(membership);
+  const clip = row?.clip;
+  const save = useRef<((clip?: Clip) => void) | undefined>(undefined);
   const [error, setError] = useState("");
   const [live, setLive] = useState(false);
   const [elapsed, setElapsed] = useState(0);
-  const [busy, setBusy] = useState(false);
-  useEffect(
-    () => () => {
-      if (clip) remove(clip.uri);
-    },
-    [clip],
-  );
+  const [working, setBusy] = useState(false);
+  const busy = working || !!row?.sending || (!!row && !clip && !live);
   const samples = useRef<number[]>([]);
   const gesture = useRef<{ x: number; y: number; at: number } | null>(null);
   const [intent, setIntent] = useState<"hold" | "cancel" | "lock" | null>(null);
@@ -378,21 +387,24 @@ export function RecordVoice({
     recording.current = null;
     setBusy(true);
     setLive(false);
-    const id = epoch.current;
+    const complete = save.current;
+    save.current = undefined;
     try {
       const status = await rec.stopAndUnloadAsync();
       const uri = rec.getURI();
-      if (discard || !uri || status.durationMillis < MIN_RECORD_MS || epoch.current !== id) {
+      if (discard || !uri || status.durationMillis < MIN_RECORD_MS) {
+        complete?.();
         remove(uri);
-        if (!discard && id === epoch.current) setError("chat.voiceShort");
+        if (!discard) setError("chat.voiceShort");
         return;
       }
-      setClip({
+      complete?.({
         uri,
         durationMs: Math.min(status.durationMillis, MAX_RECORD_MS),
         waveform: voicePeaks(samples.current),
       });
     } catch {
+      complete?.();
       remove(rec.getURI());
       if (!discard) setError("chat.recordFailed");
     } finally {
@@ -407,8 +419,7 @@ export function RecordVoice({
     });
     return () => {
       listener.remove();
-      epoch.current++;
-      void finish(true);
+      void finish();
     };
   }, []);
   // Keep the unsent clip mounted behind the call modal, but yield the microphone.
@@ -461,6 +472,8 @@ export function RecordVoice({
       });
       await rec.startAsync();
       if (id !== epoch.current) return;
+      save.current = store.reserve(membership);
+      if (!save.current) return;
       recording.current = rec;
       setLive(true);
     } catch {
@@ -478,25 +491,28 @@ export function RecordVoice({
       setBusy(false);
     }
   }
-  async function submit() {
-    if (!clip) return;
-    setBusy(true);
+  function submit() {
+    if (busy || disabled || !clip) return;
+    const session = getToken();
+    const server = getApiBase();
+    if (!session) return;
     setError("");
-    const id = epoch.current;
-    try {
-      const raw = await upload(clip, locale);
-      if (id !== epoch.current) return;
-      if (await send(raw)) setClip(null);
-      else setError("chat.voiceRetry");
-    } catch {
-      setError("chat.voiceRetry");
-    } finally {
-      setBusy(false);
-    }
+    void store.submit(membership, async (recording, delivery) => {
+      const raw = delivery.pending?.plaintext ?? (await upload(recording, locale, session, server));
+      if (session !== getToken() || server !== getApiBase()) return false;
+      return send(raw, delivery);
+    });
   }
   return (
     <View>
-      {error ? <Text>{t(locale, error)}</Text> : null}
+      {error || row?.failed ? (
+        <Text accessibilityRole="alert">
+          {t(
+            locale,
+            error || (row?.delivery.pending ? "chat.voiceUnconfirmed" : "chat.voiceRetry"),
+          )}
+        </Text>
+      ) : null}
       <View style={styles.row}>
         {clip ? (
           <>
@@ -510,7 +526,7 @@ export function RecordVoice({
               style={styles.action}
               disabled={busy}
               onPress={() => {
-                setClip(null);
+                store.discard(membership);
                 setError("");
               }}
             >
@@ -519,9 +535,12 @@ export function RecordVoice({
             <Pressable
               style={styles.action}
               disabled={busy || disabled}
-              onPress={() => void submit()}
+              testID="voice-send"
+              onPress={submit}
             >
-              <Text style={styles.text}>{t(locale, "chat.send")}</Text>
+              <Text style={styles.text}>
+                {t(locale, row?.failed ? "comms.retry" : "chat.send")}
+              </Text>
             </Pressable>
           </>
         ) : (

@@ -751,3 +751,20 @@
 .voice-player[data-seeking] time {
   font-weight: 650;
 }
+
+/* Leave the last message readable while a voice draft waits for a retry. */
+.voice-recorder.preview:has(.voice-alert) {
+  flex-wrap: wrap;
+}
+.voice-recorder.preview .voice-alert {
+  position: static;
+  transform: none;
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  max-width: 100%;
+  border-radius: 0.65rem;
+  padding: 0.38rem 0.65rem;
+  background: var(--lh-accent-soft);
+  color: var(--lh-accent);
+  font-size: 0.8rem;
+}

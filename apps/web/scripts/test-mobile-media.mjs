@@ -305,6 +305,11 @@ try {
       () => document.querySelector(".voice-player audio")?.currentTime > 0.12,
     );
     await shot(a, "voice-review");
+    await id(a, "chat-back-list").tap();
+    await a.locator(".convo-row-preview").filter({ hasText: "语音消息" }).waitFor();
+    await shot(a, "voice-draft");
+    await a.locator(".convo-row").first().tap();
+    await id(a, "voice-send").waitFor();
     await a.route("**/v1/media/put/**", (r) => r.abort(), { times: 1 });
     await id(a, "voice-send").tap();
     await a.locator(".voice-alert").waitFor();
@@ -373,10 +378,44 @@ try {
     await a.locator(".voice-recorder.recording").waitFor();
     await a.locator(".voice-recorder[data-locked=true]").waitFor();
     await shot(a, "voice-locked");
-    await id(a, "voice-stop").tap();
-    await id(a, "voice-send").tap();
+    // Leaving a live take must stop the mic and save the late recorder event.
+    await id(a, "chat-back-list").tap();
+    await a.locator(".convo-row-preview .draft-label").waitFor();
+    assert.ok(await a.evaluate(() => window.inputs.every((t) => t.readyState === "ended")));
+    await a.locator(".convo-row").first().tap();
     await session.detach();
+    let uploads = 0;
+    const attempts = [];
+    const receipts = [];
+    a.on("request", (req) => {
+      if (req.method() === "PUT" && req.url().includes("/v1/media/put/")) uploads++;
+    });
+    await a.route("**/v1/chat/conversations/*/messages", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      attempts.push(route.request().postDataJSON());
+      const response = await route.fetch();
+      receipts.push((await response.json()).id);
+      if (attempts.length === 1) return route.abort();
+      return route.fulfill({ response });
+    });
+    await id(a, "voice-send").tap();
+    await a.locator(".voice-alert").filter({ hasText: "发送未确认" }).waitFor();
+    await shot(a, "voice-retry");
+    await id(a, "chat-back-list").tap();
+    await a.locator(".convo-row").first().tap();
+    await id(a, "voice-send").tap();
+    await id(a, "voice-start").waitFor();
+    assert.equal(uploads, 1);
+    assert.equal(attempts.length, 2);
+    assert.ok(attempts[0].requestId && receipts[0]);
+    assert.deepEqual(attempts[0], attempts[1]);
+    assert.equal(receipts[0], receipts[1]);
     await id(b, "voice-player").nth(1).waitFor();
+    assert.equal(await id(b, "voice-player").count(), 2);
+    await a.unroute("**/v1/chat/conversations/*/messages");
+    console.log(
+      "voice drafts survive navigation, one upload and receipt after a lost acknowledgement",
+    );
     await b.locator(".voice-track input").first().fill("0");
     await id(b, "voice-play").first().tap();
     await b.waitForFunction(

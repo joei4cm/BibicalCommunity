@@ -25,3 +25,4 @@ export * from "./verse-tap.js";
 export * from "./group.js";
 export * from "./message-actions.js";
 export * from "./message-client.js";
+export * from "./voice-drafts.js";
