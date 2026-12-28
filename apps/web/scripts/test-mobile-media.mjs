@@ -50,6 +50,16 @@ const init = async (p) => {
       }
     };
     window.inputs = [];
+    window.takes = [];
+    window.MediaRecorder = class extends MediaRecorder {
+      constructor(...args) {
+        super(...args);
+        const take = { type: args[1]?.mimeType, size: 0, stopped: false };
+        window.takes.push(take);
+        this.addEventListener("dataavailable", (e) => { take.size += e.data.size; });
+        this.addEventListener("stop", () => { take.stopped = true; });
+      }
+    };
     // Exercise successful output switching and a disconnected destination.
     const list = navigator.mediaDevices.enumerateDevices.bind(navigator.mediaDevices);
     navigator.mediaDevices.enumerateDevices = async () => [
@@ -384,12 +394,22 @@ try {
     await touch("touchMove", -75, -110);
     await a.locator(".voice-recorder[data-locked=true]").waitFor();
     await touch("touchEnd");
-    await a.waitForTimeout(750);
+    // Wait for a complete second on the recorder clock and actual encoded
+    // bytes. An input stream can be live before the encoder emits audio.
+    async function recorded() {
+      await a.waitForFunction(() =>
+        window.takes.at(-1)?.size > 0 &&
+        document.querySelector(".voice-live time")?.textContent !== "0:00",
+      );
+    }
+    await recorded();
     await a.locator(".voice-recorder.recording").waitFor();
     await a.locator(".voice-recorder[data-locked=true]").waitFor();
     await shot(a, "voice-locked");
     // Leaving a live take must stop the mic and save the late recorder event.
     await id(a, "chat-back-list").tap();
+    await id(a, "chat-back-list").waitFor({ state: "hidden" });
+    await a.waitForFunction(() => window.takes.at(-1)?.stopped);
     await a.locator(".convo-row-preview .draft-label").waitFor();
     assert.ok(await a.evaluate(() => window.inputs.every((t) => t.readyState === "ended")));
     await a.locator(".convo-row").first().tap();
@@ -515,7 +535,7 @@ try {
     async function take() {
       await id(a, "voice-start").tap();
       await a.locator(".voice-recorder.recording").waitFor();
-      await a.waitForTimeout(950);
+      await recorded();
       await id(a, "voice-stop").tap();
       await id(a, "voice-send").waitFor();
     }
@@ -717,7 +737,13 @@ try {
     // printing message bodies, credentials, request dumps or full URLs.
     const line = e.stack?.match(/test-mobile-media\.mjs:(\d+):/)?.[1] ?? 1;
     const summary = String(e.message).split("\n")[0].split("http")[0].slice(0, 110);
-    console.error(`::error file=apps/web/scripts/test-mobile-media.mjs,line=${line}::${e.name} at line ${line} — ${summary}`);
+    const take = await a?.evaluate(() => ({
+      take: window.takes?.at(-1),
+      view: document.querySelector(".voice-recorder")?.className,
+      rows: document.querySelectorAll(".convo-row").length,
+      drafts: document.querySelectorAll(".draft-label").length,
+    })).catch(() => undefined);
+    console.error(`::error file=apps/web/scripts/test-mobile-media.mjs,line=${line}::${e.name} at line ${line} — ${summary} ${JSON.stringify(take)}`);
   }
   for (const p of [a, b])
     if (p && !p.isClosed()) {

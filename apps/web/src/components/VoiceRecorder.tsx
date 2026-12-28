@@ -207,7 +207,10 @@ export function VoiceRecorder({
       stream.getAudioTracks()[0]?.addEventListener("ended", () => {
         if (active.current === c) stop();
       });
-      recorder.start();
+      // Flush while recording so a quick navigation does not depend entirely
+      // on the final dataavailable event at microphone teardown. Slices are
+      // parts of the same stream and are joined in order on stop.
+      recorder.start(250);
       setState("recording");
       let analyser: AnalyserNode | undefined;
       try {
