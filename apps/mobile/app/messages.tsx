@@ -4,7 +4,7 @@ import {
   type Outgoing,
   voiceTarget,
   voiceAudience,
-  watchCallQuality,
+  watchPeerQuality,
   type CallQuality,
 } from "@logoshome/shared";
 import { useMessageTools } from "../src/MessageTools";
@@ -1014,10 +1014,8 @@ export default function MessagesScreen() {
   useEffect(() => {
     setQuality(undefined);
     if (callPhase !== "connected" || recovering) return;
-    return watchCallQuality(async () => {
-      const stats = await callRef.current?.pc.getStats();
-      return stats ? Array.from(stats.values()) : [];
-    },setQuality);
+    const peer = callRef.current?.pc;
+    if (peer) return watchPeerQuality(peer, setQuality);
   }, [callPhase,recovering]);
   useEffect(() => {
     if (!recovering) return;

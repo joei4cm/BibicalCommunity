@@ -90,7 +90,7 @@ export async function installBridge(page, platform) {
         if (method === "createChannel") state.channel = options;
         if (method === "register") state.emit("registration", { value: "a".repeat(64) });
         if (method === "route") {
-          const output = options.speaker ? "speaker" : "earpiece";
+          const output = options.target ?? (options.speaker ? "speaker" : "earpiece");
           if (options.automatic) state.output = output;
           else if (!state.refuse)
             setTimeout(() => {
@@ -110,7 +110,7 @@ export async function installBridge(page, platform) {
         if (method === "removeDeliveredNotifications") {
           state.removed += options.notifications.length;
         }
-        return { output: state.output };
+        return { output: state.output, bluetoothAvailable: !!state.bluetoothAvailable };
       },
     };
   }, platform);
@@ -172,6 +172,29 @@ export async function verifyRoutes(page, video) {
   await page.evaluate(() => window.shell.emit("routeChanged", { output: "external" }));
   await pressed(false);
   await button.getByText("音频输出").waitFor();
+  const device = (available) =>
+    page.evaluate((available) => {
+      const state = window.shell;
+      state.output = "earpiece";
+      state.bluetoothAvailable = available;
+      state.emit("routeChanged", { output: state.output, bluetoothAvailable: available });
+    }, available);
+  await device(true);
+  await page.waitForSelector('[data-testid="call-output"][aria-expanded="false"]');
+  await button.tap();
+  await id(page, "call-route-bluetooth").tap();
+  await button.getByText("蓝牙 / 车载").waitFor();
+  await pressed(false);
+  await button.tap();
+  await id(page, "call-route-earpiece").waitFor();
+  if (process.env.MEDIA_SHOTS)
+    await page.screenshot({
+      path: process.env.MEDIA_SHOTS + "/bluetooth-" + (video ? "video" : "audio") + ".png",
+    });
+  await id(page, "call-route-earpiece").tap();
+  await pressed(false);
+  await device(false);
+  await page.waitForSelector('[data-testid="call-output"]:not([aria-expanded])');
 }
 
 export async function verifyRegistration(page) {

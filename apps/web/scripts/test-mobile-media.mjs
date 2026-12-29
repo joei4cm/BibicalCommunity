@@ -56,8 +56,12 @@ const init = async (p) => {
         super(...args);
         const take = { type: args[1]?.mimeType, size: 0, stopped: false };
         window.takes.push(take);
-        this.addEventListener("dataavailable", (e) => { take.size += e.data.size; });
-        this.addEventListener("stop", () => { take.stopped = true; });
+        this.addEventListener("dataavailable", (e) => {
+          take.size += e.data.size;
+        });
+        this.addEventListener("stop", () => {
+          take.stopped = true;
+        });
       }
     };
     // Exercise successful output switching and a disconnected destination.
@@ -116,6 +120,41 @@ async function connect(video) {
   await received(video);
   await id(a, "call-quality").waitFor({ timeout: 12000 });
   await shot(a, video ? "connected-video" : "connected-audio");
+  if (video && process.env.TEST_ADAPTIVE && process.env.MEDIA_SHOTS) {
+    const fs = await import("node:fs");
+    const slow = process.env.MEDIA_SHOTS + "/slow";
+    const verifyCaps = async (poor) => {
+      await a.waitForFunction(
+        (poor) => {
+          const senders = window.peers.at(-1).getSenders();
+          const cap = (kind) =>
+            senders.find((s) => s.track?.kind === kind).getParameters().encodings[0].maxBitrate;
+          return poor
+            ? cap("audio") === 20000 && cap("video") === 220000
+            : cap("audio") == null && cap("video") == null;
+        },
+        poor,
+        { timeout: 45000 },
+      );
+      console.log(
+        "sender caps",
+        await a.evaluate(() =>
+          window.peers
+            .at(-1)
+            .getSenders()
+            .map((s) => s.getParameters().encodings[0]),
+        ),
+      );
+    };
+    fs.writeFileSync(slow, "slow");
+    try {
+      await verifyCaps(true);
+      await shot(a, "weak-adapted");
+    } finally {
+      fs.unlinkSync(slow);
+    }
+    await verifyCaps(false);
+  }
   if (testBridge) {
     await b.waitForFunction(() => window.shell.removed === 1);
     await Promise.all([a, b].map((p) => verifyRoutes(p, video)));
@@ -397,9 +436,10 @@ try {
     // Wait for a complete second on the recorder clock and actual encoded
     // bytes. An input stream can be live before the encoder emits audio.
     async function recorded() {
-      await a.waitForFunction(() =>
-        window.takes.at(-1)?.size > 0 &&
-        document.querySelector(".voice-live time")?.textContent !== "0:00",
+      await a.waitForFunction(
+        () =>
+          window.takes.at(-1)?.size > 0 &&
+          document.querySelector(".voice-live time")?.textContent !== "0:00",
       );
     }
     await recorded();
@@ -476,7 +516,14 @@ try {
     // Decode an actual received clip and feed a synthetic OS recognizer.
     // Forbid a cloud fallback, default mic capture or automatic transcription.
     await b.evaluate(() => {
+      window.SpeechRecognitionPhrase = class {
+        constructor(text, boost) {
+          this.text = text;
+          this.boost = boost;
+        }
+      };
       window.SpeechRecognition = class {
+        phrases = [];
         processLocally = false;
         static async available(options) {
           return options.processLocally ? "available" : "unavailable";
@@ -484,10 +531,12 @@ try {
         start(track) {
           if (!this.processLocally || track?.kind !== "audio" || window.inputs.includes(track))
             throw Error("wrong input");
+          if (!this.phrases.some((p) => p.text === "加利利" && p.boost === 2))
+            throw Error("missing Mandarin hints");
           window.recognitionTrack = track;
         }
         stop() {
-          this.onresult({ results: [{ 0: { transcript: "测试转写" }, isFinal: true }] });
+          this.onresult({ results: [{ 0: { transcript: "测 试 转 写" }, isFinal: true }] });
           this.onend();
         }
         abort() {}
@@ -580,7 +629,7 @@ try {
     assert.equal(await id(b, "voice-player").count(), 4);
     console.log("encrypted recording reload, playback and mixed offline sends passed");
     if (process.env.VOICE_ONLY) {
-      await (await import("./check-outbox.mjs")).checkOutbox(a,b);
+      await (await import("./check-outbox.mjs")).checkOutbox(a, b);
       await (await import("./check-long-voice.mjs")).checkLongVoice(b);
     }
     console.log("continuous playback, shared speed and call interruption passed");
@@ -746,13 +795,17 @@ try {
     // printing message bodies, credentials, request dumps or full URLs.
     const line = e.stack?.match(/test-mobile-media\.mjs:(\d+):/)?.[1] ?? 1;
     const summary = String(e.message).split("\n")[0].split("http")[0].slice(0, 110);
-    const take = await a?.evaluate(() => ({
-      take: window.takes?.at(-1),
-      view: document.querySelector(".voice-recorder")?.className,
-      rows: document.querySelectorAll(".convo-row").length,
-      drafts: document.querySelectorAll(".draft-label").length,
-    })).catch(() => undefined);
-    console.error(`::error file=apps/web/scripts/test-mobile-media.mjs,line=${line}::${e.name} at line ${line} — ${summary} ${JSON.stringify(take)}`);
+    const take = await a
+      ?.evaluate(() => ({
+        take: window.takes?.at(-1),
+        view: document.querySelector(".voice-recorder")?.className,
+        rows: document.querySelectorAll(".convo-row").length,
+        drafts: document.querySelectorAll(".draft-label").length,
+      }))
+      .catch(() => undefined);
+    console.error(
+      `::error file=apps/web/scripts/test-mobile-media.mjs,line=${line}::${e.name} at line ${line} — ${summary} ${JSON.stringify(take)}`,
+    );
   }
   for (const p of [a, b])
     if (p && !p.isClosed()) {

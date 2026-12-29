@@ -1,3 +1,5 @@
+import Foundation
+
 // One retry sequence per accepted call. The wall-clock deadline belongs to IncomingAudio.
 struct CallRecovery {
     private(set) var active = false
@@ -23,4 +25,51 @@ struct CallAudioGate {
     var muted = false
     var playback: Bool { active && !held }
     var microphone: Bool { playback && !muted }
+}
+
+// PushKit requires a CallKit report even for repeated deliveries. Keep one
+// UUID per ring and let only one successful callback claim the audio session.
+struct IncomingRings {
+    private struct Ring {
+        let deadline: Int64
+        let id = UUID()
+        var claimed = false
+    }
+    private var latest = [String: Ring]()
+
+    mutating func identifier(room: String, deadline: Int64, now: Int64) -> UUID {
+        latest = latest.filter { $0.value.deadline > now }
+        guard !room.isEmpty, deadline > now, deadline <= now + 60_000 else { return UUID() }
+        if let ring = latest[room], ring.deadline >= deadline {
+            return ring.deadline == deadline ? ring.id : UUID()
+        }
+        let ring = Ring(deadline: deadline)
+        latest[room] = ring
+        return ring.id
+    }
+
+    mutating func claim(room: String, id: UUID) -> Bool {
+        guard let ring = latest[room], ring.id == id, !ring.claimed else { return false }
+        latest[room]?.claimed = true
+        return true
+    }
+}
+
+// Only apply a ceiling to an otherwise uncapped audio stream. Missing RTCP
+// reports during an ICE restart are not evidence of recovery.
+struct VoiceBandwidth {
+    private var improving = 0
+    private(set) var limited = false
+
+    mutating func sample(loss: Double?, delay: Double?, jitter: Double?) -> Bool {
+        guard loss != nil || delay != nil || jitter != nil else { return limited }
+        if (loss ?? 0) >= 0.08 || (delay ?? 0) >= 0.5 || (jitter ?? 0) >= 0.08 {
+            limited = true
+            improving = 0
+        } else if limited {
+            improving += 1
+            if improving >= 3 { limited = false }
+        }
+        return limited
+    }
 }

@@ -1,3 +1,4 @@
+import { cleanTranscript, speechHints, speechMono } from "./mandarin";
 import { speechSegments, recognizeSegments, type SpeechProgress } from "./speech-segments";
 import { nativePlatform } from "./call-alerts";
 import { callAudio } from "./call-output";
@@ -7,6 +8,7 @@ type Recognition = {
   processLocally: boolean;
   lang: string;
   continuous: boolean;
+  phrases?: unknown[];
   start: (track: MediaStreamTrack) => void;
   stop: () => void;
   abort: () => void;
@@ -69,15 +71,8 @@ export async function transcribeVoice(
   const audio = await decoder.decodeAudioData(await (await fetch(src, { signal })).arrayBuffer());
   signal.throwIfAborted();
   if (audio.duration > 301) throw new Error("speechLong");
-  const samples = audio.getChannelData(0);
-  if (audio.numberOfChannels > 1) {
-    for (let i = 0; i < audio.length; i++) samples[i] = samples[i]! / audio.numberOfChannels;
-    for (let c = 1; c < audio.numberOfChannels; c++) {
-      const channel = audio.getChannelData(c);
-      for (let i = 0; i < audio.length; i++)
-        samples[i] = samples[i]! + channel[i]! / audio.numberOfChannels;
-    }
-  }
+  const samples = speechMono(audio);
+  const phrases = speechHints(lang);
   const segments = speechSegments(samples);
   if (native) {
     const { plugin } = await callAudio();
@@ -88,7 +83,11 @@ export async function transcribeVoice(
       return await recognizeSegments(
         segments,
         signal,
-        async (part) => (await plugin.transcribe({ lang, pcm: pcmBase64(part) })).text,
+        async (part) =>
+          cleanTranscript(
+            (await plugin.transcribe({ lang, phrases, pcm: pcmBase64(part) })).text,
+            lang,
+          ),
         progress,
         previous,
       );
@@ -105,7 +104,19 @@ export async function transcribeVoice(
       async (part) => {
         const block = context.createBuffer(1, part.length, 16000);
         block.getChannelData(0).set(part);
-        return recognizeTrack(Engine!, context, block, lang, signal);
+        try {
+          return cleanTranscript(
+            await recognizeTrack(Engine!, context, block, lang, signal, phrases),
+            lang,
+          );
+        } catch (error) {
+          if (!(error instanceof Error && error.message === "phrases-not-supported")) throw error;
+          signal.throwIfAborted();
+          return cleanTranscript(
+            await recognizeTrack(Engine!, context, block, lang, signal, []),
+            lang,
+          );
+        }
       },
       progress,
       previous,
@@ -121,12 +132,23 @@ async function recognizeTrack(
   audio: AudioBuffer,
   lang: string,
   signal: AbortSignal,
+  phrases: string[],
 ) {
   const recognition = new Engine();
   if (!("processLocally" in recognition)) throw new Error("speechUnavailable");
   recognition.processLocally = true;
   recognition.lang = lang;
   recognition.continuous = true;
+  const Phrase = (
+    window as Window & { SpeechRecognitionPhrase?: new (text: string, boost: number) => unknown }
+  ).SpeechRecognitionPhrase;
+  if (Phrase && phrases.length && "phrases" in recognition) {
+    try {
+      recognition.phrases = phrases.map((term) => new Phrase(term, 2));
+    } catch {
+      /* Older recognizers support local audio without biasing. */
+    }
+  }
   const source = context.createBufferSource();
   source.buffer = audio;
   const output = context.createMediaStreamDestination();
@@ -147,7 +169,15 @@ async function recognizeTrack(
         text = words.join(lang === "en-US" ? " " : "").trim();
       };
       recognition.onerror = (e) =>
-        reject(new Error(e.error === "no-speech" ? "speechEmpty" : "speechUnavailable"));
+        reject(
+          new Error(
+            e.error === "no-speech"
+              ? "speechEmpty"
+              : e.error === "phrases-not-supported"
+                ? e.error
+                : "speechUnavailable",
+          ),
+        );
       recognition.onend = () => resolve(text);
       source.onended = () => recognition.stop();
       abort = () => reject(new Error("aborted"));

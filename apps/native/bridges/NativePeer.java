@@ -19,6 +19,10 @@ final class NativePeer implements PeerConnection.Observer {
     private final Runnable failed;
     private final PeerConnection pc;
     private final AudioSource source;
+    private final RtpSender sender;
+    private boolean capped;
+    private int improving;
+    private final Runnable report = this::readStats;
     private final AudioTrack track;
     private final List<IceCandidate> candidates = new ArrayList<>();
     private boolean busy, ready, closed;
@@ -45,7 +49,8 @@ final class NativePeer implements PeerConnection.Observer {
         pc = Objects.requireNonNull(factory.createPeerConnection(configuration(servers), this));
         source = factory.createAudioSource(new MediaConstraints());
         track = factory.createAudioTrack("voice", source);
-        pc.addTrack(track, Collections.singletonList("call"));
+        sender = pc.addTrack(track, Collections.singletonList("call"));
+        main.postDelayed(report, 3000);
     }
 
     private static PeerConnection.RTCConfiguration configuration(JSONArray servers)
@@ -161,9 +166,46 @@ final class NativePeer implements PeerConnection.Observer {
                 sdp);
     }
 
+    private void readStats() {
+        if (closed) return;
+        pc.getStats(stats -> post(() -> {
+            if (ready && !busy) {
+                for (RTCStats stream : stats.getStatsMap().values()) {
+                    Map<String, Object> data = stream.getMembers();
+                    if (!"remote-inbound-rtp".equals(stream.getType()) || !"audio".equals(data.get("kind"))) continue;
+                    adapt(data);
+                    break;
+                }
+            }
+            main.postDelayed(report, 3000);
+        }));
+    }
+
+    private static double metric(Map<String, Object> data, String key) {
+        Object value = data.get(key);
+        return value instanceof Number ? ((Number) value).doubleValue() : -1;
+    }
+
+    private void adapt(Map<String, Object> data) {
+        double loss = metric(data, "fractionLost");
+        double delay = metric(data, "roundTripTime");
+        double jitter = metric(data, "jitter");
+        if (loss < 0 && delay < 0 && jitter < 0) return;
+        boolean limit = loss >= 0.08 || delay >= 0.5 || jitter >= 0.08;
+        if (limit) improving = 0;
+        if (limit == capped || (!limit && ++improving < 3)) return;
+        RtpParameters params = sender.getParameters();
+        if (params.encodings.isEmpty()) return;
+        RtpParameters.Encoding encoding = params.encodings.get(0);
+        if (limit ? encoding.maxBitrateBps != null : !Integer.valueOf(20000).equals(encoding.maxBitrateBps)) return;
+        encoding.maxBitrateBps = limit ? 20000 : null;
+        if (sender.setParameters(params)) capped = limit;
+    }
+
     void close() {
         if (closed) return;
         closed = true;
+        main.removeCallbacks(report);
         pc.dispose();
         track.dispose();
         source.dispose();

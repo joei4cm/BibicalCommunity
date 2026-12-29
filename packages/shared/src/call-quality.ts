@@ -9,6 +9,7 @@ type Stat = {
   state?: string;
   currentRoundTripTime?: number;
   roundTripTime?: number;
+  fractionLost?: number;
   packetsReceived?: number;
   packetsLost?: number;
   jitter?: number;
@@ -40,6 +41,14 @@ export function qualitySampler() {
     let loss: number | undefined, jitter: number | undefined;
     const current = new Map<string, Stat>();
     for (const s of stats) {
+      if (s.type === "remote-inbound-rtp") {
+        // RTCP's fractionLost describes our uplink over the report interval.
+        // Do not infer a healthy connection from an absent receiver report.
+        if (s.fractionLost != null && s.fractionLost >= 0 && s.fractionLost <= 1)
+          loss = Math.max(loss ?? 0, Math.round(100 * s.fractionLost));
+        if (s.jitter != null && Number.isFinite(s.jitter) && s.jitter >= 0)
+          jitter = Math.max(jitter ?? 0, Math.round(1000 * s.jitter));
+      }
       if (s.type !== "inbound-rtp") continue;
       current.set(s.id, s);
       const old = previous.get(s.id);
@@ -89,5 +98,38 @@ export function watchCallQuality(
   return () => {
     stopped = true;
     clearTimeout(timer);
+  };
+}
+
+// The encoder keeps adapting while minimized. UI observers reuse that same
+// sampling clock, so a second getStats loop cannot double-count a report.
+type Peer = { getStats(): Promise<{ values(): Iterable<Stat> }> };
+type Observer = (value: CallQuality | undefined) => void;
+const subscriptions = new WeakMap<
+  Peer,
+  { listeners: Set<Observer>; stop: () => void; last?: CallQuality }
+>();
+export function watchPeerQuality(peer: Peer, callback: Observer) {
+  let group = subscriptions.get(peer);
+  if (!group) {
+    const listeners = new Set<Observer>();
+    const stop = watchCallQuality(
+      async () => Array.from((await peer.getStats()).values()),
+      (value) => {
+        if (group) group.last = value;
+        listeners.forEach((fn) => fn(value));
+      },
+    );
+    group = { listeners, stop };
+    subscriptions.set(peer, group);
+  }
+  group.listeners.add(callback);
+  if (group.last) callback(group.last);
+  return () => {
+    group.listeners.delete(callback);
+    if (!group.listeners.size) {
+      group.stop();
+      subscriptions.delete(peer);
+    }
   };
 }

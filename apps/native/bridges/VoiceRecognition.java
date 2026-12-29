@@ -48,6 +48,14 @@ final class VoiceRecognition implements RecognitionListener {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, call.getString("lang", "zh-CN"));
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            org.json.JSONArray hints = call.getArray("phrases");
+            if (hints != null && hints.length() > 0) {
+                ArrayList<String> words = new ArrayList<>();
+                for (int i = 0; i < Math.min(64, hints.length()); i++)
+                    words.add(hints.getString(i));
+                intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, words);
+                intent.putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY);
+            }
             intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, input);
             intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000);
             intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);
@@ -87,7 +95,11 @@ final class VoiceRecognition implements RecognitionListener {
         if (items != null && !items.isEmpty()) words.append(items.get(0)).append(" ");
     }
     @Override public void onEndOfSegmentedSession() { finish(true); }
-    @Override public void onResults(Bundle results) { onSegmentResults(results); finish(true); }
+    @Override public void onResults(Bundle results) {
+        // A final aggregate can follow the individual segments on some devices.
+        if (words.length() == 0) onSegmentResults(results);
+        finish(true);
+    }
     @Override public void onError(int code) { finish(code == SpeechRecognizer.ERROR_NO_MATCH); }
     @Override public void onBeginningOfSpeech() {}
     @Override public void onReadyForSpeech(Bundle params) {}

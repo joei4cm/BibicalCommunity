@@ -10,6 +10,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     static let shared = SystemCalls()
     private let provider: CXProvider
     private var registry: PKPushRegistry?
+    private var rings = IncomingRings()
     private var current: IncomingAudio?
     private let defaults = UserDefaults.standard
     private let endpointKey = "incomingCallEndpoint"
@@ -98,7 +99,9 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
                       for type: PKPushType, completion: @escaping () -> Void) {
         guard type == .voIP else { completion(); return }
         let data = payload.dictionaryPayload
-        let id = UUID()
+        let room = data["conversationId"] as? String ?? ""
+        let expiry = Int64(data["expires"] as? String ?? "") ?? 0
+        let id = rings.identifier(room: room, deadline: expiry, now: Int64(Date().timeIntervalSince1970 * 1000))
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: "加利利")
         update.localizedCallerName = data["video"] as? Bool == true ? "加利利 · 视频来电（语音接听）" : "加利利"
@@ -111,11 +114,10 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         provider.reportNewIncomingCall(with: id, update: update) { error in
             DispatchQueue.main.async {
                 defer { completion() }
-                guard error == nil else { return }
-                guard self.current == nil, data["kind"] as? String == "incoming-call",
-                      let room = data["conversationId"] as? String,
+                guard error == nil, self.current?.id != id else { return }
+                guard self.rings.claim(room: room, id: id), self.current == nil,
+                      data["kind"] as? String == "incoming-call",
                       room.range(of: "^[a-zA-Z0-9_-]{1,100}$", options: .regularExpression) != nil,
-                      let raw = data["expires"] as? String, let expiry = Int64(raw),
                       let base = self.defaults.string(forKey: self.endpointKey),
                       let key = self.secret(create: false),
                       let call = IncomingAudio(id: id, base: base, room: room, expiry: expiry, key: key)
@@ -252,7 +254,7 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
     func start() {
         connect()
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, expiry - Date().timeIntervalSince1970)) { [weak self] in
-            if let self = self, self.pc == nil { self.ended?(.unanswered) }
+            if let self = self, self.pc == nil, self.pendingAnswer == nil { self.ended?(.unanswered) }
         }
     }
 
@@ -300,9 +302,39 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.connect() }
     }
 
+    private var bandwidth = VoiceBandwidth()
+    private var capped = false
+
+    private func scheduleReport() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self = self, !self.stopped, let peer = self.pc else { return }
+            guard self.connected else { self.scheduleReport(); return }
+            peer.statistics { [weak self] report in
+                DispatchQueue.main.async {
+                    guard let self = self, !self.stopped else { return }
+                    defer { self.scheduleReport() }
+                    guard self.connected, let stream = report.statistics.values.first(where: {
+                        $0.type == "remote-inbound-rtp" && ($0.values["kind"] as? String) == "audio"
+                    }), let sender = self.pc?.senders.first(where: { $0.track?.kind == "audio" }) else { return }
+                    func metric(_ key: String) -> Double? { (stream.values[key] as? NSNumber)?.doubleValue }
+                    let limit = self.bandwidth.sample(loss: metric("fractionLost"),
+                        delay: metric("roundTripTime"), jitter: metric("jitter"))
+                    guard self.capped != limit else { return }
+                    let params = sender.parameters
+                    guard let encoding = params.encodings.first,
+                          limit ? encoding.maxBitrateBps == nil : encoding.maxBitrateBps?.intValue == 20000 else { return }
+                    encoding.maxBitrateBps = limit ? NSNumber(value: 20000) : nil
+                    sender.parameters = params
+                    self.capped = sender.parameters.encodings.first?.maxBitrateBps?.intValue == 20000
+                }
+            }
+        }
+    }
+
     private func mediaState(_ up: Bool) {
         guard !stopped else { return }
         if up {
+            if !wasConnected { scheduleReport() }
             wasConnected = true
             iceDeadline?.cancel()
             iceDeadline = nil

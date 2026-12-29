@@ -101,6 +101,16 @@ public final class NativeCallService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && intent.hasExtra("command")) {
+            String command = intent.getStringExtra("command");
+            if (room == null || finished) stopSelf(startId);
+            else if (answered && room.equals(intent.getStringExtra("room"))
+                    && expires == intent.getLongExtra("expires", 0)) {
+                if ("hangup".equals(command)) hangup();
+                else if (("mute".equals(command) && !muted)
+                        || ("unmute".equals(command) && muted)) mute();
+            }
+        }
         return START_NOT_STICKY;
     }
 
@@ -130,6 +140,7 @@ public final class NativeCallService extends Service {
     private String offer;
     private final JSONArray ice = new JSONArray();
     private boolean ready;
+    private final CallBluetooth bluetooth = new CallBluetooth();
     private AudioManager audio;
     private AudioFocusRequest focus;
     private AudioDeviceCallback devices;
@@ -265,7 +276,46 @@ public final class NativeCallService extends Service {
         render = null;
     }
 
+    private PendingIntent control(String command) {
+        Intent intent = new Intent(this, NativeCallService.class)
+                .setAction("call." + room + "." + expires + "." + command)
+                .putExtra("room", room).putExtra("expires", expires).putExtra("command", command);
+        return PendingIntent.getService(this, 0, intent, PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    String phase() {
+        if (interrupted) return "音频已暂停";
+        if (reconnecting || (!connected && connectedSince > 0)) return "正在重新连接…";
+        return connected ? "通话中" : "正在连接…";
+    }
+
+    private Notification ongoingNotification() {
+        PendingIntent end = control("hangup");
+        Notification.Builder note = new Notification.Builder(this, "ongoing-calls")
+                .setCategory(Notification.CATEGORY_CALL)
+                .setSmallIcon(android.R.drawable.sym_call_incoming)
+                .setContentTitle("加利利")
+                .setContentText(phase() + (muted ? " · 已静音" : ""))
+                .setContentIntent(IncomingCallActivity.open(this, room, expires, false, "active"))
+                .setOngoing(true).setOnlyAlertOnce(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .addAction(android.R.drawable.ic_btn_speak_now, muted ? "取消静音" : "静音",
+                        control(muted ? "unmute" : "mute"));
+        if (connectedSince > 0) note.setUsesChronometer(true)
+                .setWhen(System.currentTimeMillis() - (SystemClock.elapsedRealtime() - connectedSince));
+        if (Build.VERSION.SDK_INT >= 31) {
+            android.app.Person person = new android.app.Person.Builder().setName("加利利").build();
+            note.setStyle(Notification.CallStyle.forOngoingCall(person, end));
+        } else note.addAction(android.R.drawable.ic_menu_close_clear_cancel, "挂断", end);
+        return note.build();
+    }
+
     private void update() {
+        if (answered && !finished && audio != null) {
+            try {
+                getSystemService(NotificationManager.class).notify(22, ongoingNotification());
+            } catch (SecurityException denied) { /* In-app controls remain available. */ }
+        }
         if (render != null) render.run();
     }
 
@@ -353,19 +403,7 @@ public final class NativeCallService extends Service {
                             NotificationManager.IMPORTANCE_LOW);
             ongoing.setSound(null, null);
             getSystemService(NotificationManager.class).createNotificationChannel(ongoing);
-            Notification note =
-                    new Notification.Builder(this, ongoing.getId())
-                            .setCategory(Notification.CATEGORY_CALL)
-                            .setSmallIcon(android.R.drawable.sym_call_incoming)
-                            .setContentTitle("加利利")
-                            .setContentText("语音通话中 · 点击返回")
-                            .setContentIntent(
-                                    IncomingCallActivity.open(this, room, expires, false, "active"))
-                            .setOngoing(true)
-                            .setOnlyAlertOnce(true)
-                            .setVisibility(Notification.VISIBILITY_PRIVATE)
-                            .build();
-            startForeground(22, note);
+            startForeground(22, ongoingNotification());
             getSystemService(NotificationManager.class).cancel("lh-call-" + room, 1);
             audio = getSystemService(AudioManager.class);
             mode = audio.getMode();
@@ -452,7 +490,9 @@ public final class NativeCallService extends Service {
     private void preferPrivate() {
         try {
             if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
-            routeError = !CallAudio.preferHeadset(audio) && !choose(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
+            if (!CallBluetooth.available(audio)) bluetooth.release(audio);
+            routeError = !CallAudio.preferHeadset(audio) && !bluetooth.select(audio)
+                    && !choose(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
         } catch (RuntimeException unavailable) { routeError = true; }
     }
 
@@ -463,11 +503,24 @@ public final class NativeCallService extends Service {
         return route != null && CallAudio.headset(route);
     }
 
-    void route() {
+    boolean hasBluetooth() {
+        return audio != null && CallBluetooth.available(audio);
+    }
+
+    boolean bluetoothActive() {
+        return audio != null && CallBluetooth.selected(audio);
+    }
+
+    void route(String target) {
         if (audio == null || finished) return;
         try {
-            if (speaker()) preferPrivate();
-            else routeError = !choose(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+            if ("bluetooth".equals(target)) routeError = !bluetooth.select(audio);
+            else {
+                bluetooth.release(audio);
+                if ("private".equals(target)) preferPrivate();
+                else routeError = !choose("speaker".equals(target) ?
+                        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
+            }
         } catch (RuntimeException unavailable) { routeError = true; }
         main.postDelayed(this::update, 350);
     }
@@ -501,6 +554,7 @@ public final class NativeCallService extends Service {
         if (peer != null) peer.close();
         if (audio != null) {
             if (devices != null) audio.unregisterAudioDeviceCallback(devices);
+            bluetooth.release(audio);
             if (focus != null) audio.abandonAudioFocusRequest(focus);
             if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
             else audio.setSpeakerphoneOn(originalSpeaker);

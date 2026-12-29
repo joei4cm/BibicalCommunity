@@ -22,6 +22,36 @@ public final class IncomingCallActivity extends Activity implements ServiceConne
     private String action;
     private LinearLayout controls;
     private TextView status;
+    private boolean visible;
+    private PowerManager.WakeLock proximity;
+
+    private void updateProximity() {
+        boolean handset = visible && service != null && service.connected && !service.finished
+                && !service.interrupted && !service.speaker() && !service.headsetActive();
+        if (!handset) {
+            if (proximity != null && proximity.isHeld()) proximity.release();
+            return;
+        }
+        PowerManager power = getSystemService(PowerManager.class);
+        if (!power.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) return;
+        if (proximity == null) {
+            proximity = power.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "Galilee:Handset");
+            proximity.setReferenceCounted(false);
+        }
+        if (!proximity.isHeld()) proximity.acquire(30 * 60 * 1000L);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        visible = true;
+        updateProximity();
+    }
+
+    @Override protected void onPause() {
+        visible = false;
+        updateProximity();
+        super.onPause();
+    }
 
     static PendingIntent open(
             Context context, String room, long expires, boolean video, String action) {
@@ -68,6 +98,7 @@ public final class IncomingCallActivity extends Activity implements ServiceConne
         TextView emblem = label("✦", 54);
         root.addView(emblem);
         root.addView(label("加利利", 32));
+        setVolumeControlStream(android.media.AudioManager.STREAM_VOICE_CALL);
         status = label(video ? "视频来电 · 以语音接听" : "语音来电", 17);
         root.addView(status);
         root.addView(new Space(this), new LinearLayout.LayoutParams(1, 0, 1));
@@ -124,17 +155,33 @@ public final class IncomingCallActivity extends Activity implements ServiceConne
     private void showStatus() {
         main.removeCallbacks(clock);
         if (service == null || service.finished || !service.answered) return;
-        String phase = service.interrupted ? "音频已暂停" :
-            service.reconnecting || (!service.connected && service.connectedSince > 0) ? "正在重新连接…" :
-            service.connected ? "通话中" : "正在连接…";
+        updateProximity();
+        String phase = service.phase();
         String route = service.routeError ? "切换失败，请重试" :
-            service.speaker() ? "扬声器" : service.headsetActive() ? "耳机" : "听筒";
+            service.bluetoothActive() ? "蓝牙 / 车载" : service.speaker() ? "扬声器" : service.headsetActive() ? "耳机" : "听筒";
         if (service.connectedSince > 0) {
             long sec = (android.os.SystemClock.elapsedRealtime() - service.connectedSince) / 1000;
             phase += String.format(java.util.Locale.ROOT, "  %d:%02d", sec / 60, sec % 60);
         }
         status.setText(phase + " · " + route);
         main.postDelayed(clock, 1000);
+    }
+
+    private void chooseOutput() {
+        NativeCallService call = service;
+        if (call == null || call.finished) return;
+        if (!call.hasBluetooth()) {
+            call.route(call.speaker() ? "private" : "speaker");
+            return;
+        }
+        String[] routes = {"earpiece", "speaker", "bluetooth"};
+        int current = call.bluetoothActive() ? 2 : call.speaker() ? 1 : call.headsetActive() ? -1 : 0;
+        new android.app.AlertDialog.Builder(this).setTitle("音频输出")
+                .setSingleChoiceItems(new String[]{"听筒", "扬声器", "蓝牙 / 车载"}, current,
+                        (dialog, choice) -> {
+                            dialog.dismiss();
+                            if (service == call) call.route(routes[choice]);
+                        }).show();
     }
 
     private void render() {
@@ -147,7 +194,8 @@ public final class IncomingCallActivity extends Activity implements ServiceConne
             showStatus();
             button(service.muted ? "取消静音" : "静音", 0xff36535c, service::mute);
             button("挂断", 0xffc93950, service::hangup);
-            button(service.speaker() ? "听筒/耳机" : "扬声器", 0xff36535c, service::route);
+            button(service.hasBluetooth() ? "音频输出" : service.speaker() ? "听筒/耳机" : "扬声器",
+                    0xff36535c, this::chooseOutput);
         } else {
             button(
                     "拒绝",
