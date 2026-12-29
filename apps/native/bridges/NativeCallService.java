@@ -122,6 +122,11 @@ public final class NativeCallService extends Service {
     private Request request;
     private String resumeToken;
     private int attempts;
+    private int ringRetries;
+    private boolean invitationValid() {
+        return expires > System.currentTimeMillis() && configured(this)
+                && getSharedPreferences("call-notices", MODE_PRIVATE).getLong(room, 0) == expires;
+    }
     boolean reconnecting;
     private boolean everConnected;
     private final Runnable reconnectDeadline = this::stop;
@@ -188,7 +193,11 @@ public final class NativeCallService extends Service {
     }
 
     private void connect() {
-        if (finished) return;
+        if (finished || ws != null) return;
+        if (resumeToken == null && !invitationValid()) {
+            stop();
+            return;
+        }
         Request next =
                 resumeToken == null
                         ? request
@@ -242,7 +251,20 @@ public final class NativeCallService extends Service {
         ws = null;
         previous.cancel();
         if (resumeToken == null) {
-            stop();
+            // A radio handover can interrupt the invitation before an answer.
+            // Never reuse the previous socket's SDP or send an unconfirmed claim.
+            long delay = retryDelay(ringRetries);
+            if (peer != null || !invitationValid() || ringRetries >= 4
+                    || System.currentTimeMillis() + delay >= expires) {
+                stop();
+                return;
+            }
+            ready = false;
+            offer = null;
+            servers = null;
+            while (ice.length() != 0) ice.remove(ice.length() - 1);
+            ringRetries++;
+            main.postDelayed(dial, delay);
             return;
         }
         if (!reconnecting) {
@@ -342,8 +364,11 @@ public final class NativeCallService extends Service {
                         stop();
                         return;
                     }
-                    if (!ready && answered) claim();
-                    ready = true;
+                    if (!invitationValid()) { stop(); return; }
+                    if (!ready) {
+                        ready = true;
+                        if (answered) claim();
+                    }
                     break;
                 case "native-accepted":
                     if (!answered || peer != null || servers == null) {
@@ -392,8 +417,7 @@ public final class NativeCallService extends Service {
     void answer() {
         if (answered
                 || finished
-                || !canOpen(this, room, expires)
-                || expires <= System.currentTimeMillis()) return;
+                || !invitationValid()) return;
         try {
             startService(new Intent(this, NativeCallService.class));
             NotificationChannel ongoing =
@@ -475,6 +499,7 @@ public final class NativeCallService extends Service {
             }
         };
         audio.registerAudioDeviceCallback(devices, main);
+        bluetooth.observe(audio, this::update);
     }
 
     private boolean choose(int type) {
@@ -507,6 +532,10 @@ public final class NativeCallService extends Service {
         return audio != null && CallBluetooth.available(audio);
     }
 
+    boolean phoneMic() {
+        return audio != null && Boolean.FALSE.equals(CallBluetooth.microphone(audio));
+    }
+
     boolean bluetoothActive() {
         return audio != null && CallBluetooth.selected(audio);
     }
@@ -522,7 +551,11 @@ public final class NativeCallService extends Service {
                         AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
             }
         } catch (RuntimeException unavailable) { routeError = true; }
-        main.postDelayed(this::update, 350);
+        main.postDelayed(() -> {
+            if (finished) return;
+            bluetooth.verify(audio);
+            update();
+        }, 350);
     }
 
     void decline() {
@@ -554,7 +587,7 @@ public final class NativeCallService extends Service {
         if (peer != null) peer.close();
         if (audio != null) {
             if (devices != null) audio.unregisterAudioDeviceCallback(devices);
-            bluetooth.release(audio);
+            bluetooth.close(audio);
             if (focus != null) audio.abandonAudioFocusRequest(focus);
             if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
             else audio.setSpeakerphoneOn(originalSpeaker);

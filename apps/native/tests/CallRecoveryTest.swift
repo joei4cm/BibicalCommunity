@@ -32,6 +32,15 @@ struct CallRecoveryTest {
         precondition(gate.playback && !gate.microphone)
         gate.muted = false
         precondition(gate.microphone)
+        var invite = RingRetry()
+        for status in [401, 403, 409, 410] {
+            precondition(invite.next(status: status, remaining: 20) == nil)
+        }
+        precondition(invite.next(status: nil, remaining: 0.3) == nil)
+        for delay in [0.35, 0.7, 1.4, 2.8] {
+            precondition(invite.next(status: 503, remaining: 20) == delay)
+        }
+        precondition(invite.next(status: nil, remaining: 20) == nil)
         var policy = CallRecovery()
         for status in [401, 403, 409, 410] {
             precondition(policy.retry(status: status) == nil && !policy.active)

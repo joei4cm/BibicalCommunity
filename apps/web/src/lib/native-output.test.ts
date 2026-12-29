@@ -9,7 +9,8 @@ function fixture(initial: Output) {
   let notify: (status: { output: Output }) => void = () => {};
   const events: Output[] = [];
   const plugin: NativeAudio = {
-    enqueueUpload: async () => {}, cancelUpload: async () => {},
+    enqueueUpload: async () => {},
+    cancelUpload: async () => {},
     available: async () => ({ push: true }),
     route: async () => ({ output: current }),
     current: async () => ({ output: current }),
@@ -55,4 +56,23 @@ test("a refused audio route reports failure and preserves the actual output", as
   await assert.rejects(f.controller.switchTo(true), /unavailable/);
   assert.deepEqual(f.events, ["earpiece"]);
   await f.controller.reset();
+});
+
+test("a delayed hands-free mic is checked even after playback is already on Bluetooth", async () => {
+  const updates: Array<boolean | undefined> = [];
+  const plugin = {
+    route: async () => ({ output: "bluetooth", bluetoothMic: false }),
+    current: async () => ({ output: "bluetooth", bluetoothMic: true }),
+    reset: async () => {},
+  } as unknown as NativeAudio;
+  const controller = nativeOutput(
+    plugin,
+    false,
+    () => {},
+    undefined,
+    (mic) => updates.push(mic),
+  );
+  assert.equal(await controller.switchTo(false, "bluetooth"), "bluetooth");
+  assert.deepEqual(updates, [false, true]);
+  await controller.reset();
 });

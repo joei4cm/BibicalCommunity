@@ -82,7 +82,8 @@ export async function installBridge(page, platform) {
             microphone: !state.noMic,
             blocked: state.blocked,
             fullScreen: !state.lockScreenDisabled,
-            lockScreenDisabled: state.lockScreenDisabled,
+            lockScreenDisabled: platform === "ios" ? state.lockScreenDisabled : state.hiddenChannel,
+            quietChannel: state.quietChannel,
             ...(platform === "ios" ? { environment: "development" } : { nativeCalls: true }),
           };
         if (method === "requestPermissions" || method === "checkPermissions")
@@ -184,6 +185,22 @@ export async function verifyRoutes(page, video) {
   await button.tap();
   await id(page, "call-route-bluetooth").tap();
   await button.getByText("蓝牙 / 车载").waitFor();
+  const mic = (bluetoothMic) =>
+    page.evaluate(
+      (bluetoothMic) =>
+        window.shell.emit("routeChanged", {
+          output: "bluetooth",
+          bluetoothMic,
+          bluetoothAvailable: true,
+        }),
+      bluetoothMic,
+    );
+  await pressed(false);
+  await mic(false);
+  const mismatch = page.getByText(/麦克风未切到蓝牙/);
+  await mismatch.waitFor();
+  await mic(true);
+  await mismatch.waitFor({ state: "hidden" });
   await pressed(false);
   await button.tap();
   await id(page, "call-route-earpiece").waitFor();
@@ -226,6 +243,29 @@ export async function verifyRegistration(page) {
       assert.equal(registration.environment, "development");
       assert.equal(registration.voipToken, "d".repeat(64));
     } else assert.equal(registration.nativeCalls, true);
+  }
+  // Simulate the app coming back online after a cold start without data.
+  const refreshed = page.waitForRequest(
+    (r) =>
+      r.url().endsWith("/v1/calls/push") &&
+      r.method() === "PATCH" &&
+      r.postDataJSON().token === "a".repeat(64),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await refreshed;
+  if (await page.evaluate(() => window.Capacitor.getPlatform() === "android")) {
+    const checks = await page.evaluate(async () => {
+      const { checkCallSetup, openCallSettings } = await import("/src/lib/call-alerts.ts");
+      window.shell.quietChannel = true;
+      const quiet = await checkCallSetup();
+      await openCallSettings("channel");
+      window.shell.quietChannel = false;
+      window.shell.hiddenChannel = true;
+      const hidden = await checkCallSetup();
+      window.shell.hiddenChannel = false;
+      return [quiet, hidden, window.shell.target];
+    });
+    assert.deepEqual(checks, ["quietCallChannel", "lockScreenDisabled", "channel"]);
   }
   const setup = await page.evaluate(async () => {
     const { enableAlerts, openCallSettings } = await import("/src/lib/call-alerts.ts");

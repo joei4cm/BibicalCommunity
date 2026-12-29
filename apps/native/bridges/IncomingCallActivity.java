@@ -158,7 +158,7 @@ public final class IncomingCallActivity extends Activity implements ServiceConne
         updateProximity();
         String phase = service.phase();
         String route = service.routeError ? "切换失败，请重试" :
-            service.bluetoothActive() ? "蓝牙 / 车载" : service.speaker() ? "扬声器" : service.headsetActive() ? "耳机" : "听筒";
+            service.bluetoothActive() ? (service.phoneMic() ? "蓝牙播放 · 请检查麦克风" : "蓝牙 / 车载") : service.speaker() ? "扬声器" : service.headsetActive() ? "耳机" : "听筒";
         if (service.connectedSince > 0) {
             long sec = (android.os.SystemClock.elapsedRealtime() - service.connectedSince) / 1000;
             phase += String.format(java.util.Locale.ROOT, "  %d:%02d", sec / 60, sec % 60);

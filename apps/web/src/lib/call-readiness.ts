@@ -21,7 +21,8 @@ export function callReadiness(
   if (device.blocked || permission === "denied") return "notifyDenied";
   if (!server.registered || permission !== "granted") return "callSetupNeeded";
   if (device.microphone === false) return "callMicNeeded";
-  if (kind === "ios" && device.lockScreenDisabled) return "lockScreenDisabled";
+  if (device.lockScreenDisabled) return "lockScreenDisabled";
+  if (kind === "android" && device.quietChannel) return "quietCallChannel";
   if (server.systemCalls !== kind) return "callAlertOnly";
   if (kind === "android" && device.fullScreen === false) return "fullScreenDisabled";
   return "callSystemRegistered";

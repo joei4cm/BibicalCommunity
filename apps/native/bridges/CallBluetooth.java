@@ -3,11 +3,83 @@ package app.logoshome.shell;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.media.AudioRecordingConfiguration;
+import java.util.List;
 
 // Hands-free profiles carry both microphone and playback. A2DP music
 // devices alone must never appear as a usable car microphone.
 final class CallBluetooth {
     private boolean ownsSco;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private AudioManager.AudioRecordingCallback recorder;
+    private Runnable repair;
+    private boolean repaired;
+
+    // Output selection alone cannot prove that WebRTC is using the car mic.
+    // Ambiguous or redacted recording information is treated as unknown.
+    static Boolean microphone(AudioManager audio) {
+        if (Build.VERSION.SDK_INT < 24 || !selected(audio)) return null;
+        try {
+            List<AudioRecordingConfiguration> inputs = audio.getActiveRecordingConfigurations();
+            if (inputs.size() != 1) return null;
+            AudioRecordingConfiguration input = inputs.get(0);
+            if (Build.VERSION.SDK_INT >= 29 && input.isClientSilenced()) return null;
+            AudioDeviceInfo source = input.getAudioDevice();
+            if (source == null || !source.isSource()) return null;
+            return duplex(source);
+        } catch (RuntimeException unavailable) { return null; }
+    }
+
+    void observe(AudioManager audio, Runnable changed) {
+        if (Build.VERSION.SDK_INT < 24 || recorder != null) return;
+        repair = () -> {
+            if (recorder == null || repaired || !Boolean.FALSE.equals(microphone(audio))) return;
+            repaired = true;
+            try {
+                // Keep the currently selected hands-free unit, including when
+                // more than one headset is paired. Never switch to speaker.
+                if (Build.VERSION.SDK_INT >= 31) {
+                    AudioDeviceInfo current = audio.getCommunicationDevice();
+                    if (duplex(current)) audio.setCommunicationDevice(current);
+                } else if (ownsSco) {
+                    release(audio);
+                    select(audio);
+                }
+            } catch (RuntimeException ignored) { /* device disconnected */ }
+            changed.run();
+        };
+        recorder = new AudioManager.AudioRecordingCallback() {
+            @Override public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs) {
+                if (this != recorder) return;
+                verify(audio);
+                changed.run();
+            }
+        };
+        try { audio.registerAudioRecordingCallback(recorder, main); }
+        catch (RuntimeException unsupported) { recorder = null; }
+        verify(audio);
+    }
+
+    void verify(AudioManager audio) {
+        if (recorder == null) return;
+        main.removeCallbacks(repair);
+        Boolean input = microphone(audio);
+        if (!selected(audio)) repaired = false;
+        if (!repaired && Boolean.FALSE.equals(input)) main.postDelayed(repair, 1100);
+    }
+
+    void close(AudioManager audio) {
+        if (repair != null) main.removeCallbacks(repair);
+        if (recorder != null && Build.VERSION.SDK_INT >= 24) {
+            try { audio.unregisterAudioRecordingCallback(recorder); }
+            catch (RuntimeException ignored) { /* media service restarted */ }
+        }
+        recorder = null;
+        repaired = false;
+        release(audio);
+    }
 
     static boolean duplex(AudioDeviceInfo d) {
         return d != null && (d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||

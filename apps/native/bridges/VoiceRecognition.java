@@ -51,7 +51,7 @@ final class VoiceRecognition implements RecognitionListener {
             org.json.JSONArray hints = call.getArray("phrases");
             if (hints != null && hints.length() > 0) {
                 ArrayList<String> words = new ArrayList<>();
-                for (int i = 0; i < Math.min(64, hints.length()); i++)
+                for (int i = 0; i < Math.min(96, hints.length()); i++)
                     words.add(hints.getString(i));
                 intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, words);
                 intent.putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY);

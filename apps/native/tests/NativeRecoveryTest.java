@@ -105,6 +105,40 @@ public class NativeRecoveryTest {
         assertTrue(service.finished);
     }
 
+    @Test public void answerDuringHandoverWaitsForFreshInvitation() throws Exception {
+        var service = start();
+        var main = shadowOf(Looper.getMainLooper());
+        long expires = service.getSharedPreferences("call-notices", 0).getLong("dm", 0);
+        String ring = "{\"type\":\"ring\",\"expires\":" + expires + "}";
+        Link first = links.get(0);
+        first.listener.onMessage(first, ring);
+        first.drop();
+        main.idle();
+        service.answered = true;
+        main.idleFor(Duration.ofMillis(350));
+        Link second = links.get(1);
+        assertNull(second.req.header("X-Call-Resume"));
+        first.listener.onMessage(first, ring);
+        main.idle();
+        assertNull(second.last);
+        second.listener.onMessage(second, ring);
+        main.idle();
+        assertTrue(second.last.contains("accept-native"));
+        service.hangup();
+    }
+
+    @Test public void cancellationDuringBackoffSuppressesReopen() throws Exception {
+        var service = start();
+        links.get(0).drop();
+        var main = shadowOf(Looper.getMainLooper());
+        main.idle();
+        assertFalse(service.finished);
+        service.getSharedPreferences("call-notices", 0).edit().putLong("dm", -1).commit();
+        main.idleFor(Duration.ofSeconds(2));
+        assertTrue(service.finished);
+        assertEquals(1, links.size());
+    }
+
     @Test public void focusRecoveryPreservesExplicitMute() throws Exception {
         NativeCallService service = start();
         service.muted = true;

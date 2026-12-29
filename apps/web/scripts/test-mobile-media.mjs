@@ -536,14 +536,20 @@ try {
           window.recognitionTrack = track;
         }
         stop() {
-          this.onresult({ results: [{ 0: { transcript: "测 试 转 写" }, isFinal: true }] });
+          this.onresult({
+            results: [{ 0: { transcript: "请 翻 开 创 世 纪 第 一 章" }, isFinal: true }],
+          });
           this.onend();
         }
         abort() {}
       };
     });
     await id(b, "voice-text").first().tap();
-    await b.getByText("测试转写").waitFor();
+    await b.getByText("请翻开创世记第一章").waitFor();
+    await id(b, "voice-original").first().tap();
+    await b.getByText("请翻开创世纪第一章").waitFor();
+    await id(b, "voice-original").first().tap();
+    await b.getByText("请翻开创世记第一章").waitFor();
     assert.equal(await b.evaluate(() => window.recognitionTrack.readyState), "ended");
     await id(b, "voice-text").first().tap();
     await b.evaluate(() => {

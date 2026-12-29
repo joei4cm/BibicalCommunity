@@ -10,6 +10,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     static let shared = SystemCalls()
     private let provider: CXProvider
     private var registry: PKPushRegistry?
+    private var routeObserver: NSObjectProtocol?
     private var rings = IncomingRings()
     private var current: IncomingAudio?
     private let defaults = UserDefaults.standard
@@ -131,8 +132,14 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         }
     }
 
+    private func stopObservingRoute() {
+        if let observer = routeObserver { NotificationCenter.default.removeObserver(observer) }
+        routeObserver = nil
+    }
+
     private func finish(_ reason: CXCallEndedReason?) {
         guard let call = current else { return }
+        stopObservingRoute()
         current = nil
         call.stop()
         if let reason = reason { provider.reportCall(with: call.id, endedAt: Date(), reason: reason) }
@@ -182,10 +189,20 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         let audio = RTCAudioSession.sharedInstance()
         audio.audioSessionDidActivate(session)
         current?.activate(true)
+        stopObservingRoute()
+        guard let call = current else { return }
+        HandsFree.repair(session)
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: session, queue: .main
+        ) { [weak self, weak call] _ in
+            guard let call = call, self?.current === call else { return }
+            HandsFree.repair(session)
+        }
     }
 
     func provider(_ provider: CXProvider, didDeactivate session: AVAudioSession) {
         let audio = RTCAudioSession.sharedInstance()
+        stopObservingRoute()
         current?.activate(false)
         audio.isAudioEnabled = false
         audio.audioSessionDidDeactivate(session)
@@ -215,6 +232,7 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
     private var candidates: [RTCIceCandidate] = []
     private var offer: String?
     private var negotiating = false
+    private var ringRetry = RingRetry()
     private var ready = false
     private var stopped = false
     private var connected = false
@@ -260,6 +278,10 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
 
     private func connect() {
         guard !closing, !stopped, socket == nil else { return }
+        if resumeToken == nil && expiry <= Date().timeIntervalSince1970 {
+            ended?(.unanswered)
+            return
+        }
         var next = request
         if let token = resumeToken { next.setValue(token, forHTTPHeaderField: "X-Call-Resume") }
         let task = URLSession.shared.webSocketTask(with: next)
@@ -290,6 +312,15 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
         let status = (task.response as? HTTPURLResponse)?.statusCode
         let closed = task.closeCode == .normalClosure || task.closeCode == .policyViolation
         task.cancel(with: .goingAway, reason: nil)
+        if !closed, resumeToken == nil, pc == nil,
+           let delay = ringRetry.next(status: status, remaining: expiry - Date().timeIntervalSince1970) {
+            ready = false
+            servers.removeAll()
+            candidates.removeAll()
+            offer = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.connect() }
+            return
+        }
         guard !closed, resumeToken != nil, let delay = recovery.retry(status: status) else {
             ended?(.remoteEnded)
             return
@@ -431,6 +462,11 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
                 recovery.restored()
             }
         case "ring":
+            guard let deadline = frame["expires"] as? NSNumber,
+                  deadline.doubleValue / 1000 == expiry, expiry > Date().timeIntervalSince1970 else {
+                ended?(.unanswered)
+                return
+            }
             if !ready { ready = true; if pendingAnswer != nil { send(["type":"accept-native"]) } }
         case "native-accepted":
             guard let action = pendingAnswer, pc == nil else { return }
