@@ -207,3 +207,37 @@ test("concurrent tabs keep both unsent takes for preview without auto-sending", 
   reopened.discard("member-a");
   assert.equal(reopened.snapshot().get("member-a")?.clip, "two");
 });
+
+test("a failed native handoff preserves its checkpoint and prevents overtaking", async () => {
+  const { io } = disk();
+  const drafts = new VoiceDrafts(undefined, io);
+  await drafts.restore();
+  const target = voiceTarget(dm);
+  const requestId = crypto.randomUUID();
+  const pending = {
+    requestId,
+    plaintext: "first",
+    ciphertext: "opaque",
+    ratchetHeader: "h",
+    mode: "product",
+  };
+  let tasks = 0;
+  await drafts.enqueueText("first", target, async (row, save) => {
+    row.delivery.pending = pending;
+    await save();
+    tasks++;
+    throw Error("unavailable");
+  });
+  await drafts.enqueueText("second", target, async () => {
+    tasks++;
+  });
+  assert.equal(tasks, 1);
+  const recovered = new VoiceDrafts(undefined, io);
+  await recovered.restore();
+  const ids: (string | undefined)[] = [];
+  await recovered.drain(async (_, delivery) => {
+    ids.push(delivery.pending?.requestId);
+    return true;
+  });
+  assert.deepEqual(ids, [requestId, undefined]);
+});

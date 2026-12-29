@@ -1,6 +1,19 @@
 @main
 struct CallRecoveryTest {
     static func main() {
+        var gate = CallAudioGate()
+        precondition(!gate.microphone && !gate.playback)
+        gate.active = true
+        precondition(gate.playback && gate.microphone)
+        gate.muted = true
+        gate.held = true
+        gate.active = false
+        gate.active = true
+        precondition(!gate.playback && !gate.microphone)
+        gate.held = false
+        precondition(gate.playback && !gate.microphone)
+        gate.muted = false
+        precondition(gate.microphone)
         var policy = CallRecovery()
         for status in [401, 403, 409, 410] {
             precondition(policy.retry(status: status) == nil && !policy.active)

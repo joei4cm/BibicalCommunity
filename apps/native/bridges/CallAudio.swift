@@ -44,6 +44,8 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
     let identifier = "CallAudio"
     let jsName = "CallAudio"
     let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "enqueueUpload", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "cancelUpload", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "transcribe", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancelTranscription", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "prepareCalls", returnType: CAPPluginReturnPromise),
@@ -54,6 +56,15 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "current", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "reset", returnType: CAPPluginReturnPromise)
     ]
+    @objc func enqueueUpload(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { BackgroundUploads.shared.enqueue(call) }
+    }
+    @objc func cancelUpload(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            BackgroundUploads.shared.cancel(call.getString("id"))
+            call.resolve()
+        }
+    }
     private var recognition: SFSpeechRecognitionTask?
     private var speechCall: CAPPluginCall?
     private var engine: SFSpeechRecognizer?

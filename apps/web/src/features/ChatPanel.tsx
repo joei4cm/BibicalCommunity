@@ -1,3 +1,4 @@
+import { warmOutbox, stageOffline, cancelUpload } from "../lib/background-outbox";
 import { TeamDialog, TaskDialog, type Task } from "../components/MessageDialog";
 import { changeMessage, editText, prepareForward } from "../lib/message-actions";
 import { BoardDialog, JoinGroup, useGroupBoard, type BoardTab } from "../components/GroupBoard";
@@ -147,6 +148,9 @@ export function ChatPanel({
   const [selfUserId, setSelfUserId] = useState(() => localStorage.getItem("lh.userId"));
   const drafts = useDrafts("chat", selfUserId);
   const voiceServer = getApiBase();
+  useEffect(() => {
+    if (online && selfUserId) void warmOutbox().catch(()=>{});
+  }, [selfUserId,voiceServer,online]);
   const recordings = useMemo(
     () =>
       new VoiceDrafts<RecordedVoice>(
@@ -1608,7 +1612,7 @@ export function ChatPanel({
     setBusy(true);
     const text = draft.trim();
     if (!navigator.onLine && selected && !entry.envelope) {
-      const stored = await recordings.enqueueText(text, voiceTarget(selected, replyId));
+      const stored = await recordings.enqueueText(text, voiceTarget(selected, replyId), stageOffline(selected));
       if (stored) drafts.clearIfUnchanged(selectedId,entry.revision);
       setBusy(false);
       return;
@@ -1700,6 +1704,13 @@ export function ChatPanel({
   }
 
 
+  function activeThreadHasMessage(id: string, delivery: VoiceDelivery) {
+    const wire = delivery.pending;
+    return wire && selectedIdRef.current === id && messageRowsRef.current.some(m =>
+      m.senderUserId === selfUserId && !m.id.startsWith("temp_") &&
+      m.ciphertext === wire.ciphertext && m.ratchetHeader === wire.ratchetHeader);
+  }
+
   async function deliverQueued({ clip, text }: Outgoing<RecordedVoice>, delivery: VoiceDelivery) {
     const target = delivery.target;
     if (
@@ -1724,16 +1735,30 @@ export function ChatPanel({
       (delivery.pending?.expiresAt ?? Infinity) <= Date.now()
     )
       return false;
+    // The system may already have uploaded and posted this envelope while
+    // the WebView was asleep. Confirm it with the same idempotency key.
+    const confirmed = activeThreadHasMessage(thread.id, delivery);
+    if (!confirmed && delivery.pending?.media) {
+      const pending = delivery.pending;
+      const result = await fetch(apiUrl("/v1/media/put/media/"+selfUserId+"/"+pending.requestId),{
+        method:"PUT",headers:{Authorization:"Bearer "+session,"Content-Type":"application/octet-stream"},
+        body:Uint8Array.from(atob(delivery.pending.media),c=>c.charCodeAt(0)),
+      });
+      if(!result.ok || getToken()!==session || getApiBase()!==voiceServer)return false;
+    }
     if (text) {
       await sendEncryptedPayload({ v: 1, kind: "text", text }, undefined, delivery, thread);
-      return true;
+    } else if (!clip || !(await sendAttachment(clip.file, clip.voice, delivery, thread))) {
+      return false;
     }
-    return !!clip && sendAttachment(clip.file, clip.voice, delivery, thread);
+    if (delivery.scheduled && delivery.pending)
+      void cancelUpload(delivery.pending.requestId).catch(() => {});
+    return true;
   }
   useEffect(() => {
     if (!online || !selfUserId || busy || callSessionActive || !queued.length) return;
     const run = () => {
-      if (!document.hidden && navigator.onLine) void recordings.drain(deliverQueued);
+      if (navigator.onLine) void recordings.drain(deliverQueued);
     };
     const timer = setTimeout(run, 350);
     document.addEventListener("visibilitychange", run);
@@ -2819,7 +2844,7 @@ export function ChatPanel({
                   <div key={key}>
                     {row.clip && <Icon name="mic" />}
                     <span>
-                      {t(row.failed ? "chat.queueReview" : row.sending ? "common.loading" : "chat.queueWaiting")}{" "}
+                      {t(row.failed ? "chat.queueReview" : row.sending ? "common.loading" : row.delivery.scheduled ? "chat.queueSystem" : "chat.queueWaiting")}{" "}
                       · {row.text || formatCallDuration(Math.ceil(row.clip!.voice.durationMs / 1000))}
                     </span>
                     {row.failed && i === 0 && (
@@ -2831,7 +2856,13 @@ export function ChatPanel({
                         {t("comms.retry")}
                       </button>
                     )}
-                    <button type="button" disabled={row.sending} onClick={() => recordings.discard(key)}>
+                    <button type="button" disabled={row.sending} onClick={async () => {
+                        if (row.delivery.scheduled) {
+                          try { await cancelUpload(row.id); }
+                          catch { setNote("send_failed_draft"); return; }
+                        }
+                        recordings.discard(key);
+                      }}>
                       {t("chat.queueCancel")}
                     </button>
                   </div>
@@ -2902,7 +2933,7 @@ export function ChatPanel({
                 <VoiceRecorder key={selected.membership.id}
                   store={recordings}
                   queue={async () => {
-                    const saved = await recordings.enqueue(selected.membership.id, voiceTarget(selected, replyId));
+                    const saved = await recordings.enqueue(selected.membership.id, voiceTarget(selected, replyId), stageOffline(selected));
                     if (saved && entry && replyId) drafts.clearIfUnchanged(selected.id, entry.revision, true);
                   }}
                   membership={selected.membership.id}
@@ -3137,7 +3168,7 @@ export function ChatPanel({
                               {c.group?.pendingCount ? <b className="gb-count">{t("board.requests")} · {c.group.pendingCount} </b>:null}
                               {draftText ? (
                                 <>
-                                  <b className="draft-label">{t(waitingVoice ? (waitingVoice.failed ? "chat.queueReview" : "chat.queueWaiting") : recording?.delivery.pending || drafts.entries[c.id]?.envelope ? "draft.pending" : "chat.draftLabel")} · </b>
+                                  <b className="draft-label">{t(waitingVoice ? (waitingVoice.failed ? "chat.queueReview" : waitingVoice.delivery.scheduled ? "chat.queueSystem" : "chat.queueWaiting") : recording?.delivery.pending || drafts.entries[c.id]?.envelope ? "draft.pending" : "chat.draftLabel")} · </b>
                                   {draftText}
                                 </>
                               ) : preview ? (

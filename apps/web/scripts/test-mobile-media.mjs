@@ -579,6 +579,10 @@ try {
     await verifyRecords(0);
     assert.equal(await id(b, "voice-player").count(), 4);
     console.log("encrypted recording reload, playback and mixed offline sends passed");
+    if (process.env.VOICE_ONLY) {
+      await (await import("./check-outbox.mjs")).checkOutbox(a,b);
+      await (await import("./check-long-voice.mjs")).checkLongVoice(b);
+    }
     console.log("continuous playback, shared speed and call interruption passed");
     console.log("mic denial, hold to cancel and slide to lock passed");
     console.log("record, preview, failed upload, retry, playback, speed, discard passed");

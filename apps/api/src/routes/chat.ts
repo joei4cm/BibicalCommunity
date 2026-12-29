@@ -1,8 +1,10 @@
 import { actionRoutes, reactionsFor } from "./message-actions";
-import { canPublish } from "@logoshome/shared";
+import { outboxGrant, verifyOutbox, type BackgroundPost } from "../services/outbox";
+import { bodyLimit } from "hono/body-limit";
+import { canPublish, voiceAudience } from "@logoshome/shared";
 import { boardRoutes } from "./group-board";
 import { groupRoutes, matchesGroupAudience } from "./group-members";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { drizzle } from "drizzle-orm/d1";
 import { and, asc, desc, eq, gt, inArray, lt, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -17,7 +19,51 @@ import { enforceRateLimit } from "../services/rate-limit";
 import { channelRoutes, notifyConversation, subscriberEnvelope } from "./channels";
 
 export const chatRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
+// This endpoint has its own proof bound to the exact body. It must never
+// authenticate other API routes or extend the lifetime of a login.
+chatRoutes.post("/outbox", bodyLimit({ maxSize: 17 * 1024 * 1024 }), async (c) => {
+  const sid = c.req.header("X-Outbox-Session") ?? "";
+  const proof = c.req.header("X-Outbox-Proof") ?? "";
+  const item = await verifyOutbox(c.env, sid, proof, await c.req.text());
+  if (!item) return c.json({ error: "unauthorized" }, 401);
+  const db = drizzle(c.env.DB, { schema });
+  const [session] = await db
+    .select({ userId: schema.sessions.userId, deviceId: schema.sessions.deviceId })
+    .from(schema.sessions)
+    .innerJoin(schema.users, eq(schema.sessions.userId, schema.users.id))
+    .where(
+      and(
+        eq(schema.sessions.id, sid),
+        gt(schema.sessions.expiresAt, Date.now()),
+        eq(schema.users.tombstoned, false),
+      ),
+    )
+    .limit(1);
+  if (!session) return c.json({ error: "unauthorized" }, 401);
+  c.set("userId", session.userId);
+  c.set("deviceId", session.deviceId);
+  c.set("sessionId", sid);
+  return postMessage(
+    c,
+    item.conversationId,
+    {
+      ratchetHeader: item.ratchetHeader,
+      ciphertext: item.ciphertext,
+      requestId: item.requestId,
+      contentType: "msg",
+    },
+    item,
+  );
+});
 chatRoutes.use("*", requireAuth);
+chatRoutes.post("/outbox/grant", async (c) => {
+  const session = c.get("sessionId");
+  const key = await outboxGrant(c.env, session);
+  c.header("Cache-Control", "no-store");
+  return key
+    ? c.json({ session, key, userId: c.get("userId") })
+    : c.json({ error: "unavailable" }, 503);
+});
 chatRoutes.route("/", boardRoutes);
 chatRoutes.route("/channels", channelRoutes);
 chatRoutes.route("/conversations", groupRoutes);
@@ -420,13 +466,20 @@ chatRoutes.post("/conversations/:id/watch", async (c) => {
   return ticket;
 });
 
-chatRoutes.post("/conversations/:id/messages", async (c) => {
+chatRoutes.post("/conversations/:id/messages", async (c) =>
+  postMessage(c, c.req.param("id"), sendMessageSchema.parse(await c.req.json())),
+);
+async function postMessage(
+  c: Context<{ Bindings: Env; Variables: AuthVars }>,
+  conversationId: string,
+  body: z.infer<typeof sendMessageSchema>,
+  background?: BackgroundPost,
+) {
   const rl = await enforceRateLimit(c.env.DB, `chat:msgsend:${c.get("userId")}`, 60, 60_000);
   if (!rl.ok) {
     return c.json({ error: "rate_limited", retryAfterSec: rl.retryAfterSec }, 429);
   }
-  const body = sendMessageSchema.parse(await c.req.json());
-  const conversationId = c.req.param("id");
+
   const db = drizzle(c.env.DB, { schema });
   const member = (
     await db
@@ -450,8 +503,7 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
       .limit(1)
   )[0];
   if (convo?.kind === "channel") {
-    if (!canPublish(member.role))
-      return c.json({ error: "forbidden" }, 403);
+    if (!canPublish(member.role)) return c.json({ error: "forbidden" }, 403);
     if (body.ratchetHeader !== "group-fanout:v1" || body.contentType !== "msg")
       return c.json({ error: "invalid_channel_post" }, 400);
   }
@@ -466,6 +518,43 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
       return c.json({ error: "friends_required" }, 403);
     }
   }
+  if (background) {
+    // Disappearing messages and channels requiring a fresh directory stay
+    // in the foreground queue. Never rebuild an audience in a background job.
+    if (!convo || convo.disappearingTtlSec || (convo.kind !== "dm" && convo.kind !== "group"))
+      return c.json({ error: "audience_changed" }, 409);
+    const peers = await db
+      .select({ id: schema.conversationMembers.userId })
+      .from(schema.conversationMembers)
+      .where(eq(schema.conversationMembers.conversationId, conversationId));
+    const recipients = peers.map((p) => p.id).filter((id) => id !== member.userId);
+    if (
+      !recipients.length ||
+      voiceAudience({
+        ...convo,
+        membership: member,
+        peerUserIds: recipients,
+        group: convo.kind === "group" ? { revision: convo.groupRevision } : undefined,
+      }) !== background.audience ||
+      (convo.kind === "group" && !matchesGroupAudience(body, member.userId, recipients))
+    )
+      return c.json({ error: "audience_changed" }, 409);
+    if ((member.mutedUntil ?? 0) > Date.now()) return c.json({ error: "group_muted" }, 403);
+    if (background.media) {
+      if (!c.env.MEDIA) return c.json({ error: "media_unavailable" }, 503);
+      let bytes: Uint8Array;
+      try {
+        bytes = Uint8Array.from(atob(background.media), (ch) => ch.charCodeAt(0));
+      } catch {
+        return c.json({ error: "invalid_media" }, 400);
+      }
+      const key = "media/" + member.userId + "/" + background.requestId;
+      await c.env.MEDIA.put(key, bytes, {
+        onlyIf: { etagDoesNotMatch: "*" },
+        httpMetadata: { contentType: "application/octet-stream" },
+      });
+    }
+  }
   const expiresAt =
     body.expiresAt ??
     (convo?.disappearingTtlSec ? Date.now() + convo.disappearingTtlSec * 1000 : undefined);
@@ -476,7 +565,7 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
   if (body.requestId) {
     const scope = JSON.stringify([c.get("userId"), conversationId, body.requestId]);
     const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(scope));
-    id = "msg_" + Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+    id = "msg_" + Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
   } else {
     id = createId("msg");
   }
@@ -484,12 +573,14 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
   let rejection = "group_changed";
   const insert = async () => {
     if (convo?.kind === "group" || convo?.kind === "channel") {
-      if(convo.kind==="channel")rejection="channel_changed";
-      const roster = await db.select().from(schema.conversationMembers)
+      if (convo.kind === "channel") rejection = "channel_changed";
+      const roster = await db
+        .select()
+        .from(schema.conversationMembers)
         .where(eq(schema.conversationMembers.conversationId, conversationId));
-      const sender = roster.find(row => row.id === member.id);
-      const peers = roster.filter(row => row.id !== member.id).map(row => row.userId);
-      if (!sender || (convo.kind==="channel" && !canPublish(sender.role))) return 0;
+      const sender = roster.find((row) => row.id === member.id);
+      const peers = roster.filter((row) => row.id !== member.id).map((row) => row.userId);
+      if (!sender || (convo.kind === "channel" && !canPublish(sender.role))) return 0;
       if ((sender.mutedUntil ?? 0) > createdAt) {
         rejection = "group_muted";
         return 0;
@@ -498,35 +589,56 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
 
       // Check the revision again at insertion, not just when reading the roster.
       // A conflicting membership change cannot race a stale recipient list into D1.
-      const result = await c.env.DB.prepare(`INSERT INTO messages
+      const result = await c.env.DB.prepare(
+        `INSERT INTO messages
         (id,conversation_id,sender_device_id,ratchet_header,ciphertext,content_type,created_at,expires_at)
         SELECT ?,?,?,?,?,?,?,? FROM conversations WHERE id=? AND kind=? AND group_revision=?
-        ON CONFLICT(id) DO NOTHING`).bind(id, conversationId, c.get("deviceId"), body.ratchetHeader,
-          body.ciphertext, body.contentType, createdAt, expiresAt ?? null, conversationId, convo.kind, convo.groupRevision).run();
+        ON CONFLICT(id) DO NOTHING`,
+      )
+        .bind(
+          id,
+          conversationId,
+          c.get("deviceId"),
+          body.ratchetHeader,
+          body.ciphertext,
+          body.contentType,
+          createdAt,
+          expiresAt ?? null,
+          conversationId,
+          convo.kind,
+          convo.groupRevision,
+        )
+        .run();
       return result.meta.changes;
     }
-    const result = await db.insert(schema.messages).values({
-      id,
-      conversationId,
-      senderDeviceId: c.get("deviceId"),
-      ratchetHeader: body.ratchetHeader,
-      ciphertext: body.ciphertext,
-      contentType: body.contentType,
-      createdAt,
-      expiresAt,
-    }).onConflictDoNothing({ target: schema.messages.id }).returning({ id: schema.messages.id });
+    const result = await db
+      .insert(schema.messages)
+      .values({
+        id,
+        conversationId,
+        senderDeviceId: c.get("deviceId"),
+        ratchetHeader: body.ratchetHeader,
+        ciphertext: body.ciphertext,
+        contentType: body.contentType,
+        createdAt,
+        expiresAt,
+      })
+      .onConflictDoNothing({ target: schema.messages.id })
+      .returning({ id: schema.messages.id });
     return result.length;
   };
   if (!(await insert())) {
     // A lost acknowledgement can be recovered after a mute or roster change.
     // This returns the old receipt only. No additional message is published.
-    const [original] = await db.select({
-      id: schema.messages.id,
-      createdAt: schema.messages.createdAt,
-      expiresAt: schema.messages.expiresAt,
-    }).from(schema.messages).where(and(
-      eq(schema.messages.id, id), eq(schema.messages.conversationId, conversationId),
-    )).limit(1);
+    const [original] = await db
+      .select({
+        id: schema.messages.id,
+        createdAt: schema.messages.createdAt,
+        expiresAt: schema.messages.expiresAt,
+      })
+      .from(schema.messages)
+      .where(and(eq(schema.messages.id, id), eq(schema.messages.conversationId, conversationId)))
+      .limit(1);
     if (!original && (convo?.kind === "group" || convo?.kind === "channel")) {
       return c.json({ error: rejection }, rejection === "group_muted" ? 403 : 409);
     }
@@ -536,8 +648,7 @@ chatRoutes.post("/conversations/:id/messages", async (c) => {
   // Delivery is durable in D1. A notification failure must never cause a resend.
   notifyConversation(c, conversationId);
   return c.json({ id, createdAt, expiresAt }, 201);
-});
-
+}
 chatRoutes.get("/conversations/:id/messages", async (c) => {
   const conversationId = c.req.param("id");
   const db = drizzle(c.env.DB, { schema });
