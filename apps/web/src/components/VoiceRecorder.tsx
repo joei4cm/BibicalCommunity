@@ -40,11 +40,13 @@ export function VoiceRecorder({
   disabled,
   store,
   membership,
+  queue,
   send,
 }: {
   disabled: boolean;
   store: VoiceDrafts<RecordedVoice>;
   membership: string;
+  queue: () => Promise<void>;
   send: (file: File, voice: VoiceNote, delivery: VoiceDelivery) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
@@ -205,7 +207,10 @@ export function VoiceRecorder({
       stream.getAudioTracks()[0]?.addEventListener("ended", () => {
         if (active.current === c) stop();
       });
-      recorder.start();
+      // Flush while recording so a quick navigation does not depend entirely
+      // on the final dataavailable event at microphone teardown. Slices are
+      // parts of the same stream and are joined in order on stop.
+      recorder.start(250);
       setState("recording");
       let analyser: AnalyserNode | undefined;
       try {
@@ -264,6 +269,7 @@ export function VoiceRecorder({
     if (!draft || disabled || state !== "preview") return;
     window.dispatchEvent(new Event("lh:voice-start"));
     setError("");
+    if (!navigator.onLine && !row?.delivery.pending) return queue();
     await store.submit(membership, (clip, delivery) => send(clip.file, clip.voice, delivery));
   }
   return (
@@ -273,9 +279,13 @@ export function VoiceRecorder({
       data-cancel={armed || undefined}
       data-locked={locked || undefined}
     >
-      {(error || row?.failed) && (
+      {(error || row?.failed || row?.unsaved) && (
         <span className="voice-alert" role="alert">
-          {t(error || (row?.delivery.pending ? "chat.voiceUnconfirmed" : "chat.voiceRetry"))}
+          {t(
+            row?.unsaved
+              ? "chat.voiceStorage"
+              : error || (row?.delivery.pending ? "chat.voiceUnconfirmed" : "chat.voiceRetry"),
+          )}
         </span>
       )}
       {state !== "idle" && (

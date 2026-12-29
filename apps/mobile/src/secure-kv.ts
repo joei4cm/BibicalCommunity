@@ -106,8 +106,10 @@ export async function wipeSecureSecrets(keys: string[]): Promise<void> {
   await Promise.all(keys.map((k) => kvDelete(k)));
 }
 
+export const VOICE_KEY = "lh.voice.key.v1";
 export const DRAFT_KEY = "lh.chatDraft.key.v1";
 export const KNOWN_SECRET_KEYS = [
+  VOICE_KEY,
   DRAFT_KEY,
   "lh.device.priv",
   "lh.product.signal.priv",

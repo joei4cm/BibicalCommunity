@@ -100,7 +100,7 @@ export function useChatGestures() {
 }
 
 // A browser may suppress the synthesized click immediately after a fast flick.
-// Accept a touch release inside the same button. Both actions close the row,
+// Accept a touch release inside the same button. The action closes the row or thread,
 // so the subsequent compatibility click cannot activate the action twice.
 export function rowAction(open: boolean, activate: () => void): HTMLAttributes<HTMLButtonElement> {
   return {

@@ -117,17 +117,18 @@ channelRoutes.post("/invitation", async (c) => {
 channelRoutes.get("/:id", async (c) => {
   const user = c.get("userId");
   const { results } = await c.env.DB.prepare(
-    `SELECT g.title,me.role,other.user_id AS peer
+    `SELECT g.title,g.group_revision AS revision,me.role,other.user_id AS peer
     FROM conversations g JOIN conversation_members me ON me.conversation_id=g.id AND me.user_id=?
     JOIN conversation_members other ON other.conversation_id=g.id
     WHERE g.kind='channel' AND g.id=?`,
   )
     .bind(user, c.req.param("id"))
-    .all<{ title: string; role: string; peer: string }>();
+    .all<{ title: string; revision: string; role: string; peer: string }>();
   const me = results[0];
   if (!me) return c.json({ error: "forbidden" }, 403);
   return c.json({
     title: me.title,
+    revision: me.revision,
     subscriberCount: results.length - 1,
     peerUserIds: canPublish(me.role)
       ? results.filter((r) => r.peer !== user).map((r) => r.peer)

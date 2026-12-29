@@ -989,6 +989,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         </div>
       )}
       <CallOverlay
+        pc={callRef.current?.pc}
         open={callOpen}
         phase={callPhase}
         peerLabel={peerLabel}

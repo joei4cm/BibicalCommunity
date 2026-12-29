@@ -1,3 +1,4 @@
+import { VoiceText } from "./VoiceText";
 import { nextVoiceRate, voiceFraction, type VoiceSlot } from "@logoshome/shared";
 import { useState, useRef, useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
@@ -192,6 +193,7 @@ export function VoicePlayer({
         {speed}×
       </button>
       {failed && <span role="alert">{t("chat.voiceError")}</span>}
+      {slot && !failed && <VoiceText key={src} src={src} disabled={disabled} />}
     </div>
   );
 }

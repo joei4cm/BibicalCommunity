@@ -10,6 +10,7 @@ import {
   nextVoiceRate,
   type VoiceSlot,
   type VoiceDelivery,
+  type VoiceDisk,
   VoiceDrafts,
   encodeChatPayload,
   formatCallDuration,
@@ -22,18 +23,19 @@ import {
 import { api, getApiBase, getToken } from "./api";
 import { hasWebCrypto, bytesToB64, b64ToBytes } from "./crypto-polyfill";
 
-type Clip = { uri: string; durationMs: number; waveform: number[] };
+export type Clip = { uri: string; data?: string; durationMs: number; waveform: number[] };
 type Attachment = Extract<ChatPayload, { kind: "media" }>;
 function remove(uri: string | null) {
   if (uri) void files.deleteAsync(uri, { idempotent: true }).catch(() => {});
 }
 
-export function createVoiceDrafts() {
-  return new VoiceDrafts<Clip>((clip) => remove(clip.uri));
+export function createVoiceDrafts(disk?: VoiceDisk<Clip>) {
+  return new VoiceDrafts<Clip>((clip) => remove(clip.uri), disk);
 }
 
-async function upload(clip: Clip, locale: LocaleCode, session: string, server: string) {
-  const base64 = await files.readAsStringAsync(clip.uri, { encoding: files.EncodingType.Base64 });
+export async function uploadVoice(clip: Clip, locale: LocaleCode, session: string, server: string) {
+  const base64 =
+    clip.data ?? (await files.readAsStringAsync(clip.uri, { encoding: files.EncodingType.Base64 }));
   const raw = b64ToBytes(base64);
   const { ciphertext, contentKey } = await encryptMediaBlob(raw.buffer as ArrayBuffer);
   if (session !== getToken() || server !== getApiBase()) throw new Error("send_cancelled");
@@ -170,6 +172,13 @@ export function PlayVoice({
     try {
       if (!sound.current) {
         let uri = clip?.uri;
+        if (clip?.data && files.cacheDirectory) {
+          temporary = files.cacheDirectory + "voice-preview-" + Date.now() + "-" + ticket + ".m4a";
+          await files.writeAsStringAsync(temporary, clip.data, {
+            encoding: files.EncodingType.Base64,
+          });
+          uri = temporary;
+        }
         if (media?.enc && files.cacheDirectory) {
           const res = await fetch(
             getApiBase() +
@@ -346,6 +355,7 @@ export function RecordVoice({
   send,
   store,
   membership,
+  queue,
   disabled,
 }: {
   locale: LocaleCode;
@@ -353,6 +363,7 @@ export function RecordVoice({
   send: (raw: string, delivery: VoiceDelivery) => Promise<boolean>;
   membership: string;
   store: VoiceDrafts<Clip>;
+  queue?: () => Promise<void>;
   disabled: boolean;
 }) {
   const recording = useRef<Audio.Recording | null>(null);
@@ -398,8 +409,13 @@ export function RecordVoice({
         if (!discard) setError("chat.voiceShort");
         return;
       }
+      const data = store.persistent
+        ? await files.readAsStringAsync(uri, { encoding: files.EncodingType.Base64 })
+        : undefined;
+      if (data) remove(uri);
       complete?.({
-        uri,
+        data,
+        uri: data ? "" : uri,
         durationMs: Math.min(status.durationMillis, MAX_RECORD_MS),
         waveform: voicePeaks(samples.current),
       });
@@ -497,19 +513,26 @@ export function RecordVoice({
     const server = getApiBase();
     if (!session) return;
     setError("");
+    if (queue && !row?.delivery.pending) {
+      void queue();
+      return;
+    }
     void store.submit(membership, async (recording, delivery) => {
-      const raw = delivery.pending?.plaintext ?? (await upload(recording, locale, session, server));
+      const raw =
+        delivery.pending?.plaintext ?? (await uploadVoice(recording, locale, session, server));
       if (session !== getToken() || server !== getApiBase()) return false;
       return send(raw, delivery);
     });
   }
   return (
     <View>
-      {error || row?.failed ? (
+      {error || row?.failed || row?.unsaved ? (
         <Text accessibilityRole="alert">
           {t(
             locale,
-            error || (row?.delivery.pending ? "chat.voiceUnconfirmed" : "chat.voiceRetry"),
+            row?.unsaved
+              ? "chat.voiceStorage"
+              : error || (row?.delivery.pending ? "chat.voiceUnconfirmed" : "chat.voiceRetry"),
           )}
         </Text>
       ) : null}

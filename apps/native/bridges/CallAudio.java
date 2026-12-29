@@ -21,6 +21,24 @@ import com.getcapacitor.annotation.PermissionCallback;
     @Permission(alias = "microphone", strings = { Manifest.permission.RECORD_AUDIO })
 })
 public class CallAudio extends Plugin {
+    private VoiceRecognition recognition;
+
+    @PluginMethod public void transcribe(PluginCall call) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (recognition != null) recognition.finish(false);
+            recognition = new VoiceRecognition();
+            recognition.start(getContext(), call);
+        });
+    }
+
+    @PluginMethod public void cancelTranscription(PluginCall call) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (recognition != null) recognition.finish(false);
+            recognition = null;
+            call.resolve();
+        });
+    }
+
     private Integer previousMode;
     private boolean previousSpeaker;
     private Runnable stopListening;

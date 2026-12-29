@@ -1,6 +1,8 @@
 export type Output = "speaker" | "earpiece" | "external";
 type Status = { output: Output };
 export type NativeAudio = {
+  transcribe(options: { lang: string; pcm: string }): Promise<{text: string}>;
+  cancelTranscription():Promise<void>;
   route(options: { speaker: boolean; automatic: boolean }): Promise<Status>;
   current(): Promise<Status>;
   addListener(name: "routeChanged", cb: (event: Status) => void): Promise<{ remove(): Promise<void> }>;
