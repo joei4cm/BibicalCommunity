@@ -53,6 +53,7 @@ public class CallAudio extends Plugin {
         });
     }
 
+    private final CallBluetooth bluetooth = new CallBluetooth();
     private Integer previousMode;
     private boolean previousSpeaker;
     private Runnable stopListening;
@@ -68,6 +69,8 @@ public class CallAudio extends Plugin {
     }
 
     @PluginMethod public void prepareCalls(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 26 && call.getBoolean("prompt", false))
+            CallMessagingService.ensureChannel(getContext().getSystemService(android.app.NotificationManager.class));
         // A locked device may require unlocking to grant a first-time permission.
         // Request it during explicit setup only, never on token refresh or resume.
         if (Build.VERSION.SDK_INT >= 26 && call.getBoolean("prompt", false) && !hasMicrophone()) {
@@ -124,6 +127,7 @@ public class CallAudio extends Plugin {
     }
 
     private String output(AudioManager audio) {
+        if (CallBluetooth.selected(audio)) return "bluetooth";
         if (Build.VERSION.SDK_INT >= 31) {
             AudioDeviceInfo device = audio.getCommunicationDevice();
             if (device == null) return "external";
@@ -139,6 +143,7 @@ public class CallAudio extends Plugin {
     private JSObject status(AudioManager audio) {
         JSObject result = new JSObject();
         result.put("output", output(audio));
+        result.put("bluetoothAvailable", CallBluetooth.available(audio));
         return result;
     }
 
@@ -201,7 +206,8 @@ public class CallAudio extends Plugin {
                     for (AudioDeviceInfo device : devices) {
                         if (!headset(device)) continue;
                         try {
-                            if (!preferHeadset(audio)) {
+                            if (!CallBluetooth.available(audio)) bluetooth.release(audio);
+                            if (!preferHeadset(audio) && !bluetooth.select(audio)) {
                                 if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
                                 else audio.setSpeakerphoneOn(false);
                             }
@@ -232,9 +238,16 @@ public class CallAudio extends Plugin {
             }
             boolean speaker = Boolean.TRUE.equals(call.getBoolean("speaker"));
             boolean auto = Boolean.TRUE.equals(call.getBoolean("automatic"));
-            if (auto && (("external".equals(output(audio))
+            String target = call.getString("target", "");
+            if ("bluetooth".equals(target)) {
+                if (!bluetooth.select(audio)) { call.reject("Bluetooth unavailable"); return; }
+                call.resolve(status(audio));
+                return;
+            }
+            if (!auto) bluetooth.release(audio);
+            if (auto && (CallBluetooth.selected(audio) || ("external".equals(output(audio))
                     && (Build.VERSION.SDK_INT < 31 || audio.getCommunicationDevice() != null))
-                    || preferHeadset(audio))) {
+                    || preferHeadset(audio) || bluetooth.select(audio))) {
                 call.resolve(status(audio));
                 return;
             }
@@ -267,6 +280,7 @@ public class CallAudio extends Plugin {
         int mode = previousMode;
         previousMode = null;
         try {
+            bluetooth.release(audio);
             if (deviceListener != null) audio.unregisterAudioDeviceCallback(deviceListener);
             deviceListener = null;
             if (stopListening != null) stopListening.run();

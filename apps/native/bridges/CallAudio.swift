@@ -114,6 +114,10 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
                     let request = SFSpeechAudioBufferRecognitionRequest()
                     request.requiresOnDeviceRecognition = true
                     request.shouldReportPartialResults = false
+                    if let hints = call.options["phrases"] as? [String], !hints.isEmpty {
+                        request.contextualStrings = Array(hints.prefix(64))
+                        if #available(iOS 16, *) { request.addsPunctuation = true }
+                    }
                     self.engine = engine
                     self.recognition = engine.recognitionTask(with: request) { result, error in
                         DispatchQueue.main.async {
@@ -138,6 +142,21 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
 
     private var observers: [NSObjectProtocol] = []
     private var wantsSpeaker = false
+    private var selectedPort: String?
+    private var previousProximity = false
+
+    private var carPort: AVAudioSessionPortDescription? {
+        audio.availableInputs?.first {
+            [.bluetoothHFP, .bluetoothLE, .carAudio].contains($0.portType)
+        }
+    }
+
+    private var status: [String: Any] {
+        ["output": output, "bluetoothAvailable": carPort != nil || output == "bluetooth"]
+    }
+    private func proximity() {
+        UIDevice.current.isProximityMonitoringEnabled = output == "earpiece" && !interrupted
+    }
     private var interrupted = false
 
     @objc func prepareCalls(_ call: CAPPluginCall) {
@@ -198,13 +217,22 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
             try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth])
         }
         try audio.setActive(true)
-        if output != "external" || !automatic {
+        if selectedPort == "bluetooth" {
+            guard let device = carPort else { throw NSError(domain:"CallAudio", code:1) }
+            try audio.overrideOutputAudioPort(.none)
+            try audio.setPreferredInput(device)
+        } else if selectedPort == "earpiece" {
+            try audio.overrideOutputAudioPort(.none)
+            try audio.setPreferredInput(audio.availableInputs?.first { $0.portType == .builtInMic })
+        } else if !automatic || (output != "external" && output != "bluetooth") {
+            try audio.setPreferredInput(nil)
             try audio.overrideOutputAudioPort(wantsSpeaker ? .speaker : .none)
         }
     }
 
     private func refresh() {
-        notifyListeners("routeChanged", data: ["output": output])
+        proximity()
+        notifyListeners("routeChanged", data: status)
     }
 
     private func listen() {
@@ -213,6 +241,8 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
             if let raw = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable {
                 plugin.wantsSpeaker = false
+                plugin.selectedPort = nil
+                try? plugin.audio.setPreferredInput(nil)
                 try? plugin.audio.overrideOutputAudioPort(.none)
             }
             plugin.refresh()
@@ -220,6 +250,7 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
         observe(AVAudioSession.interruptionNotification) { plugin, event in
             guard let raw = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
             plugin.interrupted = raw == AVAudioSession.InterruptionType.began.rawValue
+            plugin.proximity()
             let options = event.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             if !plugin.interrupted && AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
                 try? plugin.activate(automatic: true)
@@ -240,12 +271,13 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
         switch audio.currentRoute.outputs.first?.portType {
         case .builtInSpeaker: return "speaker"
         case .builtInReceiver: return "earpiece"
+        case .bluetoothHFP, .bluetoothLE, .carAudio: return "bluetooth"
         default: return "external"
         }
     }
 
     @objc func current(_ call: CAPPluginCall) {
-        call.resolve(["output": output])
+        call.resolve(status)
     }
 
     @objc func route(_ call: CAPPluginCall) {
@@ -253,11 +285,14 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
             do {
                 if self.original == nil {
                     self.original = (self.audio.category, self.audio.mode, self.audio.categoryOptions)
+                    self.previousProximity = UIDevice.current.isProximityMonitoringEnabled
                     self.listen()
                 }
+                self.selectedPort = call.getString("target")
                 self.wantsSpeaker = call.getBool("speaker") == true
                 try self.activate(automatic: call.getBool("automatic") == true)
-                call.resolve(["output": self.output])
+                self.proximity()
+                call.resolve(self.status)
             } catch { call.reject("Audio routing failed") }
         }
     }
@@ -269,6 +304,9 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
         wantsSpeaker = false
         if let saved = original {
             original = nil
+            selectedPort = nil
+            UIDevice.current.isProximityMonitoringEnabled = previousProximity
+            try? audio.setPreferredInput(nil)
             try? audio.overrideOutputAudioPort(.none)
             try? audio.setActive(false, options: [.notifyOthersOnDeactivation])
             try? audio.setCategory(saved.0, mode: saved.1, options: saved.2)

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CallLink, recoveryVideo, iceRecovery } from "@logoshome/shared";
+import { CallLink, adaptiveMedia, iceRecovery, qualitySampler } from "@logoshome/shared";
 
 test("a half-open socket is replaced, stale events are ignored, and closing cancels retries", (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
@@ -76,18 +76,20 @@ test("a transient dip cancels ICE recovery and prolonged failure retries are bou
   assert.equal(attempts, 4);
 });
 
-test("temporary video limits restore the previous settings without enabling a disabled track", (t) => {
+test("temporary video limits restore the previous settings without enabling a disabled track", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const params = { encodings: [{ active: false, maxBitrate: 850000, scaleResolutionDownBy: 1 }] };
   const sender = { getParameters: () => params, setParameters: async () => {} };
-  const quality = recoveryVideo(() => sender);
+  const quality = adaptiveMedia((kind) => (kind === "video" ? sender : undefined));
   quality.negotiated();
   t.mock.timers.tick(450);
-  assert.equal(params.encodings[0]!.maxBitrate, 250000);
+  assert.equal(params.encodings[0]!.maxBitrate, 220000);
+  await new Promise((resolve) => setImmediate(resolve));
   t.mock.timers.tick(8000);
   assert.deepEqual(params.encodings[0], {
     active: false,
     maxBitrate: 850000,
+    maxFramerate: undefined,
     scaleResolutionDownBy: 1,
   });
 });
@@ -111,4 +113,42 @@ test("a stalled initial ICE exchange restarts once, but never after connect or h
   await Promise.resolve();
   t.mock.timers.tick(20000);
   assert.equal(attempts, 1);
+});
+
+test("remote packet loss limits both senders and staged recovery preserves mute and prior caps", async () => {
+  const stats = qualitySampler();
+  const audio = { active: false, maxBitrate: 26000 };
+  const video = {
+    active: false,
+    maxBitrate: 490000,
+    maxFramerate: 18,
+    scaleResolutionDownBy: 1.25,
+  };
+  const original = structuredClone({ audio, video });
+  const sender = (encoding: typeof audio | typeof video) => ({
+    getParameters: () => ({ encodings: [encoding] }),
+    setParameters: async () => {},
+  });
+  const senders = { audio: sender(audio), video: sender(video) };
+  const controller = adaptiveMedia((kind) => senders[kind]);
+  const report = async (fractionLost: number) => {
+    controller.sample(stats([{ type: "remote-inbound-rtp", id: "audio", fractionLost }]));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await report(0.13);
+  assert.equal(audio.maxBitrate, 20000);
+  assert.equal(video.maxBitrate, 220000);
+  assert.equal(video.active, false);
+  await report(0);
+  assert.equal(video.maxFramerate, 12);
+  await report(0);
+  assert.equal(video.scaleResolutionDownBy, 1.5);
+  assert.equal(video.maxBitrate, 490000);
+  assert.equal(audio.maxBitrate, 26000);
+  await report(0);
+  await report(0);
+  assert.deepEqual({ audio, video }, original);
+  controller.stop();
+  await report(0.9);
+  assert.deepEqual({ audio, video }, original);
 });

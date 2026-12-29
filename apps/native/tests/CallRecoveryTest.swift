@@ -1,6 +1,24 @@
 @main
 struct CallRecoveryTest {
     static func main() {
+        var bandwidth = VoiceBandwidth()
+        precondition(bandwidth.sample(loss: 0.1, delay: nil, jitter: nil))
+        precondition(bandwidth.sample(loss: nil, delay: nil, jitter: nil))
+        precondition(bandwidth.sample(loss: 0, delay: 0.1, jitter: 0))
+        precondition(bandwidth.sample(loss: 0, delay: 0.1, jitter: 0))
+        precondition(!bandwidth.sample(loss: 0, delay: 0.1, jitter: 0))
+        precondition(bandwidth.sample(loss: 0, delay: 0.51, jitter: 0))
+        var rings = IncomingRings()
+        let first = rings.identifier(room: "dm", deadline: 30000, now: 0)
+        precondition(first == rings.identifier(room: "dm", deadline: 30000, now: 500))
+        precondition(rings.claim(room: "dm", id: first))
+        precondition(!rings.claim(room: "dm", id: first))
+        let second = rings.identifier(room: "dm", deadline: 41000, now: 11000)
+        let stale = rings.identifier(room: "dm", deadline: 30000, now: 12000)
+        precondition(!rings.claim(room: "dm", id: stale))
+        precondition(rings.claim(room: "dm", id: second))
+        let expired = rings.identifier(room: "other", deadline: 1000, now: 1001)
+        precondition(!rings.claim(room: "other", id: expired))
         var gate = CallAudioGate()
         precondition(!gate.microphone && !gate.playback)
         gate.active = true

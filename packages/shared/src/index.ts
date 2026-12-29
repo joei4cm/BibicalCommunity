@@ -27,3 +27,4 @@ export * from "./message-actions.js";
 export * from "./message-client.js";
 export * from "./voice-drafts.js";
 export * from "./call-quality.js";
+export * from "./call-bandwidth.js";

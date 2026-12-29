@@ -98,6 +98,7 @@ await brandAndroid();
 
 for (const name of [
   "CallAudio.java",
+  "CallBluetooth.java",
   "VoiceRecognition.java",
   "OutboxJob.java",
   "AppIdentity.java",

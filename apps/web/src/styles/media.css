@@ -802,3 +802,27 @@
 .voice-text p {margin:.1rem .25rem .4rem;font-size:.94rem;line-height:1.6;overflow-wrap:anywhere;user-select:text}
 .voice-queue span {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .voice-queue button {flex-shrink:0}
+
+.call-route-list {
+  display: flex;
+  flex: none;
+  align-self: center;
+  z-index: 3;
+  padding: .24rem;
+  margin-bottom: .6rem;
+  background: #091e28e8;
+  border: 1px solid #ffffff30;
+  border-radius: 1.5rem;
+  max-width: 100%;
+}
+.call-route-list button {
+  font: inherit;
+  font-size: .84rem;
+  color: #fff;
+  min-height: 42px;
+  background: none;
+  border: none;
+  border-radius: 1.4rem;
+  padding-inline: .92rem;
+}
+.call-route-list button[aria-pressed=true] { background: #b0f0da; color: #103932; }

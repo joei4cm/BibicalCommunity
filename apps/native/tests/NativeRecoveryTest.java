@@ -85,6 +85,26 @@ public class NativeRecoveryTest {
         return service;
     }
 
+    @Test public void notificationControlsTargetOnlyTheAnsweredRing() throws Exception {
+        NativeCallService service = start();
+        long deadline = service.getSharedPreferences("call-notices", 0).getLong("dm", 0);
+        android.content.Intent control = new android.content.Intent().putExtra("room", "dm")
+                .putExtra("expires", deadline).putExtra("command", "mute");
+        service.onStartCommand(control, 0, 1);
+        assertFalse(service.muted);
+        service.answered = true;
+        service.onStartCommand(control, 0, 2);
+        service.onStartCommand(control, 0, 3);
+        assertTrue(service.muted);
+        service.onStartCommand(control.putExtra("command", "unmute"), 0, 4);
+        assertFalse(service.muted);
+        control.putExtra("command", "hangup");
+        service.onStartCommand(control.putExtra("expires", deadline - 1), 0, 5);
+        assertFalse(service.finished);
+        service.onStartCommand(control.putExtra("expires", deadline), 0, 6);
+        assertTrue(service.finished);
+    }
+
     @Test public void focusRecoveryPreservesExplicitMute() throws Exception {
         NativeCallService service = start();
         service.muted = true;

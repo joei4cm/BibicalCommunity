@@ -1,4 +1,4 @@
-import { CallLink, iceRecovery, recoveryVideo } from "@logoshome/shared";
+import { CallLink, iceRecovery, adaptiveMedia } from "@logoshome/shared";
 import {
   attachLocalMedia,
   createOffer,
@@ -90,7 +90,7 @@ export async function startCallSession(opts: {
       credentialsAt = Date.now();
     }
   }
-  const quality = recoveryVideo(() => pc.getSenders().find((sender) => sender.track?.kind === "video"));
+  const quality = adaptiveMedia((kind) => pc.getSenders().find((sender) => sender.track?.kind === kind));
   let gotRemoteAnswer = false;
   const recovery = iceRecovery(async () => {
     if (closed || reofferInFlight || (channel instanceof CallLink && !channel.ready)) return;
@@ -157,8 +157,13 @@ export async function startCallSession(opts: {
     },
     onConnectionStateChange: (state) => {
       opts.onNote?.(`pc:${state}`);
-      if (state === "connected") recovery.stop();
-      else if (state === "disconnected" || state === "failed") recovery.schedule(state);
+      if (state === "connected") {
+        recovery.stop();
+        quality.connected(pc);
+      } else if (state === "disconnected" || state === "failed") {
+        quality.disconnected();
+        recovery.schedule(state);
+      }
     },
   };
 

@@ -87,6 +87,8 @@ export async function enableAlerts(calls: boolean) {
   if (info.blocked) return "denied";
   const { PushNotifications: push } = await import("@capacitor/push-notifications");
   if ((await push.requestPermissions()).receive !== "granted") return "denied";
+  // Create the native ringtone channel first. Keep the plugin for older shells.
+  const system = await prepareCalls(true);
   if (kind === "android" && info.nativeCalls)
     await push.createChannel({
       id: "incoming-calls",
@@ -95,7 +97,6 @@ export async function enableAlerts(calls: boolean) {
       visibility: 0,
       vibration: true,
     });
-  const system = await prepareCalls(true);
   let finish!: (token: string) => void;
   const token = new Promise<string>((resolve) => {
     finish = resolve;

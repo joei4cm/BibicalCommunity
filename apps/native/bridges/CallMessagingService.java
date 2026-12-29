@@ -20,6 +20,23 @@ public final class CallMessagingService extends MessagingService {
     static final String CHANNEL = "incoming-calls";
     static volatile boolean resumed;
 
+    // Existing channels belong to the user, including silenced channels.
+    static void ensureChannel(NotificationManager manager) {
+        if (manager.getNotificationChannel(CHANNEL) == null) {
+            NotificationChannel channel =
+                    new NotificationChannel(
+                            CHANNEL, "加利利 · Calls", NotificationManager.IMPORTANCE_HIGH);
+            channel.setSound(android.provider.Settings.System.DEFAULT_RINGTONE_URI,
+                    new android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build());
+            channel.enableVibration(true);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+            manager.createNotificationChannel(channel);
+        }
+    }
+
     @Override
     public void onMessageReceived(RemoteMessage message) {
         Map<String, String> data = message.getData();
@@ -54,14 +71,7 @@ public final class CallMessagingService extends MessagingService {
             return;
         }
         if (!manager.areNotificationsEnabled()) return;
-        if (manager.getNotificationChannel(CHANNEL) == null) {
-            NotificationChannel channel =
-                    new NotificationChannel(
-                            CHANNEL, "加利利 · Calls", NotificationManager.IMPORTANCE_HIGH);
-            channel.enableVibration(true);
-            channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
-            manager.createNotificationChannel(channel);
-        }
+        ensureChannel(manager);
         // BridgeActivity passes these extras through onNewIntent even on cold start.
         Intent open =
                 new Intent(this, MainActivity.class)

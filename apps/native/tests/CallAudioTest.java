@@ -88,6 +88,24 @@ public class CallAudioTest {
         assertNull(manager.getCommunicationDevice());
     }
 
+    @Test public void carRequiresDuplexProfileAndSupportsManualReturnToReceiver() {
+        AudioDeviceInfo receiver = device(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
+        AudioDeviceInfo music = device(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP);
+        AudioDeviceInfo car = device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        shadowOf(manager).setAvailableCommunicationDevices(Arrays.asList(receiver, music));
+        assertFalse(CallBluetooth.available(manager));
+        assertEquals("earpiece", select(false, true));
+        shadowOf(manager).setAvailableCommunicationDevices(Arrays.asList(receiver, car));
+        assertTrue(CallBluetooth.available(manager));
+        Request request = new Request(false, false);
+        request.getData().put("target", "bluetooth");
+        audio.route(request);
+        assertEquals("bluetooth", request.result);
+        assertEquals(car, manager.getCommunicationDevice());
+        assertEquals("earpiece", select(false, false));
+        audio.reset(new Request(false, false));
+    }
+
     @Test public void videoDoesNotStealConnectedHeadset() {
         AudioDeviceInfo headset = device(AudioDeviceInfo.TYPE_WIRED_HEADSET);
         shadowOf(manager).setAvailableCommunicationDevices(Arrays.asList(

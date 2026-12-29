@@ -1,13 +1,16 @@
-export type Output = "speaker" | "earpiece" | "external";
-type Status = { output: Output };
+export type Output = "speaker" | "earpiece" | "external" | "bluetooth";
+type Status = { output: Output; bluetoothAvailable?: boolean };
 export type NativeAudio = {
-  enqueueUpload(job:import("./background-outbox").UploadJob):Promise<void>;
-  cancelUpload(options:{id?:string}):Promise<void>;
-  transcribe(options: { lang: string; pcm: string }): Promise<{text: string}>;
-  cancelTranscription():Promise<void>;
-  route(options: { speaker: boolean; automatic: boolean }): Promise<Status>;
+  enqueueUpload(job: import("./background-outbox").UploadJob): Promise<void>;
+  cancelUpload(options: { id?: string }): Promise<void>;
+  transcribe(options: { lang: string; pcm: string; phrases?: string[] }): Promise<{ text: string }>;
+  cancelTranscription(): Promise<void>;
+  route(options: { speaker: boolean; automatic: boolean; target?: Output }): Promise<Status>;
   current(): Promise<Status>;
-  addListener(name: "routeChanged", cb: (event: Status) => void): Promise<{ remove(): Promise<void> }>;
+  addListener(
+    name: "routeChanged",
+    cb: (event: Status) => void,
+  ): Promise<{ remove(): Promise<void> }>;
   reset(): Promise<void>;
   prepareCalls?(options: {
     base: string;
@@ -26,29 +29,44 @@ export type NativeAudio = {
   }>;
 };
 
-export function nativeOutput(plugin: NativeAudio, video: boolean, changed: (output: Output) => void) {
+export function nativeOutput(
+  plugin: NativeAudio,
+  video: boolean,
+  changed: (output: Output) => void,
+  available?: (value: boolean) => void,
+) {
   let active = true;
   let listener: ReturnType<NativeAudio["addListener"]> | undefined;
+  const report = (status: Status) => {
+    if (active && status.bluetoothAvailable != null) available?.(status.bluetoothAvailable);
+    return status.output;
+  };
   return {
     async start() {
-      listener = plugin.addListener("routeChanged", ({ output }) => {
-        if (active) changed(output);
+      listener = plugin.addListener("routeChanged", (status) => {
+        if (active) changed(report(status));
       });
       void listener.catch(() => {});
-      return (await plugin.route({ speaker: video, automatic: true })).output;
+      return report(await plugin.route({ speaker: video, automatic: true }));
     },
-    async switchTo(speaker: boolean) {
-      const requested = speaker ? "speaker" : "earpiece";
-      let { output } = await plugin.route({ speaker, automatic: false });
+    async switchTo(speaker: boolean, target?: Output) {
+      const requested = target ?? (speaker ? "speaker" : "earpiece");
+      let output = report(await plugin.route({ speaker, automatic: false, target }));
       // AudioManager accepts a request before the hardware has switched.
       // iOS can also route .none back to a headset rather than the receiver.
-      for (const delay of [80, 160, 320, 480]) {
+      for (const delay of requested === "bluetooth"
+        ? [80, 160, 320, 480, 700, 900]
+        : [80, 160, 320, 480]) {
         if (!active || output === requested) break;
         await new Promise((resolve) => setTimeout(resolve, delay));
         if (!active) break;
-        output = (await plugin.current()).output;
+        output = report(await plugin.current());
       }
-      if (active && output !== requested && !(output === "external" && !speaker)) {
+      if (
+        active &&
+        output !== requested &&
+        !(!target && (output === "external" || output === "bluetooth") && !speaker)
+      ) {
         changed(output);
         throw new Error("Audio route unavailable");
       }

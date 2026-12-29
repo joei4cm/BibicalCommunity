@@ -1,4 +1,5 @@
-import { watchCallQuality, type CallQuality } from "@logoshome/shared";
+import type { Output } from "../lib/native-output";
+import { watchPeerQuality, type CallQuality } from "@logoshome/shared";
 import { useCallPreview } from "../hooks/useCallPreview";
 import { outputControl } from "../lib/call-output";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -55,7 +56,9 @@ export function CallOverlay({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false);
 
-  const [route, setRoute] = useState<"speaker" | "earpiece" | "external" | null>(null);
+  const [route, setRoute] = useState<Output | null>(null);
+  const [bluetooth, setBluetooth] = useState(false);
+  const [picker, setPicker] = useState(false);
   const [routeBusy, setRouteBusy] = useState(false);
   const [routeError, setRouteError] = useState(false);
   const output = useRef<Awaited<ReturnType<typeof outputControl>>>(null);
@@ -63,7 +66,7 @@ export function CallOverlay({
   useEffect(() => {
     setQuality(undefined);
     if (!open || !pc || phase !== "connected") return;
-    return watchCallQuality(async () => Array.from((await pc.getStats()).values()), setQuality);
+    return watchPeerQuality(pc, setQuality);
   }, [open, pc, phase]);
   const mediaReady = open && !!localStream;
   useEffect(() => {
@@ -73,9 +76,21 @@ export function CallOverlay({
     setRouteBusy(false);
     setRouteError(false);
     setRoute(null);
-    void outputControl(audio, video, (actual) => {
-      if (active) setRoute(actual);
-    })
+    setBluetooth(false);
+    setPicker(false);
+    void outputControl(
+      audio,
+      video,
+      (actual) => {
+        if (active) setRoute(actual);
+      },
+      (available) => {
+        if (active) {
+          setBluetooth(available);
+          if (!available) setPicker(false);
+        }
+      },
+    )
       .then(async (controller) => {
         if (!active || !controller) return;
         output.current = controller;
@@ -98,12 +113,16 @@ export function CallOverlay({
       output.current = null;
     };
   }, [mediaReady, video]);
-  const toggleOutput = async () => {
+  const toggleOutput = async (target?: Output) => {
     const controller = output.current;
     if (!controller || routeBusy) return;
+    setPicker(false);
     setRouteBusy(true);
     try {
-      const next = await controller.switchTo(route !== "speaker");
+      const next = await controller.switchTo(
+        target ? target === "speaker" : route !== "speaker",
+        target,
+      );
       if (output.current === controller) {
         setRoute(next);
         setRouteError(false);
@@ -330,6 +349,21 @@ export function CallOverlay({
             </button>
           )}
         </div>
+        {!compact && mediaReady && picker && bluetooth && (
+          <div className="call-route-list" role="group" aria-label={t("chat.output")}>
+            {(["earpiece", "speaker", "bluetooth"] as const).map((device) => (
+              <button
+                type="button"
+                key={device}
+                aria-pressed={device === route}
+                data-testid={"call-route-" + device}
+                onClick={() => void toggleOutput(device)}
+              >
+                {t("chat." + device)}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="call-actions">
           {!incoming && onToggleMic && (
             <button
@@ -352,7 +386,8 @@ export function CallOverlay({
               aria-pressed={route === "speaker"}
               disabled={routeBusy}
               aria-label={t("chat.output")}
-              onClick={() => void toggleOutput()}
+              aria-expanded={bluetooth ? picker : undefined}
+              onClick={() => (bluetooth ? setPicker(!picker) : void toggleOutput())}
             >
               <svg
                 className="ui-icon"
@@ -370,11 +405,13 @@ export function CallOverlay({
               </svg>
               <span>
                 {t(
-                  route === "external"
-                    ? "chat.output"
-                    : route === "speaker"
-                      ? "chat.speaker"
-                      : "chat.earpiece",
+                  route === "bluetooth"
+                    ? "chat.bluetooth"
+                    : route === "external"
+                      ? "chat.output"
+                      : route === "speaker"
+                        ? "chat.speaker"
+                        : "chat.earpiece",
                 )}
               </span>
             </button>
