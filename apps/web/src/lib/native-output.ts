@@ -1,6 +1,8 @@
 export type Output = "speaker" | "earpiece" | "external";
 type Status = { output: Output };
 export type NativeAudio = {
+  enqueueUpload(job:import("./background-outbox").UploadJob):Promise<void>;
+  cancelUpload(options:{id?:string}):Promise<void>;
   transcribe(options: { lang: string; pcm: string }): Promise<{text: string}>;
   cancelTranscription():Promise<void>;
   route(options: { speaker: boolean; automatic: boolean }): Promise<Status>;

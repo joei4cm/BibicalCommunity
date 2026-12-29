@@ -37,6 +37,11 @@ export function configureAndroid() {
 }
 
 export function callService(xml) {
+  if (!xml.includes('android:name=".OutboxJob"'))
+    xml = xml.replace("</application>",`
+        <service android:name=".OutboxJob" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+    </application>`);
   if (!xml.includes('android:name=".IncomingCallActivity"'))
     xml = xml.replace(
       "</application>",

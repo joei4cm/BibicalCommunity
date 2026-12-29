@@ -28,10 +28,12 @@ export function voiceTarget(thread: VoiceThread, replyId?: string): VoiceTarget 
 export type VoiceDelivery = {
   target?: VoiceTarget;
   queuedAt?: number;
+  scheduled?: boolean;
   checkpoint?: () => Promise<void>;
   pending?: {
     requestId: string;
     plaintext: string;
+    media?: string;
     ciphertext: string;
     ratchetHeader: string;
     mode: string;
@@ -46,6 +48,10 @@ export type VoiceRecord<T> = {
   delivery: VoiceDelivery;
   failed: boolean;
 };
+export type StageDelivery<T> = (
+  record: VoiceRecord<T>,
+  checkpoint: () => Promise<void>,
+) => Promise<void>;
 export type VoiceDisk<T> = {
   uuid: () => string;
   list: (onError?: () => void) => Promise<VoiceRecord<T>[]>;
@@ -195,9 +201,41 @@ export class VoiceDrafts<T> {
     if (row.clip || row.text) this.retire(row.id);
   }
 
+  // Checkpoint the same envelope the foreground will reuse before handing
+  // any work to the OS. A missing grant or platform falls back to local drain.
+  private staging = Promise.resolve();
+  private stage(key: string, row: Draft<T>, prepare?: StageDelivery<T>) {
+    if (!prepare || !this.disk) return;
+    const current = () => this.rows.get(key) === row;
+    const task = this.staging
+      .then(async () => {
+        if (!current()) return;
+        for (const other of this.rows.values()) {
+          if (
+            other !== row &&
+            other.membership === row.membership &&
+            other.delivery.queuedAt &&
+            other.delivery.queuedAt <= row.delivery.queuedAt! &&
+            (!other.delivery.scheduled || other.failed)
+          )
+            return;
+        }
+        await prepare(row, async () => {
+          if (!current()) throw Error("send_cancelled");
+          await this.save(key, row);
+          if (!current()) throw Error("send_cancelled");
+        });
+      })
+      .catch(() => {
+        /* The initial durable queue entry remains eligible for foreground retry. */
+      });
+    this.staging = task;
+    return task;
+  }
+
   // Explicit "send" while offline moves the take out of the composer.
   // An ordinary autosaved draft is never eligible for automatic dispatch.
-  async enqueue(key: string, target: VoiceTarget) {
+  async enqueue(key: string, target: VoiceTarget, prepare?: StageDelivery<T>) {
     const row = this.rows.get(key);
     if (!row?.clip || row.sending || target.membership !== row.membership) return;
     const waiting = {
@@ -214,6 +252,7 @@ export class VoiceDrafts<T> {
       if (this.rows.get(key) === waiting) this.publish(key, { ...row, unsaved: true });
       return;
     }
+    await this.stage(key, waiting, prepare);
     if (this.rows.get(key) !== waiting) return;
     this.rows = new Map(this.rows);
     this.releaseSlot(key);
@@ -221,7 +260,7 @@ export class VoiceDrafts<T> {
     return true;
   }
 
-  async enqueueText(text: string, target: VoiceTarget) {
+  async enqueueText(text: string, target: VoiceTarget, prepare?: StageDelivery<T>) {
     if (!this.ready || !this.disk || !text.trim()) return false;
     const id = this.disk.uuid();
     const key = "take:" + id;
@@ -243,6 +282,7 @@ export class VoiceDrafts<T> {
       }
       return false;
     }
+    await this.stage(key, row, prepare);
     if (this.rows.get(key) === row) this.publish(key, { ...row, sending: false });
     return true;
   }

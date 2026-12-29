@@ -120,6 +120,23 @@ public final class IncomingCallActivity extends Activity implements ServiceConne
         controls.addView(view, params);
     }
 
+    private final Runnable clock = this::showStatus;
+    private void showStatus() {
+        main.removeCallbacks(clock);
+        if (service == null || service.finished || !service.answered) return;
+        String phase = service.interrupted ? "音频已暂停" :
+            service.reconnecting || (!service.connected && service.connectedSince > 0) ? "正在重新连接…" :
+            service.connected ? "通话中" : "正在连接…";
+        String route = service.routeError ? "切换失败，请重试" :
+            service.speaker() ? "扬声器" : service.headsetActive() ? "耳机" : "听筒";
+        if (service.connectedSince > 0) {
+            long sec = (android.os.SystemClock.elapsedRealtime() - service.connectedSince) / 1000;
+            phase += String.format(java.util.Locale.ROOT, "  %d:%02d", sec / 60, sec % 60);
+        }
+        status.setText(phase + " · " + route);
+        main.postDelayed(clock, 1000);
+    }
+
     private void render() {
         if (service != null && service.finished) {
             finishAndRemoveTask();
@@ -127,10 +144,10 @@ public final class IncomingCallActivity extends Activity implements ServiceConne
         }
         controls.removeAllViews();
         if (service != null && service.answered) {
-            status.setText(service.reconnecting ? "正在重新连接…" : service.connected ? "通话中" : "正在连接…");
+            showStatus();
             button(service.muted ? "取消静音" : "静音", 0xff36535c, service::mute);
             button("挂断", 0xffc93950, service::hangup);
-            button(service.speaker() ? "听筒" : "扬声器", 0xff36535c, service::route);
+            button(service.speaker() ? "听筒/耳机" : "扬声器", 0xff36535c, service::route);
         } else {
             button(
                     "拒绝",

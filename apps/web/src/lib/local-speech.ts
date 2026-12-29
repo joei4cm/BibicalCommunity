@@ -1,3 +1,4 @@
+import { speechSegments, recognizeSegments, type SpeechProgress } from "./speech-segments";
 import { nativePlatform } from "./call-alerts";
 import { callAudio } from "./call-output";
 
@@ -52,6 +53,8 @@ export async function transcribeVoice(
   src: string,
   lang: string,
   signal: AbortSignal,
+  progress: (value: SpeechProgress) => void = () => {},
+  previous: string[] = [],
 ): Promise<string> {
   if (!src.startsWith("blob:")) throw new Error("speechUnavailable");
   const native = nativePlatform();
@@ -65,26 +68,65 @@ export async function transcribeVoice(
   const decoder = new OfflineAudioContext(1, 1, 16000);
   const audio = await decoder.decodeAudioData(await (await fetch(src, { signal })).arrayBuffer());
   signal.throwIfAborted();
-  if (audio.duration > 60.5) throw new Error("speechLong");
+  if (audio.duration > 301) throw new Error("speechLong");
+  const samples = audio.getChannelData(0);
+  if (audio.numberOfChannels > 1) {
+    for (let i = 0; i < audio.length; i++) samples[i] = samples[i]! / audio.numberOfChannels;
+    for (let c = 1; c < audio.numberOfChannels; c++) {
+      const channel = audio.getChannelData(c);
+      for (let i = 0; i < audio.length; i++)
+        samples[i] = samples[i]! + channel[i]! / audio.numberOfChannels;
+    }
+  }
+  const segments = speechSegments(samples);
   if (native) {
     const { plugin } = await callAudio();
     signal.throwIfAborted();
     const cancel = () => void plugin.cancelTranscription().catch(() => {});
     signal.addEventListener("abort", cancel, { once: true });
     try {
-      return (
-        await plugin.transcribe({ lang, pcm: pcmBase64(audio.getChannelData(0)) })
-      ).text.trim();
+      return await recognizeSegments(
+        segments,
+        signal,
+        async (part) => (await plugin.transcribe({ lang, pcm: pcmBase64(part) })).text,
+        progress,
+        previous,
+      );
     } finally {
       signal.removeEventListener("abort", cancel);
     }
   }
-  const recognition = new Engine!();
+  const context = new AudioContext();
+  try {
+    await context.resume();
+    return await recognizeSegments(
+      segments,
+      signal,
+      async (part) => {
+        const block = context.createBuffer(1, part.length, 16000);
+        block.getChannelData(0).set(part);
+        return recognizeTrack(Engine!, context, block, lang, signal);
+      },
+      progress,
+      previous,
+    );
+  } finally {
+    await context.close();
+  }
+}
+
+async function recognizeTrack(
+  Engine: Engine,
+  context: AudioContext,
+  audio: AudioBuffer,
+  lang: string,
+  signal: AbortSignal,
+) {
+  const recognition = new Engine();
   if (!("processLocally" in recognition)) throw new Error("speechUnavailable");
   recognition.processLocally = true;
   recognition.lang = lang;
   recognition.continuous = true;
-  const context = new AudioContext();
   const source = context.createBufferSource();
   source.buffer = audio;
   const output = context.createMediaStreamDestination();
@@ -93,7 +135,6 @@ export async function transcribeVoice(
   let timer: number | undefined;
   let abort: () => void = () => {};
   try {
-    await context.resume();
     signal.throwIfAborted();
     return await new Promise<string>((resolve, reject) => {
       let text = "";
@@ -121,6 +162,6 @@ export async function transcribeVoice(
     source.onended = null;
     recognition.abort();
     track.stop();
-    await context.close();
+    source.disconnect();
   }
 }

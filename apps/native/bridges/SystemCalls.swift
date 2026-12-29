@@ -102,7 +102,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: "加利利")
         update.localizedCallerName = data["video"] as? Bool == true ? "加利利 · 视频来电（语音接听）" : "加利利"
-        update.supportsHolding = false
+        update.supportsHolding = true
         update.supportsGrouping = false
         update.supportsUngrouping = false
         update.supportsDTMF = false
@@ -163,6 +163,12 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         action.fulfill()
     }
 
+    func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {
+        guard let call = current, call.id == action.callUUID else { action.fail(); return }
+        call.setHeld(action.isOnHold)
+        action.fulfill()
+    }
+
     func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
         if let action = action as? CXCallAction, current?.id == action.callUUID {
             current?.pendingAnswer = nil
@@ -173,11 +179,12 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     func provider(_ provider: CXProvider, didActivate session: AVAudioSession) {
         let audio = RTCAudioSession.sharedInstance()
         audio.audioSessionDidActivate(session)
-        audio.isAudioEnabled = true
+        current?.activate(true)
     }
 
     func provider(_ provider: CXProvider, didDeactivate session: AVAudioSession) {
         let audio = RTCAudioSession.sharedInstance()
+        current?.activate(false)
         audio.isAudioEnabled = false
         audio.audioSessionDidDeactivate(session)
     }
@@ -210,7 +217,18 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
     private var stopped = false
     private var connected = false
     private var closing = false
-    var muted = false { didSet { track?.isEnabled = !muted } }
+    private var gate = CallAudioGate()
+    var muted: Bool {
+        get { gate.muted }
+        set { gate.muted = newValue; applyAudio() }
+    }
+    func setHeld(_ held: Bool) { gate.held = held; applyAudio() }
+    func activate(_ active: Bool) { gate.active = active; applyAudio() }
+    private func applyAudio() {
+        guard !stopped else { return }
+        track?.isEnabled = gate.microphone
+        if pc != nil { RTCAudioSession.sharedInstance().isAudioEnabled = gate.playback }
+    }
     var pendingAnswer: CXAnswerCallAction?
     var ended: ((CXCallEndedReason) -> Void)?
 
@@ -321,6 +339,7 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
     }
 
     func stop() {
+        activate(false)
         stopped = true
         pendingAnswer?.fail()
         pendingAnswer = nil
@@ -389,12 +408,12 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
             config.sdpSemantics = .unifiedPlan
             let audio = RTCAudioSession.sharedInstance()
             audio.useManualAudio = true
-            audio.isAudioEnabled = false
+            audio.isAudioEnabled = gate.playback
             guard let peer = Self.factory.peerConnection(with: config, constraints: constraints, delegate: self)
                 else { ended?(.failed); return }
             pc = peer
             let local = Self.factory.audioTrack(withTrackId: "voice")
-            local.isEnabled = !muted
+            local.isEnabled = gate.microphone
             track = local
             _ = peer.add(local, streamIds: ["call"])
             pendingAnswer = nil

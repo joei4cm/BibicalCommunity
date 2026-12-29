@@ -85,6 +85,16 @@ public class NativeRecoveryTest {
         return service;
     }
 
+    @Test public void focusRecoveryPreservesExplicitMute() throws Exception {
+        NativeCallService service = start();
+        service.muted = true;
+        service.focusChanged(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
+        assertTrue(service.interrupted && service.muted);
+        service.focusChanged(android.media.AudioManager.AUDIOFOCUS_GAIN);
+        assertTrue(!service.interrupted && service.muted);
+        service.decline();
+    }
+
     @Test
     public void acceptedCallKeepsMuteAndIgnoresStaleCallbacksUntilDeadline() throws Exception {
         NativeCallService service = start();

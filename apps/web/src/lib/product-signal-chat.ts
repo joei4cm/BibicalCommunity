@@ -155,6 +155,7 @@ export async function tryEncryptProductChatMessage(
   plaintext: string,
   peerUserId?: string | null,
   expiresAt?: number,
+  cachedOnly = false,
 ): Promise<{ ratchetHeader: string; ciphertext: string; mode: "product" } | null> {
   if (!peerUserId) return null;
   const localPrivate = await loadProductPrivate();
@@ -182,6 +183,7 @@ export async function tryEncryptProductChatMessage(
     }
   }
 
+  if(cachedOnly)return null;
   const remote = await fetchPeerProductBundle(peerUserId);
   if (!remote) return null;
 

@@ -14,3 +14,13 @@ struct CallRecovery {
         self = CallRecovery()
     }
 }
+
+// CallKit can activate the audio session before or after WebRTC creates
+// its track. Hold and user mute must survive both orderings and reconnects.
+struct CallAudioGate {
+    var active = false
+    var held = false
+    var muted = false
+    var playback: Bool { active && !held }
+    var microphone: Bool { playback && !muted }
+}

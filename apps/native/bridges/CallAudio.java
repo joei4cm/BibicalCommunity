@@ -21,6 +21,20 @@ import com.getcapacitor.annotation.PermissionCallback;
     @Permission(alias = "microphone", strings = { Manifest.permission.RECORD_AUDIO })
 })
 public class CallAudio extends Plugin {
+    @PluginMethod public void enqueueUpload(PluginCall call) {
+        try {
+            OutboxJob.enqueue(getContext(), call.getData());
+            call.resolve();
+        } catch (Exception e) { call.reject("Scheduling unavailable"); }
+    }
+
+    @PluginMethod public void cancelUpload(PluginCall call) {
+        try {
+            OutboxJob.cancel(getContext(), call.getString("id"));
+            call.resolve();
+        } catch (Exception e) { call.reject("Cancellation unavailable"); }
+    }
+
     private VoiceRecognition recognition;
 
     @PluginMethod public void transcribe(PluginCall call) {
@@ -143,7 +157,7 @@ public class CallAudio extends Plugin {
         }
     }
 
-    private static boolean headset(AudioDeviceInfo device) {
+    static boolean headset(AudioDeviceInfo device) {
         // getAvailableCommunicationDevices() already returns output routes.
         // A headset can announce its input port before its output port.
         switch (device.getType()) {
@@ -158,7 +172,7 @@ public class CallAudio extends Plugin {
         }
     }
 
-    private boolean preferHeadset(AudioManager audio) {
+    static boolean preferHeadset(AudioManager audio) {
         if (Build.VERSION.SDK_INT >= 31) {
             for (AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
                 if (headset(device) && audio.setCommunicationDevice(device)) return true;

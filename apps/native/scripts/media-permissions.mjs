@@ -3,6 +3,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 // Capacitor platform folders are generated from scratch in release builds.
 export function androidPermissions(xml) {
   const declarations = [
+    "ACCESS_NETWORK_STATE",
+    "RECEIVE_BOOT_COMPLETED",
     "CAMERA",
     "RECORD_AUDIO",
     "MODIFY_AUDIO_SETTINGS",

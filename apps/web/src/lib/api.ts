@@ -90,6 +90,8 @@ export function apiWsUrl(pathWithQuery: string): string {
 }
 
 export function setToken(token: string | null) {
+  if (getToken() && getToken() !== token && typeof window !== "undefined")
+    window.dispatchEvent(new Event("lh:forget-drafts"));
   if (token) localStorage.setItem("lh.token", token);
   else localStorage.removeItem("lh.token");
 }

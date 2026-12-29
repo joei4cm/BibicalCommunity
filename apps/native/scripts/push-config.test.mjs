@@ -32,6 +32,7 @@ test("one non-exported FCM handler replaces the Capacitor default", () => {
     "<manifest xmlns:android='android'><application></application></manifest>",
   );
   assert.equal(callService(result), result);
+  assert.match(result, /OutboxJob"[\s\S]+android.permission.BIND_JOB_SERVICE/);
   assert.match(result, /CallMessagingService" android:exported="false"/);
   assert.match(result, /pushnotifications.MessagingService" tools:node="remove"/);
   assert.equal(result.match(/MESSAGING_EVENT/g).length, 1);

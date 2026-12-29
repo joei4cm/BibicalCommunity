@@ -9,6 +9,7 @@ function fixture(initial: Output) {
   let notify: (status: { output: Output }) => void = () => {};
   const events: Output[] = [];
   const plugin: NativeAudio = {
+    enqueueUpload: async () => {}, cancelUpload: async () => {},
     available: async () => ({ push: true }),
     route: async () => ({ output: current }),
     current: async () => ({ output: current }),
