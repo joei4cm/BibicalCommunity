@@ -160,7 +160,7 @@ export function onCallAlert(wake: (id: string) => void) {
             clearTimeout(timer);
             timer = undefined;
             const session = getToken();
-            if (!session || !active || refreshing || !loadNotifyPrefs().notifyCalls) return;
+            if (!kind || !session || !active || refreshing || !loadNotifyPrefs().notifyCalls) return;
             refreshing = true;
             void (async () => {
               const config = await api<PushSetup>(path, { cache: "no-store" });
