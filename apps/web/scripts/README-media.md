@@ -56,3 +56,10 @@ The Capacitor apps pre-seal DM and group posts using cached product sessions and
 The browser pass simulates the OS sender while the original browser is offline. It verifies rejected changes to the signed body, duplicate receipts and playback on the peer. A 125-second WAV exercises real decoding, segmentation, cancellation and resumption with a mock recognizer. Before release, test both devices offline after establishing the chat, queue two clips and a text, lock the phone, reconnect Wi-Fi and verify order on the peer before reopening. Repeat after logout, confirm no delivery, and verify a held or muted call stays muted during interruption and Bluetooth removal.
 
 The TURN pass also waits for a quality indicator based on real WebRTC statistics. Unit tests exercise high latency, packet loss, jitter and recovery without requiring an impaired connection.
+
+For the encoder recovery check, use a local TURN TCP test proxy that delays
+downstream packets by 310 ms while the file `$MEDIA_SHOTS/slow` exists. Set
+`TEST_ADAPTIVE=1`, `TEST_RELAY=1`, `TURN_TEST_PROXY_PORT` and a fresh
+`MEDIA_SHOTS` directory. The script creates and removes the marker and reads
+both senders' WebRTC parameters before and after recovery. Use an isolated
+proxy restricted to the test TURN endpoint.

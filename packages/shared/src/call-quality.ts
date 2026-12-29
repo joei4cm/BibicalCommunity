@@ -39,6 +39,18 @@ export function qualitySampler() {
     const rtt =
       delay != null && Number.isFinite(delay) && delay >= 0 ? Math.round(delay * 1000) : undefined;
     let loss: number | undefined, jitter: number | undefined;
+    let audioJitter = 0,
+      videoJitter = 0;
+    // Video packets arrive in frame-sized bursts. At the recovery cap of
+    // 12 fps each frame is ~83 ms apart. Using voice thresholds for that
+    // stream can keep a healthy link at the lowest cap indefinitely.
+    function observeJitter(s: Stat) {
+      if (s.jitter == null || !Number.isFinite(s.jitter) || s.jitter < 0) return;
+      const ms = Math.round(s.jitter * 1000);
+      if (s.kind === "video") videoJitter = Math.max(videoJitter, ms);
+      else audioJitter = Math.max(audioJitter, ms);
+      jitter = Math.max(audioJitter, videoJitter);
+    }
     const current = new Map<string, Stat>();
     for (const s of stats) {
       if (s.type === "remote-inbound-rtp") {
@@ -46,8 +58,7 @@ export function qualitySampler() {
         // Do not infer a healthy connection from an absent receiver report.
         if (s.fractionLost != null && s.fractionLost >= 0 && s.fractionLost <= 1)
           loss = Math.max(loss ?? 0, Math.round(100 * s.fractionLost));
-        if (s.jitter != null && Number.isFinite(s.jitter) && s.jitter >= 0)
-          jitter = Math.max(jitter ?? 0, Math.round(1000 * s.jitter));
+        observeJitter(s);
       }
       if (s.type !== "inbound-rtp") continue;
       current.set(s.id, s);
@@ -55,8 +66,7 @@ export function qualitySampler() {
       if (!old || old.packetsReceived == null || s.packetsReceived == null) continue;
       const received = s.packetsReceived - old.packetsReceived;
       if (received < 0) continue;
-      if (received && s.jitter != null && Number.isFinite(s.jitter))
-        jitter = Math.max(jitter ?? 0, Math.round(s.jitter * 1000));
+      if (received) observeJitter(s);
       if (s.packetsLost == null || old.packetsLost == null) continue;
       const dropped = Math.max(0, s.packetsLost - old.packetsLost);
       if (received + dropped >= 10)
@@ -64,8 +74,8 @@ export function qualitySampler() {
     }
     previous = current;
     if (rtt == null && loss == null && jitter == null) return;
-    const poor = (loss ?? 0) >= 8 || (rtt ?? 0) >= 500 || (jitter ?? 0) >= 80;
-    const fair = (loss ?? 0) >= 3 || (rtt ?? 0) >= 250 || (jitter ?? 0) >= 40;
+    const poor = (loss ?? 0) >= 8 || (rtt ?? 0) >= 500 || audioJitter >= 80 || videoJitter >= 180;
+    const fair = (loss ?? 0) >= 3 || (rtt ?? 0) >= 250 || audioJitter >= 40 || videoJitter >= 100;
     const next = poor ? "poor" : fair ? "fair" : "good";
     const rank = { good: 0, fair: 1, poor: 2 };
     if (!level || rank[next] >= rank[level] || ++improving >= 2) {

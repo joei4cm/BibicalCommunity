@@ -36,3 +36,17 @@ test("late stats cannot affect a subsequent call", async () => {
   await Promise.resolve();
   assert.equal(calls, 0);
 });
+
+test("frame bursts at 12 fps do not lock recovery or mask real audio jitter", () => {
+  const sample = qualitySampler();
+  const stats = (delay: number, voice: number, video: number) => [
+    { id: "a", type: "remote-inbound-rtp", kind: "audio", jitter: voice, roundTripTime: delay },
+    { id: "v", type: "remote-inbound-rtp", kind: "video", jitter: video },
+  ];
+  assert.equal(sample(stats(0.674, 0.014, 0.081))?.level, "poor");
+  assert.equal(sample(stats(0.018, 0.014, 0.055))?.level, "poor");
+  assert.equal(sample(stats(0.034, 0.023, 0.084))?.level, "good");
+  assert.equal(sample(stats(0.035, 0.012, 0.124))?.level, "fair");
+  assert.equal(sample(stats(0.035, 0.012, 0.193))?.level, "poor");
+  assert.equal(qualitySampler()(stats(0.035, 0.081, 0.093))?.level, "poor");
+});

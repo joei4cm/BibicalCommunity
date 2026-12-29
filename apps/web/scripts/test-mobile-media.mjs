@@ -146,7 +146,7 @@ async function connect(video) {
         ),
       );
     };
-    fs.writeFileSync(slow, "slow");
+    fs.writeFileSync(slow, "slow", { flag: "wx" });
     try {
       await verifyCaps(true);
       await shot(a, "weak-adapted");

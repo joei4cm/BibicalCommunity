@@ -31,13 +31,16 @@ final class CallBluetooth {
     }
 
     boolean select(AudioManager audio) {
-        if (selected(audio)) return true;
+        // AudioManager can still report the removed SCO route in the device
+        // callback. Only the current list tells us what can be selected.
         if (Build.VERSION.SDK_INT >= 31) {
             for (AudioDeviceInfo d : audio.getAvailableCommunicationDevices())
                 if (duplex(d) && audio.setCommunicationDevice(d)) return true;
             return false;
         }
-        if (!available(audio) || !audio.isBluetoothScoAvailableOffCall()) return false;
+        if (!available(audio)) return false;
+        if (selected(audio)) return true;
+        if (!audio.isBluetoothScoAvailableOffCall()) return false;
         audio.setSpeakerphoneOn(false);
         audio.startBluetoothSco();
         ownsSco = true;
