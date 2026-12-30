@@ -37,7 +37,8 @@ struct CallAudioGate {
     var active = false
     var held = false
     var muted = false
-    var playback: Bool { active && !held }
+    var interrupted = false
+    var playback: Bool { active && !held && !interrupted }
     var microphone: Bool { playback && !muted }
 }
 
@@ -85,5 +86,19 @@ struct VoiceBandwidth {
             if improving >= 3 { limited = false }
         }
         return limited
+    }
+}
+
+// Input and output ports can use distinct UIDs. Prefer an exact match,
+// then a unique display name. Do not guess among identically named cars.
+struct CallPort {
+    let id: String
+    let name: String
+
+    func inputIndex(in candidates: [CallPort]) -> Int? {
+        if let index = candidates.firstIndex(where: { $0.id == id }) { return index }
+        let matches = candidates.indices.filter { candidates[$0].name == name }
+        if matches.count == 1 { return matches[0] }
+        return candidates.count == 1 ? 0 : nil
     }
 }

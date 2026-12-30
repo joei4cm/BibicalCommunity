@@ -28,7 +28,9 @@ final class CallBluetooth {
             if (Build.VERSION.SDK_INT >= 29 && input.isClientSilenced()) return null;
             AudioDeviceInfo source = input.getAudioDevice();
             if (source == null || !source.isSource()) return null;
-            return duplex(source);
+            if (!duplex(source)) return false;
+            if (Build.VERSION.SDK_INT < 31) return true;
+            return matchingInput(audio.getCommunicationDevice(), new AudioDeviceInfo[]{source}) != null;
         } catch (RuntimeException unavailable) { return null; }
     }
 
@@ -84,6 +86,43 @@ final class CallBluetooth {
     static boolean duplex(AudioDeviceInfo d) {
         return d != null && (d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
                 d.getType() == AudioDeviceInfo.TYPE_BLE_HEADSET);
+    }
+
+    // Communication devices are output ports. AudioRecord requires their
+    // input counterpart, which can have a different id. Never pair unrelated
+    // headsets just because they both support telephony.
+    static AudioDeviceInfo matchingInput(AudioDeviceInfo output, AudioDeviceInfo[] inputs) {
+        AudioDeviceInfo candidate = null;
+        String address = output != null && Build.VERSION.SDK_INT >= 28 ? output.getAddress() : "";
+        for (AudioDeviceInfo input : inputs) {
+            if (!duplex(input) || (output != null && output.getType() != input.getType())) continue;
+            if (Build.VERSION.SDK_INT >= 28 && address != null && !address.isEmpty()
+                    && input.getAddress() != null && !input.getAddress().isEmpty()
+                    && !address.equals(input.getAddress())) continue;
+            if (candidate != null) return null;
+            candidate = input;
+        }
+        return candidate;
+    }
+
+    static AudioDeviceInfo capture(AudioManager audio, boolean wasBluetooth) {
+        AudioDeviceInfo[] inputs = audio.getDevices(AudioManager.GET_DEVICES_INPUTS);
+        AudioDeviceInfo out = Build.VERSION.SDK_INT >= 31 ? audio.getCommunicationDevice() : null;
+        if (selected(audio)) return matchingInput(out, inputs);
+        if (!wasBluetooth) return null;
+        // The WebRTC SDK needs an explicit device to replace a prior preference.
+        if (out == null && Build.VERSION.SDK_INT < 31 && !audio.isSpeakerphoneOn()) {
+            for (AudioDeviceInfo input : inputs)
+                if (input.getType() == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                        input.getType() == AudioDeviceInfo.TYPE_USB_HEADSET) return input;
+        }
+        if (out != null && (out.getType() == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                out.getType() == AudioDeviceInfo.TYPE_WIRED_HEADSET)) {
+            for (AudioDeviceInfo input : inputs) if (input.getType() == out.getType()) return input;
+        }
+        for (AudioDeviceInfo input : inputs)
+            if (input.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC) return input;
+        return null;
     }
 
     static boolean selected(AudioManager audio) {

@@ -38,3 +38,35 @@ test("all 66 book titles are available and only in-range references receive sugg
   const ordinary = "电影创世纪，创世纪第51章，照片第三张，启事录，马可福音3张，创世纪2篇";
   assert.equal(refineReferences(ordinary), ordinary);
 });
+
+test("reference matching requires a plausible book, unit and chapter and keeps the original numbers", () => {
+  assert.equal(refineReferences("约汉福因第三章，彼得后舒 2:4"), "约翰福音第三章，彼得后书 2:4");
+  assert.equal(refineReferences("起事录最后一章"), "启示录最后一章");
+  const source = "彼得后舒第十章，起事录音，路加福因的照片，约汉福因，只有第三张。";
+  assert.equal(refineReferences(source), source);
+});
+
+test("16 kHz rumble filtering suppresses bass, preserves midrange and doesn't change clean speech", () => {
+  const clean = Float32Array.from(
+    { length: 16000 },
+    (_, i) => 0.5 * Math.sin((2 * Math.PI * 800 * i) / 16000),
+  );
+  const mix = clean.map((v, i) => v + 0.45 * Math.sin((2 * Math.PI * 55 * i) / 16000));
+  const original = mix.slice();
+  const filter = (data: Float32Array) =>
+    speechMono({ length: data.length, numberOfChannels: 1, getChannelData: () => data });
+  assert.deepEqual(filter(clean), clean);
+  const result = filter(mix);
+  const amplitude = (hz: number) => {
+    let a = 0,
+      b = 0;
+    for (let i = 1600; i < result.length; i++) {
+      const rad = (2 * Math.PI * hz * i) / 16000;
+      a += result[i]! * Math.sin(rad);
+      b += result[i]! * Math.cos(rad);
+    }
+    return (2 * Math.hypot(a, b)) / (result.length - 1600);
+  };
+  assert.ok(amplitude(55) < 0.05 && Math.abs(amplitude(800) - 0.5) < 0.01);
+  assert.deepEqual(mix, original);
+});

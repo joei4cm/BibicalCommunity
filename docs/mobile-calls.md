@@ -82,3 +82,11 @@ Web 和 Capacitor 在「我的」打开来电通知，保存隐私设置并点�
 ```sh
 pnpm --filter @logoshome/web exec tsx scripts/score-mandarin.ts /path/to/references.txt /path/to/hypotheses.txt
 ```
+
+## 上线前核验与故障复测
+
+1. 在可信环境中注入上文的客户端配置和服务端凭据，执行 `node apps/api/scripts/call-secrets.mjs --check`。只输出检查结论。包名、Firebase 项目不一致、缺少部分 Apple 凭据、密钥格式或算法不符时检查失败。部署到 main 时，在迁移数据库之前执行相同检查。缺少整个平台的配置会告警，以兼容仅部署网页或单独在 Worker 管理密钥的场景。
+2. 核对 main 的 Package 日志。PR 不读取生产凭据。若出现 `No Firebase configuration` 或 `No APNs environment`，对应的安装包无法接收后台来电。补齐 Actions 配置后必须重新构建并安装，单独更新服务端无法修复旧安装包。配置就绪后可设仓库变量 `REQUIRE_CALL_PUSH=true`。校验通过只代表格式和项目匹配，仍需验证 FCM 发送权限、Apple Team、VoIP topic、设备签名和令牌的实际投递。
+3. 使用两台已注册的设备。锁屏静置，另一端发起呼叫，分别测试接听、拒绝、接听瞬间旋转屏幕、对端取消和重复来电。Android 接听及重连时最多保活 CPU 26 秒，接通或挂断即释放。响铃、通话稳定期不持有此锁。若音频焦点被占用，确认获得焦点前无上行。iOS 用系统电话打断 CallKit，恢复后检查原有的静音和保持状态。
+4. 停车测试车载免提。先接车机再接耳机，手动选择车机，从远端听辨轻敲车机麦与手机麦的区别，反向也要确认清晰。重复断开、重连、切换扬声器、重新接听。Android 原生接听按通信端口匹配 WebRTC 输入，iOS 优先按 UID 匹配 HFP。多设备无法区分时交给系统路由。只显示蓝牙图标无法证明麦克风切换成功。
+5. 用相同音量和距离录制普通对话、经文引用、同音词及怠速噪声样本，保留人工参考文本。离线模式下分别记录原始识别和引用修正结果，用 `apps/web/scripts/score-mandarin.ts` 比较字错率和变差句数。低频抑制只作用于识别副本。不要把合成语音成绩外推到真实口音和车内噪声。

@@ -52,6 +52,17 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - name: Verify mobile push configuration before production changes
+        if: github.ref == 'refs/heads/main'
+        env:
+          FCM_ANDROID_CONFIG: ${{ secrets.FCM_ANDROID_CONFIG }}
+          CALL_FCM_SERVICE_ACCOUNT: ${{ secrets.CALL_FCM_SERVICE_ACCOUNT }}
+          CALL_APNS_TEAM: ${{ secrets.CALL_APNS_TEAM }}
+          CALL_APNS_KEY_ID: ${{ secrets.CALL_APNS_KEY_ID }}
+          CALL_APNS_KEY: ${{ secrets.CALL_APNS_KEY }}
+          CALL_APNS_ENV: ${{ vars.CALL_APNS_ENV }}
+        run: node apps/api/scripts/call-secrets.mjs --check
+
       - run: pnpm install
 
       - run: pnpm --filter @logoshome/shared --filter @logoshome/bible --filter @logoshome/crypto --filter @logoshome/ui build

@@ -11,6 +11,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     private let provider: CXProvider
     private var registry: PKPushRegistry?
     private var routeObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
     private var rings = IncomingRings()
     private var current: IncomingAudio?
     private let defaults = UserDefaults.standard
@@ -135,6 +136,8 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     private func stopObservingRoute() {
         if let observer = routeObserver { NotificationCenter.default.removeObserver(observer) }
         routeObserver = nil
+        if let observer = interruptionObserver { NotificationCenter.default.removeObserver(observer) }
+        interruptionObserver = nil
     }
 
     private func finish(_ reason: CXCallEndedReason?) {
@@ -192,6 +195,20 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         stopObservingRoute()
         guard let call = current else { return }
         HandsFree.repair(session)
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: session, queue: .main
+        ) { [weak self, weak call] note in
+            guard let call = call, self?.current === call,
+                  let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            if type == .began {
+                call.interrupt(true)
+            } else if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
+                call.interrupt(false)
+                HandsFree.repair(session)
+            }
+        }
         routeObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: session, queue: .main
         ) { [weak self, weak call] _ in
@@ -243,7 +260,16 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
         set { gate.muted = newValue; applyAudio() }
     }
     func setHeld(_ held: Bool) { gate.held = held; applyAudio() }
-    func activate(_ active: Bool) { gate.active = active; applyAudio() }
+    func activate(_ active: Bool) {
+        gate.active = active
+        gate.interrupted = false
+        applyAudio()
+    }
+    func interrupt(_ interrupted: Bool) {
+        guard gate.active else { return }
+        gate.interrupted = interrupted
+        applyAudio()
+    }
     private func applyAudio() {
         guard !stopped else { return }
         track?.isEnabled = gate.microphone

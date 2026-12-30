@@ -149,6 +149,7 @@ public final class NativeCallService extends Service {
     private AudioManager audio;
     private AudioFocusRequest focus;
     private AudioDeviceCallback devices;
+    private Runnable removeRouteListener;
     private int mode;
     boolean interrupted, routeError;
     long connectedSince;
@@ -332,8 +333,32 @@ public final class NativeCallService extends Service {
         return note.build();
     }
 
+    // Keep only the CPU awake during an answered handshake or recovery.
+    // No lock while ringing, during normal media, or after hangup.
+    private PowerManager.WakeLock connectingLock;
+
+    void keepConnecting() {
+        boolean needed = answered && !finished && (!connected || reconnecting);
+        try {
+            if (needed && connectingLock == null) {
+                PowerManager.WakeLock lock = getSystemService(PowerManager.class)
+                        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Galilee:CallConnect");
+                lock.setReferenceCounted(false);
+                lock.acquire(26000L);
+                connectingLock = lock;
+            } else if (!needed && connectingLock != null) {
+                if (connectingLock.isHeld()) connectingLock.release();
+                connectingLock = null;
+            }
+        } catch (RuntimeException denied) {
+            connectingLock = null;
+        }
+    }
+
     private void update() {
+        keepConnecting();
         if (answered && !finished && audio != null) {
+            if (peer != null) peer.followOutput(audio);
             try {
                 getSystemService(NotificationManager.class).notify(22, ongoingNotification());
             } catch (SecurityException denied) { /* In-app controls remain available. */ }
@@ -379,6 +404,7 @@ public final class NativeCallService extends Service {
                     peer =
                             new NativePeer(
                                     this, servers, this::send, this::mediaState, this::hangup);
+                    peer.followOutput(audio);
                     if (offer != null) peer.offer(offer);
                     for (int i = 0; i < ice.length(); i++) peer.ice(ice.getJSONObject(i));
                     peer.mute(muted || interrupted);
@@ -467,6 +493,19 @@ public final class NativeCallService extends Service {
         update();
     }
 
+    private void acquireFocus(int attempt) {
+        if (finished) return;
+        int result = audio.requestAudioFocus(focus);
+        focusChanged(result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                ? AudioManager.AUDIOFOCUS_GAIN : AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
+        if (result == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
+            if (attempt >= 3) { hangup(); return; }
+            main.postDelayed(() -> {
+                if (!finished && interrupted) acquireFocus(attempt + 1);
+            }, retryDelay(attempt));
+        }
+    }
+
     private void observeAudio() {
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(new AudioAttributes.Builder()
@@ -474,7 +513,7 @@ public final class NativeCallService extends Service {
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAcceptsDelayedFocusGain(true)
             .setOnAudioFocusChangeListener(this::focusChanged, main).build();
-        interrupted = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_DELAYED;
+        acquireFocus(0);
         preferPrivate();
         devices = new AudioDeviceCallback() {
             private boolean first = true;
@@ -500,6 +539,15 @@ public final class NativeCallService extends Service {
         };
         audio.registerAudioDeviceCallback(devices, main);
         bluetooth.observe(audio, this::update);
+        if (Build.VERSION.SDK_INT >= 31) {
+            AudioManager.OnCommunicationDeviceChangedListener listener = output -> {
+                if (finished) return;
+                bluetooth.verify(audio);
+                update();
+            };
+            audio.addOnCommunicationDeviceChangedListener(getMainExecutor(), listener);
+            removeRouteListener = () -> audio.removeOnCommunicationDeviceChangedListener(listener);
+        }
     }
 
     private boolean choose(int type) {
@@ -572,6 +620,7 @@ public final class NativeCallService extends Service {
     private void stop() {
         if (finished) return;
         finished = true;
+        keepConnecting();
         main.removeCallbacks(dial);
         main.removeCallbacks(reconnectDeadline);
         main.removeCallbacks(iceDeadline);
@@ -587,6 +636,7 @@ public final class NativeCallService extends Service {
         if (peer != null) peer.close();
         if (audio != null) {
             if (devices != null) audio.unregisterAudioDeviceCallback(devices);
+            if (removeRouteListener != null) removeRouteListener.run();
             bluetooth.close(audio);
             if (focus != null) audio.abandonAudioFocusRequest(focus);
             if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();

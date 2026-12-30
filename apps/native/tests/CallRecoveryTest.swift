@@ -19,6 +19,11 @@ struct CallRecoveryTest {
         precondition(rings.claim(room: "dm", id: second))
         let expired = rings.identifier(room: "other", deadline: 1000, now: 1001)
         precondition(!rings.claim(room: "other", id: expired))
+        let car = CallPort(id:"car", name:"HFP")
+        let other = CallPort(id:"second", name:"HFP")
+        precondition(car.inputIndex(in:[other,car]) == 1)
+        precondition(car.inputIndex(in:[other,CallPort(id:"another",name:"HFP")]) == nil)
+        precondition(car.inputIndex(in:[]) == nil)
         var gate = CallAudioGate()
         precondition(!gate.microphone && !gate.playback)
         gate.active = true
@@ -32,6 +37,11 @@ struct CallRecoveryTest {
         precondition(gate.playback && !gate.microphone)
         gate.muted = false
         precondition(gate.microphone)
+        gate.interrupted = true
+        precondition(!gate.microphone && !gate.playback)
+        gate.muted = true
+        gate.interrupted = false
+        precondition(!gate.microphone && gate.playback)
         var invite = RingRetry()
         for status in [401, 403, 409, 410] {
             precondition(invite.next(status: status, remaining: 20) == nil)

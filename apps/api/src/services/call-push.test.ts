@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPair, exportPKCS8 } from "jose";
-import { pushConfig, pushTarget, sendCallPush, trustedPushEndpoint, notifyCall } from "./call-push.ts";
+import {
+  pushConfig,
+  pushTarget,
+  sendCallPush,
+  trustedPushEndpoint,
+  notifyCall,
+} from "./call-push.ts";
 import type { Env } from "../env";
 
 test("push destinations are limited to known HTTPS services and native tokens", () => {
@@ -19,7 +25,10 @@ test("push destinations are limited to known HTTPS services and native tokens", 
     "https://127.0.0.1/",
   ])
     assert.equal(trustedPushEndpoint(endpoint), false);
-  assert.equal(pushTarget.safeParse({ kind: "ios", app: "foo", token: "0".repeat(64) }).success, false);
+  assert.equal(
+    pushTarget.safeParse({ kind: "ios", app: "foo", token: "0".repeat(64) }).success,
+    false,
+  );
 });
 
 test("FCM and APNs send time-limited generic alerts without including caller identity", async (t) => {
@@ -145,7 +154,10 @@ test("only capable Android shells receive a data-only ring and matching dismissa
   const expires = Date.now() + 28000;
   const controller = new AbortController();
   const tasks: Promise<unknown>[] = [];
-  const lifecycle = { signal: controller.signal, waitUntil: (p: Promise<unknown>) => tasks.push(p) };
+  const lifecycle = {
+    signal: controller.signal,
+    waitUntil: (p: Promise<unknown>) => tasks.push(p),
+  };
   await notifyCall(env, "room", "alice", expires, lifecycle);
   controller.abort();
   await Promise.all(tasks);
@@ -211,7 +223,9 @@ test("Web Push builds an encrypted, short-lived request without following redire
     "sign",
     "verify",
   ]);
-  const device = await subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const device = await subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
+    "deriveBits",
+  ]);
   const env = {
     CALL_VAPID_PUBLIC: Buffer.from(await subtle.exportKey("raw", signing.publicKey)).toString(
       "base64url",
@@ -275,4 +289,74 @@ test("PushKit uses a distinct token, immediate delivery and only falls back on r
   assert.equal(requests.length, 3);
   assert.ok(requests[2]!.url.endsWith(target.token));
   assert.equal(requests[2]!.headers.get("apns-push-type"), "alert");
+});
+
+test("FCM retries one rejected bearer but not a cancelled invitation or uncertain delivery", async (t) => {
+  const key = await generateKeyPair("RS256", { extractable: true });
+  const env = {
+    CALL_FCM_SERVICE_ACCOUNT: JSON.stringify({
+      client_email: "rotated@example.invalid",
+      project_id: "local",
+      private_key: await exportPKCS8(key.privateKey),
+    }),
+  } as Env;
+  const target = {
+    kind: "android" as const,
+    app: "shell" as const,
+    nativeCalls: true,
+    token: "a".repeat(64),
+  };
+  const attempts: string[] = [];
+  let tokens = 0,
+    status = 401;
+  const controller = new AbortController();
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith("https://oauth2."))
+      return Response.json({ access_token: "test-" + ++tokens });
+    attempts.push(new Headers(init.headers).get("Authorization")!);
+    if (attempts.length === 3) controller.abort();
+    return new Response(null, { status });
+  });
+  const expiry = Date.now() + 25000;
+  assert.equal((await sendCallPush(env, target, "room", expiry))?.status, 401);
+  assert.deepEqual(attempts, ["Bearer test-1", "Bearer test-2"]);
+  await sendCallPush(env, target, "room", expiry, false, false, controller.signal);
+  assert.equal(attempts.length, 3);
+  status = 503;
+  await sendCallPush(env, target, "room", expiry);
+  assert.equal(attempts.length, 4);
+});
+
+test("an expired Apple bearer is refreshed on the same VoIP channel, never after cancellation", async (t) => {
+  const key = await generateKeyPair("ES256", { extractable: true });
+  const env = {
+    CALL_APNS_KEY: await exportPKCS8(key.privateKey),
+    CALL_APNS_TEAM: "TEST",
+    CALL_APNS_KEY_ID: "K",
+  } as Env;
+  const target = {
+    kind: "ios" as const,
+    app: "shell" as const,
+    token: "a".repeat(64),
+    voipToken: "b".repeat(64),
+    callKeyHash: "d".repeat(64),
+    environment: "production" as const,
+  };
+  const requests: Request[] = [];
+  const controller = new AbortController();
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    requests.push(new Request(url, init));
+    if (requests.length === 2) return new Response(null, { status: 200 });
+    if (requests.length === 3) controller.abort();
+    return Response.json({ reason: "ExpiredProviderToken" }, { status: 403 });
+  });
+  const expiry = Date.now() + 20000;
+  assert.ok((await sendCallPush(env, target, "room", expiry))?.ok);
+  assert.equal(requests.length, 2);
+  for (const request of requests) {
+    assert.equal(request.headers.get("apns-push-type"), "voip");
+    assert.ok(request.url.endsWith(target.voipToken));
+  }
+  await sendCallPush(env, target, "room", expiry, false, false, controller.signal);
+  assert.equal(requests.length, 3);
 });
