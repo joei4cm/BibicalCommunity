@@ -1,3 +1,4 @@
+import { refineReferences } from "../lib/mandarin";
 import type { SpeechProgress } from "../lib/speech-segments";
 import { useRef, useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
@@ -8,6 +9,8 @@ export function VoiceText({ src, disabled }: { src: string; disabled?: boolean }
   const [progress, setProgress] = useState<SpeechProgress>();
   const text = progress?.words.filter(Boolean).join("\n") ?? "";
 
+  const [original, setOriginal] = useState(false);
+  const refined = speechLanguage(i18n.language) === "zh-CN" ? refineReferences(text) : text;
   const [status, setStatus] = useState("");
   const running = status === "transcribing";
   const complete = progress && progress.done === progress.total;
@@ -17,6 +20,7 @@ export function VoiceText({ src, disabled }: { src: string; disabled?: boolean }
       current.current?.abort();
       current.current = null;
       setStatus("");
+      setOriginal(false);
       setProgress(undefined);
     };
     window.addEventListener("lh:call-start", cancel);
@@ -33,6 +37,7 @@ export function VoiceText({ src, disabled }: { src: string; disabled?: boolean }
       return;
     }
     if (text && complete) {
+      setOriginal(false);
       setProgress(undefined);
       return;
     }
@@ -96,8 +101,13 @@ export function VoiceText({ src, disabled }: { src: string; disabled?: boolean }
       )}
       {text && (
         <p dir="auto" role="status" style={{ whiteSpace: "pre-wrap" }}>
-          {text}
+          {original ? text : refined}
         </p>
+      )}
+      {refined !== text && (
+        <button type="button" data-testid="voice-original" onClick={() => setOriginal(!original)}>
+          {t(original ? "chat.speechCorrected" : "chat.speechOriginal")}
+        </button>
       )}
       {status && status !== "transcribing" && status !== "speechInstall" && (
         <p role="status">{t("chat." + status)}</p>

@@ -1,5 +1,5 @@
 export type Output = "speaker" | "earpiece" | "external" | "bluetooth";
-type Status = { output: Output; bluetoothAvailable?: boolean };
+type Status = { output: Output; bluetoothAvailable?: boolean; bluetoothMic?: boolean };
 export type NativeAudio = {
   enqueueUpload(job: import("./background-outbox").UploadJob): Promise<void>;
   cancelUpload(options: { id?: string }): Promise<void>;
@@ -16,7 +16,7 @@ export type NativeAudio = {
     base: string;
     prompt: boolean;
   }): Promise<{ callKeyHash?: string; voipToken?: string }>;
-  callSettings?(options: { target: "app" | "fullScreen" }): Promise<void>;
+  callSettings?(options: { target: "app" | "fullScreen" | "channel" }): Promise<void>;
   disableCalls?(): Promise<void>;
   available(): Promise<{
     push: boolean;
@@ -26,6 +26,7 @@ export type NativeAudio = {
     environment?: "production" | "development";
     blocked?: boolean;
     lockScreenDisabled?: boolean;
+    quietChannel?: boolean;
   }>;
 };
 
@@ -34,11 +35,13 @@ export function nativeOutput(
   video: boolean,
   changed: (output: Output) => void,
   available?: (value: boolean) => void,
+  micChanged?: (value: boolean | undefined) => void,
 ) {
   let active = true;
   let listener: ReturnType<NativeAudio["addListener"]> | undefined;
   const report = (status: Status) => {
     if (active && status.bluetoothAvailable != null) available?.(status.bluetoothAvailable);
+    if (active) micChanged?.(status.output === "bluetooth" ? status.bluetoothMic : undefined);
     return status.output;
   };
   return {
@@ -51,16 +54,22 @@ export function nativeOutput(
     },
     async switchTo(speaker: boolean, target?: Output) {
       const requested = target ?? (speaker ? "speaker" : "earpiece");
-      let output = report(await plugin.route({ speaker, automatic: false, target }));
+      let status = await plugin.route({ speaker, automatic: false, target });
+      let output = report(status);
       // AudioManager accepts a request before the hardware has switched.
       // iOS can also route .none back to a headset rather than the receiver.
       for (const delay of requested === "bluetooth"
         ? [80, 160, 320, 480, 700, 900]
         : [80, 160, 320, 480]) {
-        if (!active || output === requested) break;
+        if (
+          !active ||
+          (output === requested && !(requested === "bluetooth" && status.bluetoothMic === false))
+        )
+          break;
         await new Promise((resolve) => setTimeout(resolve, delay));
         if (!active) break;
-        output = report(await plugin.current());
+        status = await plugin.current();
+        output = report(status);
       }
       if (
         active &&

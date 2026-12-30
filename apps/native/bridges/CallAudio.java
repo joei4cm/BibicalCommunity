@@ -94,7 +94,18 @@ public class CallAudio extends Plugin {
 
     @PluginMethod public void callSettings(PluginCall call) {
         try {
-            String action = Build.VERSION.SDK_INT >= 34 && !"app".equals(call.getString("target"))
+            if (Build.VERSION.SDK_INT >= 26 && "channel".equals(call.getString("target"))) {
+                android.content.Intent settings = new android.content.Intent(
+                        android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getContext().getPackageName())
+                        .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, CallMessagingService.CHANNEL);
+                try {
+                    getActivity().startActivity(settings);
+                    call.resolve();
+                    return;
+                } catch (android.content.ActivityNotFoundException missing) { /* fall back below */ }
+            }
+            String action = Build.VERSION.SDK_INT >= 34 && "fullScreen".equals(call.getString("target"))
                 ? android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT
                 : android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS;
             getActivity().startActivity(new android.content.Intent(action,
@@ -117,6 +128,11 @@ public class CallAudio extends Plugin {
         if (Build.VERSION.SDK_INT >= 26) {
             android.app.NotificationChannel channel = getContext().getSystemService(
                 android.app.NotificationManager.class).getNotificationChannel(CallMessagingService.CHANNEL);
+            if (channel != null) {
+                result.put("quietChannel", channel.getImportance() < android.app.NotificationManager.IMPORTANCE_HIGH
+                        || channel.getSound() == null);
+                result.put("lockScreenDisabled", channel.getLockscreenVisibility() == android.app.Notification.VISIBILITY_SECRET);
+            }
             result.put("blocked", (channel != null && channel.getImportance() == 0)
                 || (Build.VERSION.SDK_INT < 33 && !getContext().getSystemService(
                     android.app.NotificationManager.class).areNotificationsEnabled()));
@@ -144,6 +160,8 @@ public class CallAudio extends Plugin {
         JSObject result = new JSObject();
         result.put("output", output(audio));
         result.put("bluetoothAvailable", CallBluetooth.available(audio));
+        Boolean microphone = CallBluetooth.microphone(audio);
+        if (microphone != null) result.put("bluetoothMic", microphone);
         return result;
     }
 
@@ -218,10 +236,14 @@ public class CallAudio extends Plugin {
                 }
             }
         };
+        bluetooth.observe(audio, this::changed);
         deviceListener = devices;
         audio.registerAudioDeviceCallback(devices, new Handler(Looper.getMainLooper()));
         if (Build.VERSION.SDK_INT >= 31) {
-            AudioManager.OnCommunicationDeviceChangedListener listener = device -> changed();
+            AudioManager.OnCommunicationDeviceChangedListener listener = device -> {
+                bluetooth.verify(audio);
+                changed();
+            };
             audio.addOnCommunicationDeviceChangedListener(getContext().getMainExecutor(), listener);
             stopListening = () -> audio.removeOnCommunicationDeviceChangedListener(listener);
         }
@@ -280,7 +302,7 @@ public class CallAudio extends Plugin {
         int mode = previousMode;
         previousMode = null;
         try {
-            bluetooth.release(audio);
+            bluetooth.close(audio);
             if (deviceListener != null) audio.unregisterAudioDeviceCallback(deviceListener);
             deviceListener = null;
             if (stopListening != null) stopListening.run();

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { speechHints, cleanTranscript, speechMono } from "./mandarin";
+import { refineReferences, speechHints, cleanTranscript, speechMono } from "./mandarin";
 
 test("Mandarin hints are isolated per request and never rewrite homophones", () => {
   const hints = speechHints("zh-CN");
@@ -28,4 +28,13 @@ test("speech downmix recovers phase cancellation without clipping or amplifying 
   assert.deepEqual(mix([0, 0.001]), Float32Array.of(0, 0.001));
   assert.deepEqual(mix([0.05, -0.05]), Float32Array.of(0.2, -0.2));
   assert.deepEqual(mix([0.9, -0.9]), Float32Array.of(0.9, -0.9));
+});
+
+test("all 66 book titles are available and only in-range references receive suggestions", () => {
+  assert.ok(speechHints("zh-CN").includes("俄巴底亚书"));
+  assert.ok(speechHints("zh-CN").length <= 96);
+  assert.equal(refineReferences("创世纪第一章，约翰福因 3:16"), "创世记第一章，约翰福音 3:16");
+  assert.equal(refineReferences("马太福音第二十八张"), "马太福音第二十八章");
+  const ordinary = "电影创世纪，创世纪第51章，照片第三张，启事录，马可福音3张，创世纪2篇";
+  assert.equal(refineReferences(ordinary), ordinary);
 });

@@ -57,6 +57,7 @@ export function CallOverlay({
   const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false);
 
   const [route, setRoute] = useState<Output | null>(null);
+  const [carMic, setCarMic] = useState<boolean>();
   const [bluetooth, setBluetooth] = useState(false);
   const [picker, setPicker] = useState(false);
   const [routeBusy, setRouteBusy] = useState(false);
@@ -90,6 +91,7 @@ export function CallOverlay({
           if (!available) setPicker(false);
         }
       },
+      setCarMic,
     )
       .then(async (controller) => {
         if (!active || !controller) return;
@@ -326,6 +328,11 @@ export function CallOverlay({
               <Icon name="micOff" />
               {t("chat.mutedMic")}
             </span>
+          )}
+          {!routeError && !routeBusy && mediaReady && route === "bluetooth" && carMic === false && (
+            <p role="alert" className="call-note">
+              {t("chat.carMicMismatch")}
+            </p>
           )}
           {routeError && mediaReady && (
             <p role="alert" className="call-note">

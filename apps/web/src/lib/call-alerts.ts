@@ -15,7 +15,7 @@ async function capabilities() {
   const { plugin } = await callAudio();
   return plugin.available();
 }
-export async function openCallSettings(target: "app" | "fullScreen") {
+export async function openCallSettings(target: "app" | "fullScreen" | "channel") {
   const { plugin } = await (await import("./call-output")).callAudio();
   await plugin.callSettings?.({ target });
 }
@@ -146,7 +146,43 @@ export function onCallAlert(wake: (id: string) => void) {
   const listeners = kind
     ? import("@capacitor/push-notifications")
         .then(async ({ PushNotifications: p }) => {
+          // Renew only an existing opt-in. A cold start can race the first
+          // network connection, and token rotation can happen while offline.
+          let updating = Promise.resolve();
+          let refreshing = false;
+          let retries = 0;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const retry = () => {
+            if (!active || timer || retries >= 3 || !navigator.onLine) return;
+            timer = setTimeout(refresh, [2000, 5000, 15000][retries++]);
+          };
+          function refresh() {
+            clearTimeout(timer);
+            timer = undefined;
+            const session = getToken();
+            if (!kind || !session || !active || refreshing || !loadNotifyPrefs().notifyCalls) return;
+            refreshing = true;
+            void (async () => {
+              const config = await api<PushSetup>(path, { cache: "no-store" });
+              if (
+                config.registered &&
+                config.notifyCalls !== false &&
+                config[kind] &&
+                (await capabilities()).push &&
+                (await p.checkPermissions()).receive === "granted" &&
+                active &&
+                getToken() === session &&
+                loadNotifyPrefs().notifyCalls
+              )
+                await p.register();
+            })()
+              .catch(retry)
+              .finally(() => {
+                refreshing = false;
+              });
+          }
           const subscriptions = await Promise.all([
+            p.addListener("registrationError", retry),
             p.addListener("pushNotificationActionPerformed", (e) => {
               if (e.actionId === "tap") handle(e.notification.data);
             }),
@@ -154,8 +190,10 @@ export function onCallAlert(wake: (id: string) => void) {
             p.addListener("registration", ({ value }) => {
               if (!active || !getToken() || !loadNotifyPrefs().notifyCalls) return;
               const session = getToken();
-              void capabilities()
-                .then(async (info) => {
+              updating = updating
+                .then(async () => {
+                  if (!active || getToken() !== session || !loadNotifyPrefs().notifyCalls) return;
+                  const info = await capabilities();
                   if (
                     !active ||
                     !info.push ||
@@ -170,10 +208,13 @@ export function onCallAlert(wake: (id: string) => void) {
                     method: "PATCH",
                     body: registration(kind, value, info, system),
                   });
+                  retries = 0;
+                  clearTimeout(timer);
+                  timer = undefined;
                   if (active && getToken() === session)
                     window.dispatchEvent(new Event("lh:call-registration"));
                 })
-                .catch(() => {});
+                .catch(retry);
             }),
           ]);
           if (kind === "ios") {
@@ -192,20 +233,14 @@ export function onCallAlert(wake: (id: string) => void) {
               .catch(() => null);
             if (rotated) subscriptions.push(rotated);
           }
-          // APNs requires registration at each launch. Do not prompt or opt in again.
-          if (active && getToken() && loadNotifyPrefs().notifyCalls) {
-            void (async () => {
-              const config = await api<Record<string, boolean>>(path);
-              if (
-                config.registered &&
-                config[kind] &&
-                (await capabilities()).push &&
-                (await p.checkPermissions()).receive === "granted" &&
-                active
-              )
-                await p.register();
-            })().catch(() => {});
-          }
+          window.addEventListener("online", refresh);
+          subscriptions.push({
+            remove: async () => {
+              window.removeEventListener("online", refresh);
+              clearTimeout(timer);
+            },
+          });
+          refresh();
           return subscriptions;
         })
         .catch(() => [])

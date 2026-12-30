@@ -1,5 +1,19 @@
 import Foundation
 
+// An unanswered invitation has no resume credential. Only retry the same
+// short-lived invitation, never a refused or expired one.
+struct RingRetry {
+    private var attempts = 0
+
+    mutating func next(status: Int?, remaining: TimeInterval) -> TimeInterval? {
+        if let status = status, (400..<500).contains(status) { return nil }
+        let delays = [0.35, 0.7, 1.4, 2.8]
+        guard attempts < delays.count, remaining > delays[attempts] else { return nil }
+        defer { attempts += 1 }
+        return delays[attempts]
+    }
+}
+
 // One retry sequence per accepted call. The wall-clock deadline belongs to IncomingAudio.
 struct CallRecovery {
     private(set) var active = false

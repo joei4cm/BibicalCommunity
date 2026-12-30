@@ -26,10 +26,11 @@ export async function outputControl(
   audio: HTMLAudioElement,
   video: boolean,
   changed: (route: Output) => void,
-  available?: (value:boolean)=>void,
+  available?: (value: boolean) => void,
+  micChanged?: (value: boolean | undefined) => void,
 ) {
   if (nativePlatform()) {
-    return nativeOutput((await callAudio()).plugin, video, changed, available);
+    return nativeOutput((await callAudio()).plugin, video, changed, available, micChanged);
   }
   const devices: Devices | undefined = navigator.mediaDevices;
   if (!devices || !audio.setSinkId) return null;

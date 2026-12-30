@@ -14,6 +14,36 @@ extension AppDelegate {
     }
 }
 
+// The system may deliver a route change for the speaker before its
+// matching microphone is active. Never guess between multiple car inputs.
+enum HandsFree {
+    static func supports(_ port: AVAudioSessionPortDescription) -> Bool {
+        [.bluetoothHFP, .bluetoothLE, .carAudio].contains(port.portType)
+    }
+
+    static func input(_ session: AVAudioSession) -> AVAudioSessionPortDescription? {
+        let options = (session.availableInputs ?? []).filter(supports)
+        if let output = session.currentRoute.outputs.first, supports(output) {
+            if let match = options.first(where: { $0.uid == output.uid || $0.portName == output.portName }) {
+                return match
+            }
+        }
+        return options.count == 1 ? options.first : nil
+    }
+
+    static func microphone(_ session: AVAudioSession) -> Bool? {
+        guard let output = session.currentRoute.outputs.first, supports(output),
+              let source = session.currentRoute.inputs.first else { return nil }
+        return supports(source)
+    }
+
+    static func repair(_ session: AVAudioSession) {
+        guard microphone(session) == false, let source = input(session),
+              session.preferredInput?.uid != source.uid else { return }
+        try? session.setPreferredInput(source)
+    }
+}
+
 @objc(CallViewController)
 final class CallViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
@@ -115,7 +145,8 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
                     request.requiresOnDeviceRecognition = true
                     request.shouldReportPartialResults = false
                     if let hints = call.options["phrases"] as? [String], !hints.isEmpty {
-                        request.contextualStrings = Array(hints.prefix(64))
+                        request.taskHint = .dictation
+                        request.contextualStrings = Array(hints.prefix(96))
                         if #available(iOS 16, *) { request.addsPunctuation = true }
                     }
                     self.engine = engine
@@ -146,13 +177,13 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
     private var previousProximity = false
 
     private var carPort: AVAudioSessionPortDescription? {
-        audio.availableInputs?.first {
-            [.bluetoothHFP, .bluetoothLE, .carAudio].contains($0.portType)
-        }
+        HandsFree.input(audio)
     }
 
     private var status: [String: Any] {
-        ["output": output, "bluetoothAvailable": carPort != nil || output == "bluetooth"]
+        var state: [String: Any] = ["output": output, "bluetoothAvailable": carPort != nil || output == "bluetooth"]
+        if let mic = HandsFree.microphone(audio) { state["bluetoothMic"] = mic }
+        return state
     }
     private func proximity() {
         UIDevice.current.isProximityMonitoringEnabled = output == "earpiece" && !interrupted
@@ -217,7 +248,9 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
             try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth])
         }
         try audio.setActive(true)
-        if selectedPort == "bluetooth" {
+        if automatic && output == "bluetooth" {
+            HandsFree.repair(audio)
+        } else if selectedPort == "bluetooth" {
             guard let device = carPort else { throw NSError(domain:"CallAudio", code:1) }
             try audio.overrideOutputAudioPort(.none)
             try audio.setPreferredInput(device)
@@ -244,6 +277,9 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
                 plugin.selectedPort = nil
                 try? plugin.audio.setPreferredInput(nil)
                 try? plugin.audio.overrideOutputAudioPort(.none)
+            }
+            if !plugin.interrupted && plugin.output == "bluetooth" {
+                HandsFree.repair(plugin.audio)
             }
             plugin.refresh()
         }

@@ -63,11 +63,13 @@ export function CallAlertSetup({ calls, savedCalls }: { calls: boolean; savedCal
 
   if (native && !calls) return null;
   const settings =
-    status === "fullScreenDisabled"
-      ? "fullScreen"
-      : status === "notifyDenied" || status === "callMicNeeded" || status === "lockScreenDisabled"
-        ? "app"
-        : null;
+    status === "quietCallChannel" || (native === "android" && status === "lockScreenDisabled")
+      ? "channel"
+      : status === "fullScreenDisabled"
+        ? "fullScreen"
+        : status === "notifyDenied" || status === "callMicNeeded" || status === "lockScreenDisabled"
+          ? "app"
+          : null;
   return (
     <div className={native ? "call-alert-setup" : undefined} aria-busy={busy}>
       {status && (
