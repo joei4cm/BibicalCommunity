@@ -32,12 +32,5 @@ stage="version code"
 code=$(sed -n "s/^package: .*versionCode='\\([0-9]*\\)'.*/\\1/p" <<<"$meta")
 [[ "$code" =~ ^[1-9][0-9]*$ ]]
 stage="Firebase resources"
-push=false
-resources=$("$tools/aapt" dump resources "$apk")
-if grep -qF 'string/google_app_id' <<<"$resources"; then
-  push=true
-elif [[ ${REQUIRE_CALL_PUSH:-false} == true ]]; then
-  echo "::error::Firebase is required by repository policy"
-  exit 1
-fi
+push=$(bash scripts/verify-android-push.sh "$tools/aapt" "$apk")
 printf 'signer=%s\ncode=%s\npush=%s\n' "$signer" "$code" "$push" >> "$GITHUB_OUTPUT"

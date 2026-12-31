@@ -37,7 +37,8 @@ struct CallAudioGate {
     var active = false
     var held = false
     var muted = false
-    var playback: Bool { active && !held }
+    var interrupted = false
+    var playback: Bool { active && !held && !interrupted }
     var microphone: Bool { playback && !muted }
 }
 
@@ -85,5 +86,44 @@ struct VoiceBandwidth {
             if improving >= 3 { limited = false }
         }
         return limited
+    }
+}
+
+// Input and output ports can use distinct UIDs. Prefer an exact match,
+// then a unique display name. Do not guess among identically named cars.
+struct CallPort {
+    let id: String
+    let name: String
+
+    func inputIndex(in candidates: [CallPort]) -> Int? {
+        if let index = candidates.firstIndex(where: { $0.id == id }) { return index }
+        let matches = candidates.indices.filter { candidates[$0].name == name }
+        if matches.count == 1 { return matches[0] }
+        return candidates.count == 1 ? 0 : nil
+    }
+}
+
+// Keep a single receipt for comparison with this registration's server result.
+struct CallProgress {
+    private(set) var expires: Int64 = 0
+    private(set) var stage = 0
+
+    mutating func record(_ deadline: Int64, _ next: Int) {
+        guard deadline >= expires, deadline == expires ? next > stage : next == 1 else { return }
+        expires = deadline
+        stage = next
+    }
+
+    static func load(_ store: UserDefaults = .standard) -> CallProgress {
+        let pair = store.array(forKey: "callProgress") as? [NSNumber]
+        guard let values = pair, values.count == 2 else { return CallProgress() }
+        return CallProgress(expires: values[0].int64Value, stage: values[1].intValue)
+    }
+
+    // All updates run on the main queue.
+    static func save(_ deadline: Int64, _ stage: Int, in store: UserDefaults = .standard) {
+        var progress = load(store)
+        progress.record(deadline, stage)
+        store.set([progress.expires, Int64(progress.stage)], forKey: "callProgress")
     }
 }

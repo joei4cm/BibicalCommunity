@@ -6,6 +6,8 @@ import { readPrivacy } from "./privacy-policy";
 import { enforceRateLimit } from "./rate-limit";
 import { sha256Hex } from "./crypto";
 
+export const invitationMs = 28_000;
+
 export async function mintCallId(env: Env, conversationId: string): Promise<string> {
   const secret = env.TURN_SECRET ?? env.HANDLE_PEPPER ?? "dev-call-room";
   const digest = await sha256Hex(`${secret}:call-room:${conversationId}`);
@@ -36,7 +38,10 @@ export const pushTarget = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("web"),
     endpoint: z.string().max(2048).refine(trustedPushEndpoint),
-    keys: z.object({ auth: z.string().min(16).max(64), p256dh: z.string().min(80).max(128) }),
+    keys: z.object({
+      auth: z.string().min(16).max(64),
+      p256dh: z.string().min(80).max(128),
+    }),
   }),
   z.object({
     kind: z.literal("android"),
@@ -78,16 +83,22 @@ function firebaseAccount(raw?: string) {
       !private_key.includes("-----BEGIN PRIVATE KEY-----")
     )
       return null;
-    return { project_id, client_email, private_key: private_key.replace(/\\n/g, "\n") };
+    return {
+      project_id,
+      client_email,
+      private_key: private_key.replace(/\\n/g, "\n"),
+    };
   } catch {
     return null;
   }
 }
 
 export function pushConfig(env: Env) {
+  const account = firebaseAccount(env.CALL_FCM_SERVICE_ACCOUNT);
   return {
     web: env.CALL_VAPID_PRIVATE && env.CALL_VAPID_CONTACT ? env.CALL_VAPID_PUBLIC || null : null,
-    android: !!firebaseAccount(env.CALL_FCM_SERVICE_ACCOUNT),
+    android: !!account,
+    firebaseProject: account?.project_id,
     ios: !!(
       env.CALL_APNS_KEY?.includes("-----BEGIN PRIVATE KEY-----") &&
       env.CALL_APNS_KEY_ID &&
@@ -96,12 +107,18 @@ export function pushConfig(env: Env) {
   };
 }
 
-let cachedGoogle: { account: string; expires: number; bearer: string } | undefined;
+let cachedGoogle: { key: string; account: string; expires: number; bearer: string } | undefined;
 async function googleBearer(account: string, key: string) {
-  if (cachedGoogle?.account === account && cachedGoogle.expires > Date.now())
+  if (
+    cachedGoogle?.account === account &&
+    cachedGoogle.key === key &&
+    cachedGoogle.expires > Date.now()
+  )
     return cachedGoogle.bearer;
   const url = "https://oauth2.googleapis.com/token";
-  const assertion = await new SignJWT({ scope: "https://www.googleapis.com/auth/firebase.messaging" })
+  const assertion = await new SignJWT({
+    scope: "https://www.googleapis.com/auth/firebase.messaging",
+  })
     .setProtectedHeader({ alg: "RS256" })
     .setIssuer(account)
     .setAudience(url)
@@ -117,7 +134,12 @@ async function googleBearer(account: string, key: string) {
   });
   const { access_token } = await response.json<{ access_token?: string }>();
   if (!response.ok || !access_token) throw new Error("FCM authorization failed");
-  cachedGoogle = { account, expires: Date.now() + 45 * 60000, bearer: access_token };
+  cachedGoogle = {
+    key,
+    account,
+    expires: Date.now() + 45 * 60000,
+    bearer: access_token,
+  };
   return access_token;
 }
 
@@ -149,6 +171,8 @@ export async function sendCallPush(
   expires: number,
   cancel = false,
   video = false,
+  signal?: AbortSignal,
+  onFallback?: () => void,
 ) {
   // Only an opaque room reference goes to the OS. No name, SDP, token or chat content.
   const native = target.kind === "android" && target.app === "shell" && target.nativeCalls;
@@ -162,7 +186,7 @@ export async function sendCallPush(
   const title = "加利利";
   const body = "来电 · Incoming call";
   const ttl = Math.min(25, Math.floor((expires - Date.now()) / 1000));
-  if (ttl <= 0) return;
+  if (ttl <= 0 || signal?.aborted) return;
   if (target.kind === "web") {
     const request = await buildPushPayload(
       {
@@ -182,46 +206,58 @@ export async function sendCallPush(
     const account = firebaseAccount(env.CALL_FCM_SERVICE_ACCOUNT);
     if (!account) return;
     const { project_id, client_email, private_key } = account;
-    const bearer = await googleBearer(client_email, private_key);
-    const remaining = Math.min(ttl, Math.floor((expires - Date.now()) / 1000));
-    if (remaining <= 0) return;
-    return fetch(
-      `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(project_id)}/messages:send`,
-      {
-        method: "POST",
-        headers: { Authorization: "Bearer " + bearer, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: {
-            token: target.token,
-            data,
-            notification: native ? undefined : { title, body },
-            android: {
-              priority: "HIGH",
-              ttl: remaining + "s",
-              collapse_key: "lh-" + conversationId.slice(0, 60),
-              notification: native
-                ? undefined
-                : {
-                    channel_id: "incoming-calls",
-                    tag: "lh-call-" + conversationId,
-                    sound: "default",
-                    visibility: "PRIVATE",
-                  },
-            },
+    // Only retry a definite OAuth rejection, never an ambiguous delivery.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const bearer = await googleBearer(client_email, private_key);
+      const remaining = Math.min(ttl, Math.floor((expires - Date.now()) / 1000));
+      if (remaining <= 0 || signal?.aborted) return;
+      const sent = await fetch(
+        `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(project_id)}/messages:send`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + bearer,
+            "Content-Type": "application/json",
           },
-        }),
-      },
-    );
+          body: JSON.stringify({
+            message: {
+              token: target.token,
+              data,
+              notification: native ? undefined : { title, body },
+              android: {
+                priority: "HIGH",
+                ttl: remaining + "s",
+                collapse_key: "lh-" + conversationId.slice(0, 60),
+                notification: native
+                  ? undefined
+                  : {
+                      channel_id: "incoming-calls",
+                      tag: "lh-call-" + conversationId,
+                      sound: "default",
+                      visibility: "PRIVATE",
+                    },
+              },
+            },
+          }),
+        },
+      );
+      if (sent.status !== 401 || attempt !== 0 || signal?.aborted || expires <= Date.now())
+        return sent;
+      const error = await sent.clone().text();
+      if (error.includes("THIRD_PARTY_AUTH_ERROR")) return sent;
+      if (cachedGoogle?.bearer === bearer) cachedGoogle = undefined;
+    }
+    return;
   }
-  const jwt = await appleBearer(env);
-  if (expires <= Date.now()) return;
+  let jwt = await appleBearer(env);
+  if (expires <= Date.now() || signal?.aborted) return;
   const sandbox = target.environment
     ? target.environment === "development"
     : env.CALL_APNS_SANDBOX === "true";
   const host = sandbox ? "api.sandbox.push.apple.com" : "api.push.apple.com";
   // Never send a cancellation or a silent update over PushKit. CallKit
   // observes cancellation over the authenticated invitation socket.
-  const push = (voip: boolean) =>
+  const deliver = (voip: boolean) =>
     fetch(`https://${host}/3/device/${voip ? target.voipToken : target.token}`, {
       method: "POST",
       redirect: "error",
@@ -238,16 +274,35 @@ export async function sendCallPush(
           ? { ...data, video, aps: { "content-available": 1 } }
           : {
               ...data,
-              aps: { alert: { title, body }, "thread-id": "lh-" + conversationId, sound: "default" },
+              aps: {
+                alert: { title, body },
+                "thread-id": "lh-" + conversationId,
+                sound: "default",
+              },
             },
       ),
     });
+  const push = async (voip: boolean) => {
+    const sent = await deliver(voip);
+    if (sent.status !== 403) return sent;
+    const detail = await sent
+      .clone()
+      .json<{ reason?: string }>()
+      .catch(() => null);
+    if (detail?.reason !== "ExpiredProviderToken") return sent;
+    if (signal?.aborted || Date.now() >= expires) return;
+    if (appleToken?.jwt === jwt) appleToken = undefined;
+    jwt = await appleBearer(env);
+    if (signal?.aborted || Date.now() >= expires) return;
+    return deliver(voip);
+  };
   if (target.app === "shell" && target.callKeyHash && target.voipToken) {
     const response = await push(true);
-    if (response.ok || ![400, 403, 410].includes(response.status)) return response;
+    if (!response || response.ok || ![400, 403, 410].includes(response.status)) return response;
     // Only a definite rejection permits a second, ordinary APNs alert.
+    onFallback?.();
     console.warn("VoIP push rejected", response.status);
-    if (Date.now() >= expires) return;
+    if (signal?.aborted || Date.now() >= expires) return;
   }
   return push(false);
 }
@@ -257,14 +312,18 @@ export async function notifyCall(
   conversationId: string,
   from: string,
   expires: number,
-  lifecycle?: { video?: boolean; signal: AbortSignal; waitUntil: (task: Promise<unknown>) => void },
+  lifecycle?: {
+    video?: boolean;
+    signal: AbortSignal;
+    waitUntil: (task: Promise<unknown>) => void;
+  },
 ) {
   const config = pushConfig(env);
   if (!config.web && !config.android && !config.ios) return;
   if (!(await enforceRateLimit(env.DB, "call:push:" + from, 6, 60000)).ok) return;
   const targets = await env.DB.prepare(
     `
-    SELECT p.payload,p.destination,u.privacy_json FROM call_push p
+    SELECT p.session_id,p.payload,p.destination,u.privacy_json FROM call_push p
     JOIN sessions s ON s.id=p.session_id JOIN users u ON u.id=s.user_id
     JOIN conversation_members m ON m.user_id=u.id JOIN conversations c ON c.id=m.conversation_id
     WHERE m.conversation_id=? AND c.kind='dm' AND m.archived=0 AND m.user_id<>?
@@ -273,13 +332,30 @@ export async function notifyCall(
     LIMIT 10`,
   )
     .bind(conversationId, from, Date.now(), from)
-    .all<{ payload: string; destination: string; privacy_json: string }>();
+    .all<{
+      session_id: string;
+      payload: string;
+      destination: string;
+      privacy_json: string;
+    }>();
   const results = await Promise.allSettled(
     targets.results.map(async (row) => {
       if (!readPrivacy(row.privacy_json)?.notifyCalls) return;
       const target = pushTarget.parse(JSON.parse(row.payload));
       if (!config[target.kind] || lifecycle?.signal.aborted) return;
-      const res = await sendCallPush(env, target, conversationId, expires, false, lifecycle?.video);
+      let ordinary = target.kind === "ios" && !(target.voipToken && target.callKeyHash);
+      const res = await sendCallPush(
+        env,
+        target,
+        conversationId,
+        expires,
+        false,
+        lifecycle?.video,
+        lifecycle?.signal,
+        () => {
+          ordinary = true;
+        },
+      ).catch(() => null);
       // A slow Web Push endpoint must not delay an Android dismissal.
       if (
         res?.ok &&
@@ -299,7 +375,8 @@ export async function notifyCall(
         if (lifecycle.signal.aborted) dismiss();
         else lifecycle.signal.addEventListener("abort", dismiss, { once: true });
       }
-      if (res && !res.ok) console.warn("Call push provider rejected request", target.kind, res.status);
+      if (res && !res.ok)
+        console.warn("Call push provider rejected request", target.kind, res.status);
       if (
         res?.status === 410 ||
         (target.kind === "web" && res?.status === 404) ||
@@ -310,7 +387,29 @@ export async function notifyCall(
         await env.DB.prepare("DELETE FROM call_push WHERE destination=? AND payload=?")
           .bind(row.destination, row.payload)
           .run();
+      } else if (
+        target.kind !== "web" &&
+        target.app === "shell" &&
+        (res || (res === null && !lifecycle?.signal.aborted))
+      ) {
+        // A provider acknowledgement is not proof of delivery. Correlate only
+        // with this device's native callback for the exact same invitation.
+        const result = res?.ok
+          ? ordinary
+            ? "alert"
+            : "accepted"
+          : res && res.status >= 400 && res.status < 500 && res.status !== 429
+            ? "rejected"
+            : "unknown";
+        await env.DB.prepare(
+          `UPDATE call_push SET last_expires=?, last_result=?
+           WHERE session_id=? AND destination=? AND payload=?
+             AND (last_expires IS NULL OR last_expires < ?)`,
+        )
+          .bind(expires, result, row.session_id, row.destination, row.payload, expires)
+          .run();
       }
+      if (res === null) console.warn("Call push delivery unavailable", target.kind);
     }),
   );
   if (results.some((r) => r.status === "rejected")) console.warn("Call push delivery failed");

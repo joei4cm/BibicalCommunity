@@ -82,7 +82,8 @@ public final class IncomingCallActivity extends Activity implements ServiceConne
         room = intent.getStringExtra("room");
         expires = intent.getLongExtra("expires", 0);
         video = intent.getBooleanExtra("video", false);
-        action = state == null ? intent.getStringExtra("action") : "show";
+        action = state == null ? intent.getStringExtra("action") :
+                state.getString("pendingAction", "show");
         if (room == null || !NativeCallService.canOpen(this, room, expires)) {
             finish();
             return;
@@ -112,11 +113,20 @@ public final class IncomingCallActivity extends Activity implements ServiceConne
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("pendingAction", action);
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (room.equals(intent.getStringExtra("room"))
                 && expires == intent.getLongExtra("expires", 0)) {
-            action = intent.getStringExtra("action");
+            setIntent(intent);
+            // A late full-screen "show" must not erase the user's tap while binding.
+            String requested = intent.getStringExtra("action");
+            if ("answer".equals(requested) || "decline".equals(requested)) action = requested;
             execute();
         } else if (service == null || !service.answered) {
             finish();

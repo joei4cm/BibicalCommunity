@@ -69,3 +69,26 @@ test("standalone Android publishing checks the pinned key, branch, tag and push 
   ])
     assert.ok(config({ ...env, ...entry }).errors.length);
 });
+
+test("signed Android device rehearsal requires main, persistent signing and Firebase without publishing", () => {
+  const preview = {
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    VERIFY_ANDROID: "true",
+    HAS_ANDROID_KEYSTORE_BASE64: "true",
+    HAS_ANDROID_STORE_PASSWORD: "true",
+    HAS_ANDROID_KEY_ALIAS: "true",
+    HAS_ANDROID_CERT_SHA256: "true",
+    HAS_FCM_ANDROID_CONFIG: "true",
+  };
+  assert.deepEqual(config(preview).errors, []);
+  assert.deepEqual(config({ ...preview, ...sign }).errors, []);
+  for (const invalid of [
+    { GITHUB_REF: "refs/heads/feature" },
+    { GITHUB_EVENT_NAME: "pull_request" },
+    { FULL_RELEASE: "true" },
+    { HAS_FCM_ANDROID_CONFIG: "false" },
+    { HAS_ANDROID_CERT_SHA256: "false" },
+    { ANDROID_ONLY: "true", RELEASE_TAG: "v0.1.27" },
+  ])
+    assert.ok(config({ ...preview, ...invalid }).errors.length);
+});

@@ -130,7 +130,7 @@ try {
     await check("plans");
     if (width < 900) {
       const platform = width === 320 ? "android" : "ios";
-      await installBridge(p, platform);
+      const setDelivery = await installBridge(p, platform);
       await p.goto(url + "/app/me?section=system");
       await id("me-uid").filter({ hasText: user.uid }).waitFor();
       assert.equal(await id("install-open").count(), 0);
@@ -212,7 +212,21 @@ try {
       await status.filter({ hasText: /audio only|只使用语音/ }).waitFor();
       assert.equal(await id("call-alert-settings").count(), 0);
       assert.ok(await status.evaluate((el) => el.getBoundingClientRect().right <= innerWidth));
-      console.log("System call settings and token refresh passed", platform);
+      const at = Date.now() - 60000;
+      const expires = at + 28000;
+      setDelivery({ at, expires, result: "accepted" });
+      await p.evaluate((expires) => {
+        Object.assign(window.shell, {callExpires: expires, callStage: 4});
+      }, expires);
+      await id("call-refresh").click();
+      const card = id("call-delivery");
+      await card.locator('li[data-done="true"]').nth(3).waitFor();
+      assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      setDelivery({ at: at + 1, expires: expires + 1, result: "accepted" });
+      await id("call-refresh").click();
+      await card.locator('li[data-done="false"]').nth(3).waitFor();
+      await card.getByRole("status").filter({ hasText: /Provider accepted|推送服务已受理/ }).waitFor();
+      console.log("System call settings, token refresh and matching native receipt passed", platform);
     }
     assert.deepEqual(errors, []);
     await p.close();

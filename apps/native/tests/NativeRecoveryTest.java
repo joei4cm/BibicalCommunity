@@ -85,6 +85,26 @@ public class NativeRecoveryTest {
         return service;
     }
 
+    @Test public void cpuLockOnlyCoversAnsweredHandshakeAndRecovery() throws Exception {
+        var service = start();
+        service.keepConnecting();
+        assertNull(org.robolectric.util.ReflectionHelpers.getField(service, "connectingLock"));
+        service.answered = true;
+        service.keepConnecting();
+        android.os.PowerManager.WakeLock lock =
+                org.robolectric.util.ReflectionHelpers.getField(service, "connectingLock");
+        assertTrue(lock.isHeld());
+        setField(service, "connected", true);
+        service.keepConnecting();
+        assertFalse(lock.isHeld());
+        setField(service, "reconnecting", true);
+        service.keepConnecting();
+        lock = org.robolectric.util.ReflectionHelpers.getField(service, "connectingLock");
+        assertTrue(lock.isHeld());
+        service.hangup();
+        assertFalse(lock.isHeld());
+    }
+
     @Test public void notificationControlsTargetOnlyTheAnsweredRing() throws Exception {
         NativeCallService service = start();
         long deadline = service.getSharedPreferences("call-notices", 0).getLong("dm", 0);

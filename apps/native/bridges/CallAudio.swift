@@ -24,9 +24,9 @@ enum HandsFree {
     static func input(_ session: AVAudioSession) -> AVAudioSessionPortDescription? {
         let options = (session.availableInputs ?? []).filter(supports)
         if let output = session.currentRoute.outputs.first, supports(output) {
-            if let match = options.first(where: { $0.uid == output.uid || $0.portName == output.portName }) {
-                return match
-            }
+            let out = CallPort(id: output.uid, name: output.portName)
+            let ports = options.map { CallPort(id: $0.uid, name: $0.portName) }
+            return out.inputIndex(in: ports).map { options[$0] }
         }
         return options.count == 1 ? options.first : nil
     }
@@ -34,7 +34,9 @@ enum HandsFree {
     static func microphone(_ session: AVAudioSession) -> Bool? {
         guard let output = session.currentRoute.outputs.first, supports(output),
               let source = session.currentRoute.inputs.first else { return nil }
-        return supports(source)
+        guard supports(source) else { return false }
+        guard let expected = input(session) else { return nil }
+        return expected.uid == source.uid
     }
 
     static func repair(_ session: AVAudioSession) {
@@ -226,7 +228,9 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
             return
         }
         UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let progress = CallProgress.load()
             call.resolve(["push": true, "environment": env,
+                          "callExpires": Int(progress.expires), "callStage": progress.stage,
                           "microphone": AVAudioSession.sharedInstance().recordPermission == .granted,
                           "blocked": settings.authorizationStatus == .denied,
                           "lockScreenDisabled": settings.lockScreenSetting == .disabled])

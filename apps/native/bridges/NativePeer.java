@@ -1,6 +1,9 @@
 package app.logoshome.shell;
 
 import android.content.Context;
+import android.media.AudioManager;
+import android.media.AudioDeviceInfo;
+import org.webrtc.audio.JavaAudioDeviceModule;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -12,7 +15,10 @@ import java.util.function.Consumer;
 
 /** Audio-only answerer. Serialize SDP and trickle ICE on the service thread. */
 final class NativePeer implements PeerConnection.Observer {
-    private static PeerConnectionFactory factory;
+    private static boolean initialized;
+    private final PeerConnectionFactory factory;
+    private final JavaAudioDeviceModule module;
+    private int inputId = -1;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Consumer<String> send;
     private final Consumer<Boolean> mediaState;
@@ -38,15 +44,27 @@ final class NativePeer implements PeerConnection.Observer {
         this.send = send;
         this.mediaState = mediaState;
         this.failed = failed;
-        if (factory == null) {
+        PeerConnection.RTCConfiguration config = configuration(servers);
+        if (!initialized) {
             PeerConnectionFactory.initialize(
                     PeerConnectionFactory.InitializationOptions.builder(
                                     context.getApplicationContext())
                             .setEnableInternalTracer(false)
                             .createInitializationOptions());
-            factory = PeerConnectionFactory.builder().createPeerConnectionFactory();
+            initialized = true;
         }
-        pc = Objects.requireNonNull(factory.createPeerConnection(configuration(servers), this));
+        // Keep the input preference scoped to this call. The factory owns
+        // the native reference after creation, while Java retains route control.
+        module = JavaAudioDeviceModule.builder(context.getApplicationContext()).createAudioDeviceModule();
+        try {
+            factory = PeerConnectionFactory.builder().setAudioDeviceModule(module).createPeerConnectionFactory();
+        } finally { module.release(); }
+        PeerConnection connection = factory.createPeerConnection(config, this);
+        if (connection == null) {
+            factory.dispose();
+            throw new IllegalStateException("Unable to create peer");
+        }
+        pc = connection;
         source = factory.createAudioSource(new MediaConstraints());
         track = factory.createAudioTrack("voice", source);
         sender = pc.addTrack(track, Collections.singletonList("call"));
@@ -202,6 +220,16 @@ final class NativePeer implements PeerConnection.Observer {
         if (sender.setParameters(params)) capped = limit;
     }
 
+    void followOutput(AudioManager audio) {
+        if (closed) return;
+        try {
+            AudioDeviceInfo input = CallBluetooth.capture(audio, inputId != -1);
+            if (input == null || inputId == input.getId()) return;
+            module.setPreferredInputDevice(input);
+            inputId = input.getId();
+        } catch (RuntimeException changed) { /* OS routing remains the fallback. */ }
+    }
+
     void close() {
         if (closed) return;
         closed = true;
@@ -209,6 +237,7 @@ final class NativePeer implements PeerConnection.Observer {
         pc.dispose();
         track.dispose();
         source.dispose();
+        factory.dispose();
     }
 
     @Override

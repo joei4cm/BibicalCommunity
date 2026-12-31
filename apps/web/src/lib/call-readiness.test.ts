@@ -1,9 +1,14 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { callReadiness, type PushSetup } from "./call-readiness";
+import { callReadiness, deliveryCheck, type PushSetup } from "./call-readiness";
 
 const device = { push: true, microphone: true };
-const server: PushSetup = { registered: true, android: true, ios: true, systemCalls: "ios" };
+const server: PushSetup = {
+  registered: true,
+  android: true,
+  ios: true,
+  systemCalls: "ios",
+};
 
 it("separates package, account and server configuration from permission failures", () => {
   assert.equal(callReadiness("ios", { push: false }, server, "denied"), "callBuildMissing");
@@ -52,4 +57,38 @@ it("warns about a silent channel or private lock screen without changing the use
     "lockScreenDisabled",
   );
   assert.equal(callReadiness("ios", silent, server, "granted"), "callSystemRegistered");
+});
+
+it("reports only local milestones for the exact invitation within a day", () => {
+  const now = 1800000000000;
+  const delivery = {
+    at: now,
+    expires: now + 28000,
+    result: "accepted" as const,
+  };
+  const local = { ...device, callExpires: delivery.expires, callStage: 4 };
+  const config = { ...server, delivery };
+  assert.equal(deliveryCheck(local, config, now)?.message, "callMedia");
+  assert.equal(deliveryCheck({ ...local, callExpires: now }, config, now)?.message, "callAccepted");
+  assert.equal(deliveryCheck(local, { ...config, notifyCalls: false }, now), null);
+  assert.equal(deliveryCheck(local, config, now + 86400001), null);
+  assert.equal(
+    deliveryCheck(device, { ...server, delivery: { ...delivery, result: "alert" } }, now)?.message,
+    "callFallback",
+  );
+  assert.equal(
+    deliveryCheck(device, { ...server, delivery: { ...delivery, result: "rejected" } }, now)?.stage,
+    0,
+  );
+});
+it("detects a signed APK built against another Firebase project", () => {
+  const wrong = { ...device, firebaseProject: "test" };
+  assert.equal(
+    callReadiness("android", wrong, { ...server, firebaseProject: "prod" }, "granted"),
+    "callWrongProject",
+  );
+  assert.equal(
+    callReadiness("ios", wrong, { ...server, firebaseProject: "prod" }, "granted"),
+    "callSystemRegistered",
+  );
 });

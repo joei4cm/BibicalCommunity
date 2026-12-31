@@ -1264,6 +1264,7 @@ body:has(.app-folio) {
 }
 
 .me-page .call-alert-setup {
+  scroll-margin-block: 5rem 8rem;
   margin-block: 0.5rem 1rem;
   padding: 0.85rem;
   background: var(--lh-bg-elevated);
@@ -1276,6 +1277,50 @@ body:has(.app-folio) {
   font-size: 0.9rem;
   line-height: 1.55;
   overflow-wrap: anywhere;
+}
+
+.me-page .call-alert-setup .toolbar {
+  margin: 0;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.call-delivery {
+  margin-bottom: 0.7rem;
+  padding-block: 0.7rem;
+  border-block: 1px solid var(--lh-border);
+  font-size: 0.87rem;
+  line-height: 1.5;
+}
+.call-delivery > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.3rem;
+}
+.call-delivery time, .call-delivery small {
+  font-size: 0.81rem;
+  opacity: 0.83;
+}
+.call-delivery ol {
+  display: flex;
+  gap: 0.3rem;
+  list-style: none;
+  margin: 0.7rem 0;
+  padding: 0;
+}
+.call-delivery li {
+  flex: 1;
+  border-top: 3px solid var(--lh-border);
+  padding-top: 0.3rem;
+  text-align: center;
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+.call-delivery li[data-done="true"] {
+  color: var(--lh-accent);
+  border-color: currentColor;
+  font-weight: 600;
 }
 
 .me-page .check-row {

@@ -121,6 +121,17 @@ public class CallAudioTest {
         audio.reset(new Request(false, false));
     }
 
+    @Test public void handsFreeInputIsUniqueAndMatchesThePlaybackProfile() {
+        AudioDeviceInfo car = device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        AudioDeviceInfo mic = device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        AudioDeviceInfo other = device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        AudioDeviceInfo music = device(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP);
+        AudioDeviceInfo phone = device(AudioDeviceInfo.TYPE_BUILTIN_MIC);
+        assertSame(mic, CallBluetooth.matchingInput(car, new AudioDeviceInfo[]{music,phone,mic}));
+        assertNull(CallBluetooth.matchingInput(car, new AudioDeviceInfo[]{mic,other}));
+        assertNull(CallBluetooth.matchingInput(null, new AudioDeviceInfo[]{phone,music}));
+    }
+
     @Test public void videoDoesNotStealConnectedHeadset() {
         AudioDeviceInfo headset = device(AudioDeviceInfo.TYPE_WIRED_HEADSET);
         shadowOf(manager).setAvailableCommunicationDevices(Arrays.asList(
