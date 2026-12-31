@@ -1068,7 +1068,7 @@ export const zhCN: Record<string, string> = {
   "me.callSetupNeeded": "这台设备尚未开启后台来电提醒。",
   "me.callMicNeeded": "请允许麦克风权限，再点一次开启系统通知，以便锁屏接听。",
   "me.callAlertOnly": "已注册普通提醒。系统接听尚未就绪，请稍后重试。",
-  "me.callSystemRegistered": "系统来电已注册，锁屏时以语音接听。",
+  "me.callSystemRegistered": "系统来电已注册，锁屏接听只使用语音。",
   "me.quietCallChannel": "来电通知已静音或优先级较低，锁屏时可能听不到铃声。可在系统中调整来电通知。",
   "me.fullScreenDisabled": "来电通知已开启。允许全屏通知后，锁屏时可显示接听界面。",
   "me.callSettings": "管理全屏来电权限",

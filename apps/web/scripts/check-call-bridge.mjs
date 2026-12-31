@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { id } from "./local-chat-pair.mjs";
 
 export async function installBridge(page, platform) {
-  let current;
+  let current, delivery;
   await page.route("**/v1/calls/push", (route) => {
     const request = route.request();
     const method = request.method();
@@ -14,7 +14,7 @@ export async function installBridge(page, platform) {
     const systemCalls =
       current?.callKeyHash && (current.voipToken || current.nativeCalls) ? platform : null;
     return route.fulfill({
-      json: method === "GET" ? { [platform]: true, registered, systemCalls } : { ok: true },
+      json: method === "GET" ? { [platform]: true, registered, systemCalls, delivery } : { ok: true },
     });
   });
   await page.addInitScript((platform) => {
@@ -79,6 +79,8 @@ export async function installBridge(page, platform) {
         if (method === "available")
           return {
             push: !state.buildMissing,
+            callStage: state.callStage,
+            callExpires: state.callExpires,
             microphone: !state.noMic,
             blocked: state.blocked,
             fullScreen: !state.lockScreenDisabled,
@@ -115,6 +117,7 @@ export async function installBridge(page, platform) {
       },
     };
   }, platform);
+  return (value) => { delivery = value; };
 }
 
 export async function suspendListener(page) {
