@@ -137,6 +137,13 @@ public class CallAudio extends Plugin {
                 || (Build.VERSION.SDK_INT < 33 && !getContext().getSystemService(
                     android.app.NotificationManager.class).areNotificationsEnabled()));
         }
+        android.content.SharedPreferences progress = getContext().getSharedPreferences(
+            "call-progress", android.content.Context.MODE_PRIVATE);
+        result.put("callExpires", progress.getLong("expires", 0));
+        result.put("callStage", progress.getInt("stage", 0));
+        int project = getContext().getResources().getIdentifier(
+            "project_id", "string", getContext().getPackageName());
+        if (project != 0) result.put("firebaseProject", getContext().getString(project));
         result.put("push", getContext().getResources().getIdentifier(
             "google_app_id", "string", getContext().getPackageName()) != 0);
         call.resolve(result);

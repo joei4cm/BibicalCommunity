@@ -25,6 +25,23 @@ public class CallMessagingTest {
             Robolectric.buildService(CallMessagingService.class).create().get();
     private final NotificationManager manager = service.getSystemService(NotificationManager.class);
 
+    @Test public void progressRejectsLateAndDuplicateUpdatesAndClearsOnLogout() {
+        var state = service.getSharedPreferences("call-progress", 0);
+        long first = System.currentTimeMillis() + 24000;
+        deliver("incoming-call", first);
+        assertEquals(first, state.getLong("expires", 0));
+        assertEquals(1, state.getInt("stage", 0));
+        NativeCallService.progress(service, first, 4);
+        NativeCallService.progress(service, first, 2);
+        assertEquals(4, state.getInt("stage", 0));
+        NativeCallService.progress(service, first+1, 1);
+        NativeCallService.progress(service, first, 4);
+        assertEquals(1, state.getInt("stage", 0));
+        NativeCallService.disable(service);
+        NativeCallService.progress(service, first+1, 4);
+        assertTrue(state.getAll().isEmpty());
+    }
+
     private void deliver(String kind, long expires) {
         service.onMessageReceived(
                 new RemoteMessage.Builder("test")

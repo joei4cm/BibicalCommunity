@@ -66,7 +66,17 @@ public final class NativeCallService extends Service {
         return file(c).isFile();
     }
 
+    // Only correlate the most recent push. No room id or caller is recorded.
+    static synchronized void progress(Context c, long deadline, int stage) {
+        SharedPreferences prefs = c.getSharedPreferences("call-progress", MODE_PRIVATE);
+        long previous = prefs.getLong("expires", 0);
+        if (deadline < previous || (stage > 1 && deadline != previous)
+                || (deadline == previous && stage <= prefs.getInt("stage", 0))) return;
+        prefs.edit().putLong("expires", deadline).putInt("stage", stage).apply();
+    }
+
     static synchronized void disable(Context c) {
+        c.getSharedPreferences("call-progress", MODE_PRIVATE).edit().clear().apply();
         file(c).delete();
         main.post(
                 () -> {
@@ -279,6 +289,7 @@ public final class NativeCallService extends Service {
     private void mediaState(boolean up) {
         if (finished) return;
         if (up) {
+            if (!everConnected) progress(this, expires, 4);
             if (!everConnected) connectedSince = SystemClock.elapsedRealtime();
             everConnected = true;
             main.removeCallbacks(requestIce);
@@ -461,6 +472,7 @@ public final class NativeCallService extends Service {
             audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
             observeAudio();
             answered = true;
+            progress(this, expires, 3);
             if (ready) claim();
             main.postDelayed(
                     () -> {

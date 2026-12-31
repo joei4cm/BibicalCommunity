@@ -10,7 +10,7 @@
 import { isCallSignalType } from "@logoshome/shared";
 
 import type { Env } from "../env";
-import { notifyCall } from "../services/call-push";
+import { notifyCall, invitationMs as BUFFER_TTL_MS } from "../services/call-push";
 
 type SessionMeta = {
   userId: string;
@@ -30,7 +30,6 @@ type BufferedInvite = {
   at: number;
 };
 
-const BUFFER_TTL_MS = 28_000;
 const MAX_BUFFERED_ICE = 64;
 const DEFAULT_MAX_PEERS = 16;
 

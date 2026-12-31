@@ -1,5 +1,5 @@
 import { readPrivacy } from "../services/privacy-policy";
-import { mintCallId, pushConfig, pushTarget } from "../services/call-push";
+import { invitationMs, mintCallId, pushConfig, pushTarget } from "../services/call-push";
 import { Hono, type Context } from "hono";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
@@ -22,11 +22,16 @@ export const callRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 
 callRoutes.get("/push", requireAuth, async (c) => {
   const row = await c.env.DB.prepare(
-    `SELECT u.privacy_json AS privacy, p.payload
+    `SELECT u.privacy_json AS privacy, p.payload, p.last_expires, p.last_result
      FROM users u LEFT JOIN call_push p ON p.session_id=? WHERE u.id=?`,
   )
     .bind(c.get("sessionId"), c.get("userId"))
-    .first<{ privacy: string; payload: string | null }>();
+    .first<{
+      privacy: string;
+      payload: string | null;
+      last_expires: number | null;
+      last_result: string | null;
+    }>();
   // Report only this session's delivery mode. Never return tokens or device credentials.
   const target = row?.payload ? pushTarget.safeParse(JSON.parse(row.payload)).data : null;
   const systemCalls =
@@ -43,6 +48,20 @@ callRoutes.get("/push", requireAuth, async (c) => {
     registered: !!target,
     notifyCalls: !!row && !!readPrivacy(row.privacy)?.notifyCalls,
     systemCalls,
+    ...(row?.last_expires &&
+    row.last_expires - invitationMs > Date.now() - 86400000 &&
+    target &&
+    target.kind !== "web" &&
+    target.app === "shell" &&
+    readPrivacy(row.privacy)?.notifyCalls
+      ? {
+          delivery: {
+            expires: row.last_expires,
+            at: row.last_expires - invitationMs,
+            result: row.last_result,
+          },
+        }
+      : {}),
   });
 });
 callRoutes.post("/push", requireAuth, async (c) => {
@@ -184,7 +203,9 @@ export function openRelayIceServers(): {
     hasRelay: true,
     provider: "openrelay-fallback",
     iceServers: [
-      { urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] },
+      {
+        urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"],
+      },
       {
         urls: [
           "turn:openrelay.metered.ca:80",

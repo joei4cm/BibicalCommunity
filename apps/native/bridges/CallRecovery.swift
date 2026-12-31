@@ -102,3 +102,28 @@ struct CallPort {
         return candidates.count == 1 ? 0 : nil
     }
 }
+
+// Keep a single receipt for comparison with this registration's server result.
+struct CallProgress {
+    private(set) var expires: Int64 = 0
+    private(set) var stage = 0
+
+    mutating func record(_ deadline: Int64, _ next: Int) {
+        guard deadline >= expires, deadline == expires ? next > stage : next == 1 else { return }
+        expires = deadline
+        stage = next
+    }
+
+    static func load(_ store: UserDefaults = .standard) -> CallProgress {
+        let pair = store.array(forKey: "callProgress") as? [NSNumber]
+        guard let values = pair, values.count == 2 else { return CallProgress() }
+        return CallProgress(expires: values[0].int64Value, stage: values[1].intValue)
+    }
+
+    // All updates run on the main queue.
+    static func save(_ deadline: Int64, _ stage: Int, in store: UserDefaults = .standard) {
+        var progress = load(store)
+        progress.record(deadline, stage)
+        store.set([progress.expires, Int64(progress.stage)], forKey: "callProgress")
+    }
+}

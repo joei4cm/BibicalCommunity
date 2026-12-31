@@ -64,6 +64,7 @@ public final class CallMessagingService extends MessagingService {
             NativeCallService.dismiss(call.room, call.expires);
             return;
         }
+        NativeCallService.progress(this, call.expires, 1);
         if (resumed
                 && getSystemService(PowerManager.class).isInteractive()
                 && !getSystemService(KeyguardManager.class).isKeyguardLocked()) {
@@ -120,5 +121,7 @@ public final class CallMessagingService extends MessagingService {
             }
         }
         manager.notify(tag, 1, builder.build());
+        if (system && manager.getNotificationChannel(CHANNEL).getImportance() != NotificationManager.IMPORTANCE_NONE)
+            NativeCallService.progress(this, call.expires, 2);
     }
 }

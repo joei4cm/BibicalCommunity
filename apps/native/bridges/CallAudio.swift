@@ -228,7 +228,9 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
             return
         }
         UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let progress = CallProgress.load()
             call.resolve(["push": true, "environment": env,
+                          "callExpires": Int(progress.expires), "callStage": progress.stage,
                           "microphone": AVAudioSession.sharedInstance().recordPermission == .granted,
                           "blocked": settings.authorizationStatus == .denied,
                           "lockScreenDisabled": settings.lockScreenSetting == .disabled])

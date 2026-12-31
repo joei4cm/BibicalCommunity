@@ -82,6 +82,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         registry?.desiredPushTypes = []
         registry = nil
         token = nil
+        defaults.removeObject(forKey: "callProgress")
         defaults.removeObject(forKey: endpointKey)
         SecItemDelete(keyQuery as CFDictionary)
         finish(.remoteEnded)
@@ -94,7 +95,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
-        if type == .voIP { token = nil; tokenChanged?() }
+        if type == .voIP && registry === self.registry { token = nil; tokenChanged?() }
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload,
@@ -116,6 +117,11 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         provider.reportNewIncomingCall(with: id, update: update) { error in
             DispatchQueue.main.async {
                 defer { completion() }
+                let now = Int64(Date().timeIntervalSince1970 * 1000)
+                if registry === self.registry, expiry > now, expiry <= now + 60_000,
+                   data["kind"] as? String == "incoming-call" {
+                    CallProgress.save(expiry, 1)
+                }
                 guard error == nil, self.current?.id != id else { return }
                 guard self.rings.claim(room: room, id: id), self.current == nil,
                       data["kind"] as? String == "incoming-call",
@@ -124,6 +130,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
                       let key = self.secret(create: false),
                       let call = IncomingAudio(id: id, base: base, room: room, expiry: expiry, key: key)
                 else { self.provider.reportCall(with: id, endedAt: Date(), reason: .failed); return }
+                CallProgress.save(expiry, 2)
                 self.current = call
                 call.ended = { [weak self] reason in
                     if self?.current?.id == id { self?.finish(reason) }
@@ -391,7 +398,10 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
     private func mediaState(_ up: Bool) {
         guard !stopped else { return }
         if up {
-            if !wasConnected { scheduleReport() }
+            if !wasConnected {
+                CallProgress.save(Int64((expiry * 1000).rounded()), 4)
+                scheduleReport()
+            }
             wasConnected = true
             iceDeadline?.cancel()
             iceDeadline = nil
@@ -415,6 +425,7 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
 
     func answer(_ action: CXAnswerCallAction) {
         guard pendingAnswer == nil, pc == nil, expiry > Date().timeIntervalSince1970 else { action.fail(); return }
+        CallProgress.save(Int64((expiry * 1000).rounded()), 3)
         pendingAnswer = action
         if ready { send(["type":"accept-native"]) }
     }

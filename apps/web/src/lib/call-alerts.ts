@@ -1,4 +1,4 @@
-import { callReadiness, type PushSetup } from "./call-readiness";
+import { callReadiness, deliveryCheck, wrongProject, type PushSetup } from "./call-readiness";
 import { callAlertHandler } from "@logoshome/shared";
 import { api, getToken, getApiBase } from "./api";
 import { loadNotifyPrefs, requestNotificationPermission } from "./notify";
@@ -47,16 +47,25 @@ function registration(
 const path = "/v1/calls/push";
 // Reading the setup must never register, request permission or change privacy.
 export async function checkCallSetup() {
+  return (await inspectCallSetup()).status;
+}
+
+export async function inspectCallSetup() {
   const kind = nativePlatform();
-  if (!kind || !getToken()) return null;
+  const session = getToken();
+  if (!kind || !session) return { status: null, delivery: null };
   const device = await capabilities();
-  if (!device.push) return "callBuildMissing";
+  if (!device.push) return { status: "callBuildMissing" as const, delivery: null };
   const { PushNotifications: push } = await import("@capacitor/push-notifications");
   const [server, permission] = await Promise.all([
     api<PushSetup>(path, { cache: "no-store" }),
     push.checkPermissions(),
   ]);
-  return callReadiness(kind, device, server, permission.receive);
+  if (getToken() !== session) return { status: null, delivery: null };
+  return {
+    status: callReadiness(kind, device, server, permission.receive),
+    delivery: deliveryCheck(device, server),
+  };
 }
 
 export async function enableAlerts(calls: boolean) {
@@ -74,7 +83,10 @@ export async function enableAlerts(calls: boolean) {
         userVisibleOnly: true,
         applicationServerKey: web,
       }));
-    await api(path, { method: "POST", body: JSON.stringify({ kind: "web", ...sub.toJSON() }) });
+    await api(path, {
+      method: "POST",
+      body: JSON.stringify({ kind: "web", ...sub.toJSON() }),
+    });
     return "granted";
   }
   const session = getToken();
@@ -83,6 +95,7 @@ export async function enableAlerts(calls: boolean) {
   if (!info.push) return "callBuildMissing";
   const config = await api<PushSetup>(path);
   if (!config[kind]) return "callServerMissing";
+  if (wrongProject(kind, info, config)) return "callWrongProject";
   if (config.notifyCalls === false) return "callSaveFirst";
   if (info.blocked) return "denied";
   const { PushNotifications: push } = await import("@capacitor/push-notifications");
@@ -109,7 +122,10 @@ export async function enableAlerts(calls: boolean) {
     const value = await token;
     if (!value || !session || getToken() !== session || !loadNotifyPrefs().notifyCalls)
       return "unavailable";
-    await api(path, { method: "POST", body: registration(kind, value, info, system) });
+    await api(path, {
+      method: "POST",
+      body: registration(kind, value, info, system),
+    });
     // A PushKit token can arrive between the system prompt and the first POST.
     if (kind === "ios" && !system.voipToken && (await prepareCalls(false)).voipToken)
       await push.register();
@@ -160,15 +176,18 @@ export function onCallAlert(wake: (id: string) => void) {
             clearTimeout(timer);
             timer = undefined;
             const session = getToken();
-            if (!kind || !session || !active || refreshing || !loadNotifyPrefs().notifyCalls) return;
+            if (!kind || !session || !active || refreshing || !loadNotifyPrefs().notifyCalls)
+              return;
             refreshing = true;
             void (async () => {
               const config = await api<PushSetup>(path, { cache: "no-store" });
+              const device = await capabilities();
               if (
                 config.registered &&
                 config.notifyCalls !== false &&
                 config[kind] &&
-                (await capabilities()).push &&
+                device.push &&
+                !wrongProject(kind, device, config) &&
                 (await p.checkPermissions()).receive === "granted" &&
                 active &&
                 getToken() === session &&
@@ -269,7 +288,10 @@ export function closeCallAlert(id: string) {
     void navigator.serviceWorker
       ?.getRegistration()
       .then(async (reg) => {
-        for (const n of (await reg?.getNotifications?.({ tag: "lh-call-" + id })) ?? []) n.close();
+        for (const n of (await reg?.getNotifications?.({
+          tag: "lh-call-" + id,
+        })) ?? [])
+          n.close();
       })
       .catch(() => {});
   }

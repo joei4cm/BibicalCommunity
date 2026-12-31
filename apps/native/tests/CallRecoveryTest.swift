@@ -1,6 +1,18 @@
+import Foundation
 @main
 struct CallRecoveryTest {
     static func main() {
+        let suite = "test-" + UUID().uuidString
+        let store = UserDefaults(suiteName: suite)!
+        defer { store.removePersistentDomain(forName: suite) }
+        CallProgress.save(123, 1, in: store)
+        CallProgress.save(123, 4, in: store)
+        CallProgress.save(123, 2, in: store)
+        precondition(CallProgress.load(store).stage == 4)
+        CallProgress.save(124, 1, in: store)
+        CallProgress.save(123, 3, in: store)
+        precondition(CallProgress.load(store).stage == 1)
+        precondition(CallProgress.load(store).expires == 124)
         var bandwidth = VoiceBandwidth()
         precondition(bandwidth.sample(loss: 0.1, delay: nil, jitter: nil))
         precondition(bandwidth.sample(loss: nil, delay: nil, jitter: nil))

@@ -11,7 +11,19 @@ export function checkRelease(env, version) {
   const upload = env.UPLOAD_IOS === "true";
   const desktop = env.DESKTOP_ONLY === "true";
   const android = env.ANDROID_ONLY === "true";
+  const preview = env.VERIFY_ANDROID === "true";
   const errors = [];
+  if (
+    preview &&
+    (env.GITHUB_REF !== "refs/heads/main" ||
+      env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
+      android ||
+      full ||
+      desktop ||
+      upload ||
+      env.RELEASE_TAG)
+  )
+    errors.push("Verify Android signing manually on main without publishing.");
   if (
     android &&
     (env.GITHUB_REF !== "refs/heads/main" ||
@@ -38,7 +50,7 @@ export function checkRelease(env, version) {
   const groups = [
     [
       "Android APK",
-      full || android,
+      full || android || preview,
       [
         "ANDROID_KEYSTORE_BASE64",
         "ANDROID_KEY_ALIAS",
@@ -48,13 +60,20 @@ export function checkRelease(env, version) {
     ],
     [
       "Android background calls",
-      full || (android && env.REQUIRE_CALL_PUSH === "true"),
+      full || preview || (android && env.REQUIRE_CALL_PUSH === "true"),
       ["FCM_ANDROID_CONFIG"],
     ],
     [
       "iPhone signing",
       sign || upload,
       ["IOS_CERTIFICATE_BASE64", "IOS_CERTIFICATE_PASSWORD", "IOS_PROFILE_BASE64"],
+    ],
+    ["FCM sender in Actions (verify Worker if missing)", false, ["CALL_FCM_SERVICE_ACCOUNT"]],
+    ["Production iOS push environment", false, ["CALL_APNS_ENV"]],
+    [
+      "APNs sender in Actions (verify Worker if missing)",
+      false,
+      ["CALL_APNS_TEAM", "CALL_APNS_KEY_ID", "CALL_APNS_KEY"],
     ],
     ["TestFlight submission", upload, ["ASC_KEY_ID", "ASC_ISSUER_ID", "ASC_PRIVATE_KEY"]],
   ];

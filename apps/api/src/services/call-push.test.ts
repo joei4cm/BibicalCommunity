@@ -360,3 +360,78 @@ test("an expired Apple bearer is refreshed on the same VoIP channel, never after
   await sendCallPush(env, target, "room", expiry, false, false, controller.signal);
   assert.equal(requests.length, 3);
 });
+
+test("receipt records distinguish VoIP acceptance, fallback, rejection and ambiguous failure", async (t) => {
+  const pair = await generateKeyPair("ES256", { extractable: true });
+  const token = "a".repeat(64);
+  const payload = JSON.stringify({
+    kind: "ios",
+    app: "shell",
+    token,
+    callKeyHash: "c".repeat(64),
+    voipToken: "d".repeat(64),
+  });
+  const { DatabaseSync } = await import("node:sqlite");
+  const { readFileSync } = await import("node:fs");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE sessions (id TEXT PRIMARY KEY,user_id TEXT,expires_at INTEGER);
+    CREATE TABLE users (id TEXT,privacy_json TEXT,tombstoned INTEGER);
+    CREATE TABLE conversations (id TEXT,kind TEXT);
+    CREATE TABLE conversation_members (user_id TEXT,conversation_id TEXT,archived INTEGER);
+    CREATE TABLE rate_limits (key TEXT PRIMARY KEY,window_start INTEGER,count INTEGER);
+    INSERT INTO users VALUES ('alice','{}',0);
+    INSERT INTO sessions VALUES ('s1','alice',3000000000000);
+    INSERT INTO conversations VALUES ('room','dm');
+    INSERT INTO conversation_members VALUES ('alice','room',0),('bob','room',0);
+  `);
+  const migrate = (name: string) =>
+    db.exec(readFileSync(new URL("../../migrations/" + name + ".sql", import.meta.url), "utf8"));
+  migrate("0016_call_push");
+  db.prepare("INSERT INTO call_push VALUES ('s1','device',?)").run(payload);
+  migrate("0020_call_delivery");
+  const latest = () => db.prepare("SELECT last_result FROM call_push").get()?.last_result;
+  const env = {
+    CALL_APNS_KEY: await exportPKCS8(pair.privateKey),
+    CALL_APNS_TEAM: "team",
+    CALL_APNS_KEY_ID: "id",
+    DB: {
+      prepare(sql: string) {
+        const stmt = db.prepare(sql);
+        return {
+          bind(...args: (number | string)[]) {
+            return {
+              first: () => stmt.get(...args),
+              all: () => ({ results: stmt.all(...args) }),
+              run: () => stmt.run(...args),
+            };
+          },
+        };
+      },
+    },
+  } as unknown as Env;
+  const expires = Date.now() + 28000;
+  let status = 200;
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (status === 0) throw Error("disconnected");
+    return new Response(null, { status: status === 410 && url.endsWith(token) ? 200 : status });
+  });
+  let offset = 0;
+  for (const [code, result] of [
+    [200, "accepted"],
+    [410, "alert"],
+    [403, "rejected"],
+    [503, "unknown"],
+    [0, "unknown"],
+  ] as const) {
+    status = code;
+    await notifyCall(env, "room", "bob", expires + offset++);
+    assert.equal(latest(), result);
+  }
+  status = 200;
+  await notifyCall(env, "room", "bob", expires);
+  assert.equal(latest(), "unknown", "a late response must not overwrite a newer invitation");
+  db.exec("DELETE FROM sessions");
+  assert.equal(latest(), undefined);
+});

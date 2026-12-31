@@ -51,13 +51,8 @@ if [[ ${GITHUB_EVENT_NAME:-} == pull_request && ${NATIVE_BUILD_NUMBER:-1} -gt 1 
   grep -F "versionCode='1'" <<< "$baseline"
 fi
 sign_apk "$src" "$dest"
-if [[ ${REQUIRE_CALL_PUSH:-false} == true ]]; then
-  "$tools/aapt" dump resources "$dest" > "$tmp/resources"
-  if ! grep -q 'string/google_app_id' "$tmp/resources"; then
-    echo "::error::Firebase resources are missing from the signed APK"
-    exit 1
-  fi
-fi
+push=$(bash scripts/verify-android-push.sh "$tools/aapt" "$dest")
+echo "Signed APK call push enabled: $push"
 unzip -tq "$dest" assets/public/index.html assets/public/corpus/cuvs-v1.pack
 metadata=$("$tools/aapt" dump badging "$dest")
 grep -F "package: name='app.logoshome.shell'" <<< "$metadata"
