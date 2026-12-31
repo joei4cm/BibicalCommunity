@@ -162,7 +162,7 @@ async function request<T>(path: string, init: ApiInit): Promise<T> {
   const body = await readJsonBody(res);
   if (!res.ok) {
     const err = (body as { error?: string } | null)?.error;
-    noteAuthFailure(res.status, err, attachAuth);
+    if (token === getToken() && base === getApiBase()) noteAuthFailure(res.status, err, attachAuth);
     throw new Error(err ?? "request_failed");
   }
   return body as T;
@@ -184,7 +184,7 @@ export async function apiOptional<T>(path: string, init: ApiInit = {}): Promise<
   const body = await readJsonBody(res);
   if (!res.ok) {
     const err = (body as { error?: string } | null)?.error;
-    noteAuthFailure(res.status, err, attachAuth);
+    if (token === getToken() && base === getApiBase()) noteAuthFailure(res.status, err, attachAuth);
     throw new Error(err ?? "request_failed");
   }
   return body as T;

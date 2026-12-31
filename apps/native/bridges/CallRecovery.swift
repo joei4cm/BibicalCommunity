@@ -52,7 +52,10 @@ struct IncomingRings {
     }
     private var latest = [String: Ring]()
 
-    mutating func identifier(room: String, deadline: Int64, now: Int64) -> UUID {
+    mutating func identifier(room: String, deadline: Int64, now: Int64, activeRegistry: Bool = true) -> UUID {
+        // CallKit still requires a report for a retired registry. Use a fresh
+        // UUID without modifying the active account's ring or its claim.
+        guard activeRegistry else { return UUID() }
         latest = latest.filter { $0.value.deadline > now }
         guard !room.isEmpty, deadline > now, deadline <= now + 60_000 else { return UUID() }
         if let ring = latest[room], ring.deadline >= deadline {

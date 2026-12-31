@@ -23,6 +23,8 @@ struct CallRecoveryTest {
         var rings = IncomingRings()
         let first = rings.identifier(room: "dm", deadline: 30000, now: 0)
         precondition(first == rings.identifier(room: "dm", deadline: 30000, now: 500))
+        let retired = rings.identifier(room: "dm", deadline: 31000, now: 600, activeRegistry: false)
+        precondition(retired != first && !rings.claim(room: "dm", id: retired))
         precondition(rings.claim(room: "dm", id: first))
         precondition(!rings.claim(room: "dm", id: first))
         let second = rings.identifier(room: "dm", deadline: 41000, now: 11000)

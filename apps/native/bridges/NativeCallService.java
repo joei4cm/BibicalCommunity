@@ -35,6 +35,7 @@ public final class NativeCallService extends Service {
     }
 
     static synchronized String configure(Context c, String base) throws Exception {
+        if (disabled(c)) return null;
         android.net.Uri uri = android.net.Uri.parse(base);
         if (!"https".equals(uri.getScheme())
                 || uri.getHost() == null
@@ -62,12 +63,21 @@ public final class NativeCallService extends Service {
                         .digest(secret.getBytes(StandardCharsets.UTF_8)));
     }
 
+    static boolean disabled(Context c) {
+        return c.getSharedPreferences("call-consent", MODE_PRIVATE).getBoolean("disabled", false);
+    }
+
+    static synchronized void optIn(Context c) {
+        c.getSharedPreferences("call-consent", MODE_PRIVATE).edit().remove("disabled").apply();
+    }
+
     static boolean configured(Context c) {
-        return file(c).isFile();
+        return !disabled(c) && file(c).isFile();
     }
 
     // Only correlate the most recent push. No room id or caller is recorded.
     static synchronized void progress(Context c, long deadline, int stage) {
+        if (disabled(c)) return;
         SharedPreferences prefs = c.getSharedPreferences("call-progress", MODE_PRIVATE);
         long previous = prefs.getLong("expires", 0);
         if (deadline < previous || (stage > 1 && deadline != previous)
@@ -76,6 +86,11 @@ public final class NativeCallService extends Service {
     }
 
     static synchronized void disable(Context c) {
+        c.getSharedPreferences("call-consent", MODE_PRIVATE).edit().putBoolean("disabled", true).apply();
+        SharedPreferences notices = c.getSharedPreferences("call-notices", MODE_PRIVATE);
+        NotificationManager manager = c.getSystemService(NotificationManager.class);
+        for (String room : notices.getAll().keySet()) manager.cancel("lh-call-" + room, 1);
+        notices.edit().clear().apply();
         c.getSharedPreferences("call-progress", MODE_PRIVATE).edit().clear().apply();
         file(c).delete();
         main.post(
@@ -85,6 +100,7 @@ public final class NativeCallService extends Service {
     }
 
     static boolean canOpen(Context c, String room, long expires) {
+        if (disabled(c)) return false;
         if (live != null && live.matches(room, expires) && !live.finished) return true;
         return expires > System.currentTimeMillis()
                 && configured(c)

@@ -26,7 +26,7 @@ export function callReadiness(
   if (wrongProject(kind, device, server)) return "callWrongProject";
   if (server.notifyCalls === false) return "callSaveFirst";
   if (device.blocked || permission === "denied") return "notifyDenied";
-  if (!server.registered || permission !== "granted") return "callSetupNeeded";
+  if (device.callsDisabled || !server.registered || permission !== "granted") return "callSetupNeeded";
   if (device.microphone === false) return "callMicNeeded";
   if (device.lockScreenDisabled) return "lockScreenDisabled";
   if (kind === "android" && device.quietChannel) return "quietCallChannel";
@@ -48,6 +48,7 @@ export function wrongProject(kind: Platform, device: Device, server: PushSetup) 
 export function deliveryCheck(device: Device, server: PushSetup, now = Date.now()) {
   const d = server.delivery;
   if (
+    device.callsDisabled ||
     !server.registered ||
     server.notifyCalls === false ||
     !d ||

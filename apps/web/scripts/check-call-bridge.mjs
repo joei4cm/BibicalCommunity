@@ -70,6 +70,12 @@ export async function installBridge(page, platform) {
       async nativePromise(_, method, options) {
         if (method === "installed") return { code: 12, version: "1.0.0", signer: "a".repeat(64) };
         if (method === "callSettings") state.target = options.target;
+        if (method === "disableCalls") {
+          state.callsDisabled = true;
+          state.disables = (state.disables ?? 0) + 1;
+          return {};
+        }
+        if (method === "prepareCalls" && options.prompt) state.callsDisabled = false;
         if (method === "prepareCalls" && state.noMic) return {};
         if (method === "prepareCalls")
           return {
@@ -79,6 +85,7 @@ export async function installBridge(page, platform) {
         if (method === "available")
           return {
             push: !state.buildMissing,
+            callsDisabled: !!state.callsDisabled,
             callStage: state.callStage,
             callExpires: state.callExpires,
             microphone: !state.noMic,

@@ -14,7 +14,7 @@ import {
 } from "@logoshome/shared";
 import { applyTheme } from "@logoshome/ui";
 import { api, getApiBase, getToken, setToken } from "../lib/api";
-import { clearAuthSession } from "../lib/auth-session";
+import { deviceCallsStopped, clearAuthSession } from "../lib/auth-session";
 import { wipeLocalClientState } from "../lib/local-wipe";
 import {
   loadProductSignalPrefer,
@@ -492,13 +492,15 @@ export function MePage() {
     return mapped[id] ?? key;
   };
 
-  function signOut() {
+  async function signOut() {
     const token = getToken();
     // Best-effort server logout; always clear local session so re-login works.
     if (token) {
-      void api("/v1/auth/logout", { method: "POST", body: "{}" }).catch(() => undefined);
+      void api("/v1/auth/logout", { method: "POST", body: "{}", keepalive: true }).catch(() => undefined);
     }
     clearAuthSession();
+    // Do not unload the Capacitor bridge before it has revoked lock-screen access.
+    await deviceCallsStopped().catch(() => undefined);
     clearSelfNickname();
     setProfile(null);
     setDevices([]);

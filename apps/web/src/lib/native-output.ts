@@ -20,6 +20,7 @@ export type NativeAudio = {
   disableCalls?(): Promise<void>;
   available(): Promise<{
     push: boolean;
+    callsDisabled?: boolean;
     firebaseProject?: string;
     callExpires?: number;
     callStage?: number;
