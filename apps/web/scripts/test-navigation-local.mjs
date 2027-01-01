@@ -226,7 +226,24 @@ try {
       await id("call-refresh").click();
       await card.locator('li[data-done="false"]').nth(3).waitFor();
       await card.getByRole("status").filter({ hasText: /Provider accepted|推送服务已受理/ }).waitFor();
-      console.log("System call settings, token refresh and matching native receipt passed", platform);
+      // Simulate a disconnected Worker. Local revocation must not wait for
+      // DELETE and a server registration alone cannot restore lock-screen access.
+      await p.route("**/v1/calls/push", route =>
+        route.request().method() === "DELETE" ? route.abort("internetdisconnected") : route.fallback());
+      assert.equal(await p.evaluate(async () => {
+        const calls = await import("/src/lib/call-alerts.ts");
+        const failed = await calls.disableCallAlerts().then(() => false, () => true);
+        return failed && window.shell.disables === 1 && await calls.checkCallSetup() === "callSetupNeeded";
+      }), true);
+      await id("call-refresh").click();
+      await card.waitFor({state: "detached"});
+      await p.evaluate(async () => {
+        const {clearAuthSession, deviceCallsStopped} = await import("/src/lib/auth-session.ts");
+        clearAuthSession();
+        await deviceCallsStopped();
+      });
+      assert.equal(await p.evaluate(() => window.shell.disables), 2);
+      console.log("System call readiness, receipt, offline opt-out and logout passed", platform);
     }
     assert.deepEqual(errors, []);
     await p.close();

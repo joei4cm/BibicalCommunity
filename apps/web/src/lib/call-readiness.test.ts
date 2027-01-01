@@ -92,3 +92,16 @@ it("detects a signed APK built against another Firebase project", () => {
     "callSystemRegistered",
   );
 });
+
+it("local opt-out overrides a stale server registration and old call receipt", () => {
+  const revoked = { ...device, callsDisabled: true, callStage: 4, callExpires: 28001 };
+  assert.equal(callReadiness("ios", revoked, server, "granted"), "callSetupNeeded");
+  assert.equal(
+    deliveryCheck(
+      revoked,
+      { ...server, delivery: { at: 1, expires: 28001, result: "accepted" } },
+      50,
+    ),
+    null,
+  );
+});

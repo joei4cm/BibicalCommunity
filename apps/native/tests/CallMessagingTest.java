@@ -42,6 +42,25 @@ public class CallMessagingTest {
         assertTrue(state.getAll().isEmpty());
     }
 
+    @Test public void offlineOptOutRemovesOnlyCallsAndPreventsAutomaticReactivation() throws Exception {
+        String base = "https://example.invalid";
+        String key = NativeCallService.configure(service, base);
+        long deadline = System.currentTimeMillis() + 24000;
+        deliver("incoming-call", deadline);
+        Notification old = manager.getActiveNotifications()[0].getNotification();
+        manager.notify("unrelated", 8, old);
+        NativeCallService.disable(service);
+        assertFalse(NativeCallService.canOpen(service, "room", deadline));
+        assertNull(NativeCallService.configure(service, base));
+        deliver("incoming-call", deadline + 1000);
+        assertEquals(1, manager.getActiveNotifications().length);
+        assertEquals("unrelated", manager.getActiveNotifications()[0].getTag());
+        NativeCallService.optIn(service);
+        assertNotEquals(key, NativeCallService.configure(service, base));
+        deliver("incoming-call", deadline + 2000);
+        assertEquals(2, manager.getActiveNotifications().length);
+    }
+
     private void deliver(String kind, long expires) {
         service.onMessageReceived(
                 new RemoteMessage.Builder("test")

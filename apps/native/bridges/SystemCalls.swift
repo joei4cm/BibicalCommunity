@@ -51,7 +51,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     }
 
     func start() {
-        guard registry == nil, defaults.string(forKey: endpointKey) != nil else { return }
+        guard !defaults.bool(forKey: "callsDisabled"), registry == nil, defaults.string(forKey: endpointKey) != nil else { return }
         let push = PKPushRegistry(queue: .main)
         registry = push
         push.delegate = self
@@ -61,6 +61,8 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     func configure(_ base: String, prompt: Bool, completion: @escaping ([String: Any]) -> Void) {
         guard let url = URL(string: base), url.scheme == "https", url.host != nil,
               url.user == nil, url.password == nil else { completion([:]); return }
+        if prompt { defaults.removeObject(forKey: "callsDisabled") }
+        guard !defaults.bool(forKey: "callsDisabled") else { completion([:]); return }
         let audio = AVAudioSession.sharedInstance()
         if prompt && audio.recordPermission == .undetermined {
             audio.requestRecordPermission { _ in
@@ -79,6 +81,9 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     }
 
     func disable() {
+        defaults.set(true, forKey: "callsDisabled")
+        tokenChanged = nil
+        rings = IncomingRings()
         registry?.desiredPushTypes = []
         registry = nil
         token = nil
@@ -86,6 +91,16 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         defaults.removeObject(forKey: endpointKey)
         SecItemDelete(keyQuery as CFDictionary)
         finish(.remoteEnded)
+        // The shell registers remote notifications solely for call alerts.
+        // Revoke the ordinary APNs fallback too if the Worker is unreachable.
+        UIApplication.shared.unregisterForRemoteNotifications()
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { notes in
+            let ids = notes.filter {
+                $0.request.content.userInfo["kind"] as? String == "incoming-call"
+            }.map { $0.request.identifier }
+            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+        }
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didUpdate credentials: PKPushCredentials, for type: PKPushType) {
@@ -104,7 +119,8 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         let data = payload.dictionaryPayload
         let room = data["conversationId"] as? String ?? ""
         let expiry = Int64(data["expires"] as? String ?? "") ?? 0
-        let id = rings.identifier(room: room, deadline: expiry, now: Int64(Date().timeIntervalSince1970 * 1000))
+        let id = rings.identifier(room: room, deadline: expiry,
+            now: Int64(Date().timeIntervalSince1970 * 1000), activeRegistry: registry === self.registry)
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: "加利利")
         update.localizedCallerName = data["video"] as? Bool == true ? "加利利 · 视频来电（语音接听）" : "加利利"
@@ -123,7 +139,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
                     CallProgress.save(expiry, 1)
                 }
                 guard error == nil, self.current?.id != id else { return }
-                guard self.rings.claim(room: room, id: id), self.current == nil,
+                guard registry === self.registry, self.rings.claim(room: room, id: id), self.current == nil,
                       data["kind"] as? String == "incoming-call",
                       room.range(of: "^[a-zA-Z0-9_-]{1,100}$", options: .regularExpression) != nil,
                       let base = self.defaults.string(forKey: self.endpointKey),

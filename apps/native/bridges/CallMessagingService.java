@@ -5,6 +5,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
@@ -47,55 +48,70 @@ public final class CallMessagingService extends MessagingService {
             super.onMessageReceived(message);
             return;
         }
+        if (receive(this, data, message.getMessageId())) super.onMessageReceived(message);
+    }
+
+    // Serialize notification delivery with local revocation, even without a WebView.
+    // true means the active, unlocked WebView should handle the ring.
+    static boolean receive(Context context, Map<String, String> data, String messageId) {
+        synchronized (NativeCallService.class) {
+            if (NativeCallService.disabled(context)) return false;
+            return deliver(context, data, messageId);
+        }
+    }
+
+    private static boolean deliver(Context context, Map<String, String> data, String messageId) {
+        String kind = data.get("kind");
         long now = System.currentTimeMillis();
         CallNotice call = CallNotice.parse(data, now);
-        if (call == null) return;
-        SharedPreferences recent = getSharedPreferences("call-notices", MODE_PRIVATE);
-        if (!call.supersedes(Math.abs(recent.getLong(call.room, 0)))) return;
+        if (call == null) return false;
+        SharedPreferences recent = context.getSharedPreferences("call-notices", MODE_PRIVATE);
+        if (!call.supersedes(Math.abs(recent.getLong(call.room, 0)))) return false;
         SharedPreferences.Editor editor = recent.edit();
         for (Map.Entry<String, ?> item : recent.getAll().entrySet()) {
             if (Math.abs((Long) item.getValue()) <= now) editor.remove(item.getKey());
         }
         editor.putLong(call.room, call.ended ? -call.expires : call.expires).apply();
-        NotificationManager manager = getSystemService(NotificationManager.class);
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
         String tag = "lh-call-" + call.room;
         if (call.ended) {
             manager.cancel(tag, 1);
             NativeCallService.dismiss(call.room, call.expires);
-            return;
+            return false;
         }
-        NativeCallService.progress(this, call.expires, 1);
+        NativeCallService.progress(context, call.expires, 1);
         if (resumed
-                && getSystemService(PowerManager.class).isInteractive()
-                && !getSystemService(KeyguardManager.class).isKeyguardLocked()) {
-            super.onMessageReceived(message);
-            return;
+                && context.getSystemService(PowerManager.class).isInteractive()
+                && !context.getSystemService(KeyguardManager.class).isKeyguardLocked()) {
+            return true;
         }
-        if (!manager.areNotificationsEnabled()) return;
+        if (!manager.areNotificationsEnabled()) return false;
         ensureChannel(manager);
+        NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
+        if (channel == null || channel.getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
         // BridgeActivity passes these extras through onNewIntent even on cold start.
         Intent open =
-                new Intent(this, MainActivity.class)
+                new Intent(context, MainActivity.class)
                         .setAction(tag)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        .putExtra("google.message_id", message.getMessageId())
+                        .putExtra("google.message_id", messageId)
                         .putExtra("kind", kind)
                         .putExtra("conversationId", call.room)
                         .putExtra("expires", Long.toString(call.expires));
         PendingIntent tap =
                 PendingIntent.getActivity(
-                        this,
+                        context,
                         0,
                         open,
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        boolean system = "1".equals(data.get("systemCall")) && NativeCallService.configured(this);
+        boolean system = "1".equals(data.get("systemCall")) && NativeCallService.configured(context);
         boolean video = "true".equals(data.get("video"));
         PendingIntent show =
                 system
-                        ? IncomingCallActivity.open(this, call.room, call.expires, video, "show")
+                        ? IncomingCallActivity.open(context, call.room, call.expires, video, "show")
                         : tap;
         Notification.Builder builder =
-                new Notification.Builder(this, CHANNEL)
+                new Notification.Builder(context, CHANNEL)
                         .setCategory(Notification.CATEGORY_CALL)
                         .setSmallIcon(android.R.drawable.sym_call_incoming)
                         .setContentTitle("加利利")
@@ -106,12 +122,15 @@ public final class CallMessagingService extends MessagingService {
                         .setContentIntent(show);
         if (system) {
             PendingIntent answer =
-                    IncomingCallActivity.open(this, call.room, call.expires, video, "answer");
+                    IncomingCallActivity.open(context, call.room, call.expires, video, "answer");
             PendingIntent decline =
-                    IncomingCallActivity.open(this, call.room, call.expires, video, "decline");
-            if (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent())
-                builder.setFullScreenIntent(show, true);
-            if (Build.VERSION.SDK_INT >= 31) {
+                    IncomingCallActivity.open(context, call.room, call.expires, video, "decline");
+            // Some system builds reject CallStyle outside a foreground service
+            // without a full-screen intent. Keep both actions on the heads-up
+            // notification when Android 14+ disallows a full-screen takeover.
+            boolean fullScreen = Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent();
+            if (fullScreen) builder.setFullScreenIntent(show, true);
+            if (Build.VERSION.SDK_INT >= 31 && fullScreen) {
                 android.app.Person person =
                         new android.app.Person.Builder().setName("加利利").build();
                 builder.setStyle(Notification.CallStyle.forIncomingCall(person, decline, answer));
@@ -121,7 +140,7 @@ public final class CallMessagingService extends MessagingService {
             }
         }
         manager.notify(tag, 1, builder.build());
-        if (system && manager.getNotificationChannel(CHANNEL).getImportance() != NotificationManager.IMPORTANCE_NONE)
-            NativeCallService.progress(this, call.expires, 2);
+        if (system) NativeCallService.progress(context, call.expires, 2);
+        return false;
     }
 }

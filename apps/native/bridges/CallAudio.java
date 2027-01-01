@@ -69,6 +69,7 @@ public class CallAudio extends Plugin {
     }
 
     @PluginMethod public void prepareCalls(PluginCall call) {
+        if (call.getBoolean("prompt", false)) NativeCallService.optIn(getContext());
         if (Build.VERSION.SDK_INT >= 26 && call.getBoolean("prompt", false))
             CallMessagingService.ensureChannel(getContext().getSystemService(android.app.NotificationManager.class));
         // A locked device may require unlocking to grant a first-time permission.
@@ -124,6 +125,7 @@ public class CallAudio extends Plugin {
         if (Build.VERSION.SDK_INT >= 34)
             result.put("fullScreen", getContext().getSystemService(android.app.NotificationManager.class).canUseFullScreenIntent());
         result.put("microphone", hasMicrophone());
+        result.put("callsDisabled", NativeCallService.disabled(getContext()));
         result.put("nativeCalls", Build.VERSION.SDK_INT >= 26);
         if (Build.VERSION.SDK_INT >= 26) {
             android.app.NotificationChannel channel = getContext().getSystemService(

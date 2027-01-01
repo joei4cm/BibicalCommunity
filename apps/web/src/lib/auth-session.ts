@@ -2,6 +2,7 @@
 // mounting the chat screen. Cancel outstanding system transfers there too.
 if (typeof window !== "undefined") {
   window.addEventListener("lh:forget-drafts", () => {
+    void stopDeviceCalls().catch(() => {});
     if ("Capacitor" in window)
       void import("./background-outbox").then(({ cancelUpload }) => cancelUpload()).catch(() => {});
   });
@@ -37,4 +38,24 @@ export function emitAuthLost(error = "unauthorized"): void {
   } catch {
     /* ignore */
   }
+}
+
+// Sign-out, account changes and local wipe must also close the OS call
+// registration. Leave push registration on other devices untouched.
+let stopping: Promise<void> | undefined;
+export function stopDeviceCalls(): Promise<void> {
+  if (typeof window === "undefined" || !("Capacitor" in window)) return Promise.resolve();
+  if (!stopping) {
+    stopping = import("./call-output")
+      .then(({ callAudio }) => callAudio())
+      .then(({ plugin }) => plugin.disableCalls?.())
+      .finally(() => {
+        stopping = undefined;
+      });
+  }
+  return stopping;
+}
+
+export function deviceCallsStopped() {
+  return stopping ?? Promise.resolve();
 }

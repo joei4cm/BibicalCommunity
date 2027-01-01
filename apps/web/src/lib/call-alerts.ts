@@ -1,3 +1,4 @@
+import { stopDeviceCalls, deviceCallsStopped } from "./auth-session";
 import { callReadiness, deliveryCheck, wrongProject, type PushSetup } from "./call-readiness";
 import { callAlertHandler } from "@logoshome/shared";
 import { api, getToken, getApiBase } from "./api";
@@ -101,7 +102,10 @@ export async function enableAlerts(calls: boolean) {
   const { PushNotifications: push } = await import("@capacitor/push-notifications");
   if ((await push.requestPermissions()).receive !== "granted") return "denied";
   // Create the native ringtone channel first. Keep the plugin for older shells.
+  await deviceCallsStopped();
+  if (getToken() !== session || !loadNotifyPrefs().notifyCalls) return "unavailable";
   const system = await prepareCalls(true);
+  if (getToken() !== session || !loadNotifyPrefs().notifyCalls) return "unavailable";
   if (kind === "android" && info.nativeCalls)
     await push.createChannel({
       id: "incoming-calls",
@@ -126,6 +130,7 @@ export async function enableAlerts(calls: boolean) {
       method: "POST",
       body: registration(kind, value, info, system),
     });
+    if (getToken() !== session || !loadNotifyPrefs().notifyCalls) return "unavailable";
     // A PushKit token can arrive between the system prompt and the first POST.
     if (kind === "ios" && !system.voipToken && (await prepareCalls(false)).voipToken)
       await push.register();
@@ -139,12 +144,16 @@ export async function enableAlerts(calls: boolean) {
 }
 
 export async function disableCallAlerts() {
-  await api(path, { method: "DELETE" });
   if (nativePlatform()) {
-    const { plugin } = await (await import("./call-output")).callAudio();
-    await plugin.disableCalls?.();
+    const results = await Promise.allSettled([
+      stopDeviceCalls(),
+      api(path, { method: "DELETE", keepalive: true }),
+    ]);
+    if (results.some((result) => result.status === "rejected")) throw new Error("pushUnavailable");
+    return;
   }
-  if (!nativePlatform() && "serviceWorker" in navigator) {
+  await api(path, { method: "DELETE" });
+  if ("serviceWorker" in navigator) {
     const reg = await navigator.serviceWorker.getRegistration();
     await (await reg?.pushManager?.getSubscription())?.unsubscribe();
   }
@@ -187,6 +196,7 @@ export function onCallAlert(wake: (id: string) => void) {
                 config.notifyCalls !== false &&
                 config[kind] &&
                 device.push &&
+                !device.callsDisabled &&
                 !wrongProject(kind, device, config) &&
                 (await p.checkPermissions()).receive === "granted" &&
                 active &&
@@ -217,6 +227,7 @@ export function onCallAlert(wake: (id: string) => void) {
                     !active ||
                     !info.push ||
                     info.blocked ||
+                    info.callsDisabled ||
                     getToken() !== session ||
                     !loadNotifyPrefs().notifyCalls
                   )
@@ -246,8 +257,19 @@ export function onCallAlert(wake: (id: string) => void) {
             };
             const rotated = await events
               .addListener("voipChanged", () => {
-                if (active && getToken() && loadNotifyPrefs().notifyCalls)
-                  void p.register().catch(() => {});
+                const session = getToken();
+                if (!active || !session || !loadNotifyPrefs().notifyCalls) return;
+                void capabilities()
+                  .then((device) => {
+                    if (
+                      active &&
+                      !device.callsDisabled &&
+                      getToken() === session &&
+                      loadNotifyPrefs().notifyCalls
+                    )
+                      return p.register();
+                  })
+                  .catch(retry);
               })
               .catch(() => null);
             if (rotated) subscriptions.push(rotated);
