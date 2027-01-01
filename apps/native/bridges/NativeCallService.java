@@ -306,6 +306,11 @@ public final class NativeCallService extends Service {
         main.postDelayed(dial, retryDelay(attempts++));
     }
 
+    private static double energy(org.webrtc.RTCStats stream) {
+        Object value = stream.getMembers().get("totalAudioEnergy");
+        return value instanceof Number ? ((Number) value).doubleValue() : -1;
+    }
+
     private void audioReport(java.util.Collection<org.webrtc.RTCStats> streams) {
         if (!connected || finished || muted || interrupted || reconnecting || audio == null) {
             flow.reset();
@@ -313,24 +318,34 @@ public final class NativeCallService extends Service {
         }
         String tx = null, rx = null;
         long sent = -1, received = -1;
+        String source = null;
+        double captured = -1, decoded = -1;
         for (var stream : streams) {
             var data = stream.getMembers();
             if (!"audio".equals(data.get("kind"))) continue;
             if ("outbound-rtp".equals(stream.getType()) && data.get("packetsSent") instanceof Number) {
                 if (tx != null) { flow.reset(); return; }
                 tx = stream.getId();
+                if (data.get("mediaSourceId") instanceof String) source = (String) data.get("mediaSourceId");
                 sent = ((Number) data.get("packetsSent")).longValue();
             }
             if ("inbound-rtp".equals(stream.getType()) && data.get("packetsReceived") instanceof Number) {
                 if (rx != null) { flow.reset(); return; }
                 rx = stream.getId();
+                decoded = energy(stream);
                 received = ((Number) data.get("packetsReceived")).longValue();
             }
         }
         // Some vehicle kits finish switching input after the route callback.
         bluetooth.verify(audio);
         int port = CallBluetooth.confirmedPort(audio);
-        int stage = flow.sample(tx, sent, rx, received, port);
+        if (port >= 0 && source != null) {
+            for (var stream : streams) {
+                if ("media-source".equals(stream.getType()) && source.equals(stream.getId()))
+                    captured = energy(stream);
+            }
+        }
+        int stage = flow.sample(tx, sent, rx, received, port, source, captured, decoded);
         if (stage > 0) progress(this, expires, stage);
     }
 

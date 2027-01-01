@@ -100,8 +100,16 @@ if [[ -f "$fixture" ]]; then
   adb shell am force-stop app.logoshome.shell
   adb shell appops set app.logoshome.shell USE_FULL_SCREEN_INTENT deny
   adb shell pm grant app.logoshome.shell android.permission.RECORD_AUDIO
+  # Only this disposable emulator has a test PIN. Verify the device really
+  # remains locked throughout answer, controls and hangup.
+  pin=$((100000 + RANDOM))
+  adb shell locksettings set-pin "$pin" >/dev/null
+  adb shell settings put secure lock_screen_lock_after_timeout 0
   adb shell input keyevent KEYCODE_SLEEP
   check_storage calls calls-verified
+  adb shell locksettings clear --old "$pin" >/dev/null
+  echo "::notice::Android 15 PIN keyguard remained locked through native answer and hangup"
+  echo "::notice::Android 15 foreground WebView entered system picture-in-picture via the call plugin"
   adb shell appops set app.logoshome.shell USE_FULL_SCREEN_INTENT default
   echo "::notice::Android 15 screen-off notification, answer, native mute/unmute, hangup, cancellation and opt-out passed"
   echo "::notice::Android 15 offline upgrade preserved reading place, encrypted chat and journal drafts, draft key, and notification grant."

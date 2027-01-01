@@ -35,6 +35,33 @@ public class CallAudio extends Plugin {
         } catch (Exception e) { call.reject("Cancellation unavailable"); }
     }
 
+    @PluginMethod public void pictureInPicture(PluginCall call) {
+        var activity = getActivity();
+        if (activity == null || Build.VERSION.SDK_INT < 26 ||
+                !activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            call.reject("PiP unavailable");
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                if (Boolean.TRUE.equals(call.getBoolean("close"))) {
+                    if (activity.isInPictureInPictureMode()) activity.moveTaskToBack(true);
+                } else {
+                    if (!activity.hasWindowFocus() || previousMode == null)
+                        throw new IllegalStateException();
+                    var ratio = Boolean.TRUE.equals(call.getBoolean("portrait"))
+                        ? new android.util.Rational(3, 4) : new android.util.Rational(4, 3);
+                    var params = new android.app.PictureInPictureParams.Builder()
+                        .setAspectRatio(ratio).build();
+                    if (!activity.enterPictureInPictureMode(params)) throw new IllegalStateException();
+                }
+                call.resolve();
+            } catch (RuntimeException denied) {
+                call.reject("PiP unavailable");
+            }
+        });
+    }
+
     private VoiceRecognition recognition;
 
     @PluginMethod public void transcribe(PluginCall call) {
@@ -54,7 +81,7 @@ public class CallAudio extends Plugin {
     }
 
     private final CallBluetooth bluetooth = new CallBluetooth();
-    private Integer previousMode;
+    private volatile Integer previousMode;
     private boolean previousSpeaker;
     private Runnable stopListening;
     private AudioDeviceCallback deviceListener;

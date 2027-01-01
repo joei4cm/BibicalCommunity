@@ -3,6 +3,7 @@ package app.logoshome.upgrade;
 import android.app.Activity;
 import android.app.ActivityOptions;
 import android.app.Instrumentation;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.Context;
@@ -85,6 +86,7 @@ final class CallNotificationCheck {
             SystemClock.sleep(50);
         if (progress.getLong("expires", 0) != deadline || progress.getInt("stage", 0) != 3)
             throw new AssertionError("No matching foreground microphone service after answer");
+        assertLocked(c);
         // No signaling server is reachable offline. Exercise controls while
         // the service waits for the caller before its bounded retry expires.
         String[] outcome = {"Native controls did not respond"};
@@ -104,6 +106,12 @@ final class CallNotificationCheck {
         if (outcome[0] != null) throw new AssertionError(outcome[0]);
     }
 
+    static void assertLocked(Context context) {
+        var lock = context.getSystemService(KeyguardManager.class);
+        if (!lock.isDeviceSecure() || !lock.isDeviceLocked() || !lock.isKeyguardLocked())
+            throw new AssertionError("Expected a secure locked device");
+    }
+
     static void run(Instrumentation test) throws Exception {
         Context c = test.getTargetContext();
         NotificationManager manager = c.getSystemService(NotificationManager.class);
@@ -113,6 +121,9 @@ final class CallNotificationCheck {
         for (int i = 0; i < 40 && power.isInteractive(); i++) SystemClock.sleep(100);
         if (power.isInteractive()) throw new AssertionError("Screen is still interactive");
 
+        for (int i = 0; i < 50 && !c.getSystemService(KeyguardManager.class).isDeviceLocked(); i++)
+            SystemClock.sleep(100);
+        assertLocked(c);
         Method receive = method(c, "CallMessagingService", "receive", Context.class, Map.class, String.class);
         Method disable = method(c, "NativeCallService", "disable", Context.class);
         Method setup = method(c, "NativeCallService", "configure", Context.class, String.class);
@@ -141,5 +152,6 @@ final class CallNotificationCheck {
         send(receive, c, "incoming-call", expires + 2000);
         SystemClock.sleep(500);
         if (find(manager) != null) throw new AssertionError("Ring after local opt-out");
+        assertLocked(c);
     }
 }

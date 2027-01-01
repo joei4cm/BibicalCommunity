@@ -11,6 +11,7 @@ export type NativeAudio = {
     name: "routeChanged",
     cb: (event: Status) => void,
   ): Promise<{ remove(): Promise<void> }>;
+  pictureInPicture(options: { portrait?: boolean; close?: boolean }): Promise<void>;
   reset(): Promise<void>;
   prepareCalls?(options: {
     base: string;

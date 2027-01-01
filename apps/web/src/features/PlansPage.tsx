@@ -680,8 +680,10 @@ export function PlansPage() {
       )}
       {tab === "mine" && (
         <div className="plans-tab-panel" data-testid="plans-panel-mine" role="tabpanel">
-          {online && loggedIn && !subscriptions && !loadError && <p role="status">{r("loading")}</p>}
           {(!activeSub || dailyFocus) && daily}
+          {online && loggedIn && !subscriptions && !loadError && (
+            <p data-testid="plans-loading" role="status">{r("loading")}</p>
+          )}
           {activeSubs.length > 0 && activeSub ? (
             <div className="panel plans-today" data-testid="plans-devotion-today">
               <div className="plans-today-head">

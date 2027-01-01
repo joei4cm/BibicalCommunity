@@ -1,3 +1,6 @@
+import type { ButtonHTMLAttributes } from "react";
+import { useCallPicture } from "../hooks/useCallPicture";
+import { useCallTile } from "../hooks/useCallTile";
 import type { Output } from "../lib/native-output";
 import { watchPeerQuality, type CallQuality } from "@logoshome/shared";
 import { useCallPreview } from "../hooks/useCallPreview";
@@ -8,6 +11,28 @@ import { formatCallDuration } from "../lib/call-duration";
 import { Icon, IconPhoneAccept, IconPhoneHangup, IconVideo, IconVideoOff } from "./icons";
 
 export type CallPhase = "idle" | "outgoing" | "incoming" | "connecting" | "connected";
+
+// A native click may be suppressed immediately after dragging video on touch
+// screens. Activate on a clean release and ignore its compatibility click.
+function callButton(action: () => void): ButtonHTMLAttributes<HTMLButtonElement> {
+  return {
+    onPointerDown(e) {
+      e.currentTarget.dataset.touch = String(e.pointerType === "touch");
+    },
+    onPointerUp(e) {
+      if (
+        e.pointerType === "touch" &&
+        e.isPrimary &&
+        !e.currentTarget.disabled &&
+        e.currentTarget.contains(document.elementFromPoint(e.clientX, e.clientY))
+      )
+        action();
+    },
+    onClick(e) {
+      if (!e.detail || e.currentTarget.dataset.touch !== "true") action();
+    },
+  };
+}
 
 export function CallOverlay({
   open,
@@ -140,10 +165,18 @@ export function CallOverlay({
   const dialog = useRef<HTMLDialogElement>(null);
   const [hasVideo, setHasVideo] = useState(false);
   const [minimized, setMinimized] = useState(false);
-  const sizeTouch = useRef(false);
   const preview = useCallPreview();
   const canMinimize = phase === "connecting" || phase === "connected";
   const compact = minimized && canMinimize && !needsAudioUnlock;
+  const picture = useCallPicture(remoteRef, open, setMinimized);
+  const floating = compact && hasVideo && !picture.external;
+  const toggleSize = () => {
+    if (compact) picture.restore();
+    else {
+      setPicker(false);
+      setMinimized(true);
+    }
+  };
   useLayoutEffect(() => {
     if (!open) {
       setMinimized(false);
@@ -158,6 +191,8 @@ export function CallOverlay({
     }
     return () => el.close();
   }, [open, compact]);
+  // Measure only after the dialog has reopened in non-modal mode.
+  const tile = useCallTile(remoteRef, floating, picture.restore);
   // Track identity survives a replacement MediaStream on renegotiation.
   // Keep camera changes from restarting remote audio on mobile browsers.
   const audioTrack = remoteStream?.getAudioTracks()[0];
@@ -232,6 +267,7 @@ export function CallOverlay({
       ref={dialog}
       className={"call-overlay" + (compact ? " call-compact" : "")}
       data-testid="call-overlay"
+      data-floating={floating}
       aria-label={peerLabel}
       onCancel={(e) => {
         e.preventDefault();
@@ -240,34 +276,43 @@ export function CallOverlay({
     >
       <div className="call-overlay-bg" aria-hidden />
       <div className={"call-overlay-body" + (hasVideo ? " has-video" : "")}>
+        {!compact && hasVideo && phase === "connected" && !needsAudioUnlock && (
+          <button
+            type="button"
+            className="call-size call-pip"
+            data-testid="call-pip"
+            aria-label={t("chat.callPip")}
+            title={t("chat.callPip")}
+            onClick={picture.enter}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="24"
+              height="24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              aria-hidden
+            >
+              <rect x="2" y="4" width="20" height="16" rx="3" />
+              <rect x="11" y="11" width="8" height="6" rx="1" stroke="none" fill="currentColor" />
+            </svg>
+          </button>
+        )}
         {canMinimize && (
           <button
             type="button"
             className="call-size"
             data-testid="call-size"
             aria-label={t(compact ? "chat.returnCall" : "chat.collapseCall")}
-            onPointerDown={(e) => {
-              sizeTouch.current = e.pointerType === "touch";
-            }}
-            onPointerUp={(e) => {
-              // Chromium can suppress the first click after a fast preview drag.
-              if (
-                e.pointerType === "touch" &&
-                e.isPrimary &&
-                e.currentTarget.contains(document.elementFromPoint(e.clientX, e.clientY))
-              )
-                setMinimized(!compact);
-            }}
-            onClick={(e) => {
-              if (!sizeTouch.current || !e.detail) setMinimized(!compact);
-            }}
+            {...callButton(toggleSize)}
           >
             <Icon name={compact ? "up" : "down"} />
             {compact && (
               <span>
                 <strong>{peerLabel}</strong>
                 <small>
-                  {micMuted ? t("chat.mutedMic") : kind} ·{" "}
+                  {micMuted ? t("chat.mutedMic") : picture.external ? t("chat.callPip") : kind} ·{" "}
                   {note || (connectedAt ? formatCallDuration(elapsedSec) : status)}
                 </small>
               </span>
@@ -275,7 +320,23 @@ export function CallOverlay({
           </button>
         )}
         <audio ref={remoteAudioRef} className="call-remote-audio" autoPlay playsInline />
-        <video ref={remoteRef} className="call-remote" autoPlay playsInline muted />
+        {compact && picture.fallback && (
+          <div className="call-pip-hint" role="status">
+            {t("chat.callPipFallback")}
+          </div>
+        )}
+        <video
+          ref={remoteRef}
+          className="call-remote"
+          autoPlay
+          playsInline
+          muted
+          {...tile}
+          data-testid="call-remote"
+          role={floating ? "button" : undefined}
+          tabIndex={floating ? 0 : -1}
+          aria-label={floating ? t("chat.returnCall") : undefined}
+        />
         <video
           ref={localRef}
           {...preview.handlers}
@@ -376,7 +437,7 @@ export function CallOverlay({
             <button
               type="button"
               className={"call-btn" + (micMuted ? " active" : "")}
-              onClick={onToggleMic}
+              {...callButton(onToggleMic)}
               aria-pressed={micMuted}
               aria-label={t(micMuted ? "chat.callUnmute" : "chat.callMute")}
               data-testid="call-mute"

@@ -185,3 +185,87 @@ test("Worker push check distinguishes partial provider bindings without logging 
   assert.match(apple, /FCM sender bindings incomplete/);
   assert.match(check("opaque"), /Unable to confirm/);
 });
+
+test("push provisioning validates both platforms before writes and passes secrets only on stdin", async () => {
+  const { provision } = await import("../../scripts/provision-call-push.mjs");
+  const { readFileSync } = await import("node:fs");
+  const fixture = readFileSync(
+    new URL("../../../native/tests/firebase-fixture.json", import.meta.url),
+    "utf8",
+  );
+  const files: Record<string, string> = {
+    "google-services.json": fixture
+      .replace("demo-offline-calls", "calls-prod")
+      .replace("fixture-only-no-connection", "example-key"),
+    "service-account.json": JSON.stringify({
+      project_id: "calls-prod",
+      client_email: "test@example.invalid",
+      private_key: generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+      }).privateKey.export({ type: "pkcs8", format: "pem" }),
+    }),
+    "team-id.txt": "ABCD123456\n",
+    "key-id.txt": "IOSK123456",
+    "AuthKey.p8": String(
+      generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({
+        type: "pkcs8",
+        format: "pem",
+      }),
+    ),
+  };
+  const read = (name: string) => files[name];
+  const steps: string[] = [];
+  const gh = (args: string[], input?: string) => {
+    steps.push(args.join(" "));
+    assert.equal(!!input, args[0] === "secret" && args[1] === "set");
+  };
+  const verify = async () => {
+    steps.push("FCM validation");
+  };
+  await provision("both", read, false, gh, verify);
+  await assert.rejects(
+    provision(
+      "both",
+      (name: string) => (name === "AuthKey.p8" ? "" : read(name)),
+      true,
+      gh,
+      verify,
+    ),
+  );
+  await assert.rejects(
+    provision(
+      "android",
+      (name: string) =>
+        name === "google-services.json"
+          ? fixture.replace("demo-offline-calls", "calls-prod")
+          : read(name),
+      true,
+      gh,
+      verify,
+    ),
+    /Test Firebase/,
+  );
+  assert.deepEqual(steps, []);
+  await assert.rejects(
+    provision("both", read, true, gh, async () => {
+      throw Error("provider");
+    }),
+  );
+  assert.equal(
+    steps.some((s) => s.includes(" set ")),
+    false,
+  );
+  steps.length = 0;
+  await provision("both", read, true, gh, verify);
+  assert.deepEqual(steps, [
+    "secret list --json name",
+    "variable list --json name",
+    "FCM validation",
+    "secret set FCM_ANDROID_CONFIG",
+    "secret set CALL_FCM_SERVICE_ACCOUNT",
+    "secret set CALL_APNS_TEAM",
+    "secret set CALL_APNS_KEY_ID",
+    "secret set CALL_APNS_KEY",
+    "variable set CALL_APNS_ENV --body production",
+  ]);
+});

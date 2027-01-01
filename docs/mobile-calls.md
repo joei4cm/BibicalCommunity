@@ -136,3 +136,23 @@ pnpm --filter @logoshome/web exec tsx scripts/score-mandarin.ts /path/to/referen
 - 蓝牙或车载提示还要求两次采样的免提输出端口一致，且系统报告匹配的麦克风。Android 12 以下无法唯一确认输出，不显示这项确认。数据传输无法证明远端听清了声音，仍需双方分别复述确认。
 
 检查仅保留本机最近一次来电达到的最高阶段和邀请到期时间，不记录音频、流标识、设备名称或地址。新邀请会重置记录，退出或关闭来电时清除。阶段反映通话期间曾经达到的状态，不能据此判定整通电话一直正常。
+
+### 通过受信任的工作站配置生产推送
+
+在仓库外的私有目录准备需要的平台文件。Android 使用 `google-services.json`（包含 app.logoshome.shell）和同项目的 `service-account.json`。iOS 使用 `AuthKey.p8`、仅含十位 Team ID 的 `team-id.txt` 和仅含十位 Key ID 的 `key-id.txt`。不要把这些文件提交到 Git、上传到 PR 或粘贴到聊天中。
+
+在仓库根目录执行本地检查。可把 `both` 换成 `android` 或 `ios`。
+
+```sh
+pnpm --filter @logoshome/api exec node --import tsx scripts/provision-call-push.mjs both /private/calls --check
+```
+
+默认仅检查格式、包名、项目一致性和密钥类型。明确要覆盖 joei4cm/BibicalCommunity 对应平台的 Actions 配置时，使用有该仓库 Secrets 和 Variables 管理权限的 GitHub CLI，在上述命令中将 `--check` 改为 `--apply`。选择 Android 时会先请求 Google OAuth 和 FCM validate_only，不向用户发送通知。密钥通过标准输入传给 gh。iOS 同时设置 CALL_APNS_ENV 为 production。GitHub 分项写入，若中途失败，请先核对失败项并重试完整的平台配置，再部署。该工具不更改分发签名、设备令牌和 TestFlight 状态。
+
+在 main 重新运行 Deploy Cloudflare 和 Package。核对 Worker 的 FCM、APNs 两项绑定状态及设备端签名。绑定存在不代表有投递权限。用已签名安装包验证锁屏接听、取消、重连，并在停车后进行车机双向复述。若最近一次来电检查显示“声音信号”，说明在匹配的免提路由上，同一采样区间内发送与接收包数、麦克风采集能量和远端音频能量均增长。缺少能量字段时仍显示已确认的路由和收发结果。环境噪声也可能产生信号，不能据此认定语音清晰。
+
+### 多任务视频通话
+
+- 通话左上角收起到应用内。顶部可静音、关摄像头或挂断，拖动远端视频会吸附到四角，点击视频回到通话。横竖屏切换和键盘弹出会重新计算边界。
+- 右上角请求系统画中画。Android 使用前台 Activity，锁屏接听页不声明画中画。浏览器和 iOS 使用系统支持的视频画中画接口。系统不支持或拒绝时回到应用内小窗。手动锁屏时画中画不保证持续采集视频。
+- 在隔离的本地 Wrangler、D1、Vite 和 TURN 上运行 `PICTURE_ONLY=1 TEST_ENERGY=1 node apps/web/scripts/test-mobile-media.mjs` 验证两端收流、小窗拖动、草稿、拒绝授权及媒体轨道复用。Android 15 PR 验收在一次性模拟器中调用已安装的画中画插件，并用临时 PIN 验证接听前后仍锁定。模拟器使用注入的来电事件，不替代实机推送和车载听感验收。

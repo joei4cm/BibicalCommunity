@@ -68,11 +68,18 @@ public class MainActivity extends BridgeActivity {
     @Override public void onResume() {
         super.onResume();
         CallMessagingService.resumed = true;
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !isInPictureInPictureMode() && getBridge() != null)
+            getBridge().triggerWindowJSEvent("callpipclosed");
     }
 
     @Override public void onPause() {
         CallMessagingService.resumed = false;
         super.onPause();
+    }
+
+    @Override public void onPictureInPictureModeChanged(boolean active, android.content.res.Configuration config) {
+        super.onPictureInPictureModeChanged(active, config);
+        if (!active && getBridge() != null) getBridge().triggerWindowJSEvent("callpipclosed");
     }
 
     private void hardenWebView() {

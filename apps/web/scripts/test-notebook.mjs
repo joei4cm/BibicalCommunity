@@ -142,6 +142,8 @@ try {
 
   await p.clock.setFixedTime(new Date("2026-12-20T23:59:00Z"));
   await p.goto(url + "/app/plans");
+  await id(p, "daily-toggle").waitFor();
+  await id(p, "plans-loading").waitFor({state: "detached"});
   await tap("daily-toggle");
   await p.locator(".daily-response summary").tap();
   const daily = p.locator(".daily-response textarea");
@@ -154,6 +156,8 @@ try {
   await p.evaluate(() => window.dispatchEvent(new Event("focus")));
   assert.equal(await daily.inputValue(), midnight);
   await p.reload();
+  await id(p, "daily-toggle").waitFor();
+  await id(p, "plans-loading").waitFor({state: "detached"});
   await tap("daily-toggle");
   await p.locator(".daily-response summary").tap();
   await p.locator(".daily-response textarea:enabled").waitFor();
@@ -301,6 +305,12 @@ try {
   });
   assert.deepEqual(wiped, [0,0,1,true,null,undefined]);
   console.log("Wipe removed library, preserved guest books and blocked stale readers");
+} catch (error) {
+  if (process.env.GITHUB_ACTIONS) {
+    const line = error.stack?.match(/test-notebook\.mjs:(\d+):/)?.[1] ?? 1;
+    console.error(`::error file=apps/web/scripts/test-notebook.mjs,line=${line}::Notebook ${error.name} at line ${line}`);
+  }
+  throw error;
 } finally {
   await browser.close();
 }

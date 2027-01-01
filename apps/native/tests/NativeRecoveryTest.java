@@ -98,6 +98,11 @@ public class NativeRecoveryTest {
         assertEquals(0, flow.sample("a", 70, "b", 60, 8));
         assertEquals(6, flow.sample("a", 80, "b", 70, 8));
         assertEquals(0, flow.sample("a", 90, "b", 80, -1));
+        assertEquals(0, flow.sample("a", 100, "b", 90, 8, "mic", 0, 0));
+        assertEquals(0, flow.sample("a", 110, "b", 100, 8, "mic", 0, 1));
+        assertEquals(0, flow.sample("a", 120, "b", 110, 8, "mic", 1, 1));
+        assertEquals(0, flow.sample("a", 130, "b", 120, 8, "other", 2, 2));
+        assertEquals(7, flow.sample("a", 140, "b", 130, 8, "other", 3, 3));
     }
 
     @Test public void cancelledRingCannotReopenWhileUiDismissalIsQueued() throws Exception {

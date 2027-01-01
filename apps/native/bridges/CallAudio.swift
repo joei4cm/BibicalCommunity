@@ -2,6 +2,7 @@
 // AppDelegate.swift is compiled by the generated Xcode target.
 import AVFoundation
 import Speech
+import WebKit
 import UserNotifications
 
 extension AppDelegate {
@@ -75,6 +76,12 @@ final class HandsFreeMonitor {
 
 @objc(CallViewController)
 final class CallViewController: CAPBridgeViewController {
+    override func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
+        let config = super.webViewConfiguration(for: instanceConfiguration)
+        config.allowsPictureInPictureMediaPlayback = true
+        return config
+    }
+
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(CallAudio())
         NotificationCenter.default.addObserver(self, selector: #selector(clearExpiredAlerts(_:)),

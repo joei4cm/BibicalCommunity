@@ -423,8 +423,13 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
         }
         let session = AVAudioSession.sharedInstance()
         let port = HandsFree.microphone(session) == true ? session.currentRoute.outputs.first?.uid : nil
+        let source = tx.value.values["mediaSourceId"] as? String
+        let capture = source.flatMap { streams[$0] }
+        let captured = (capture?.values["totalAudioEnergy"] as? NSNumber)?.doubleValue
+        let decoded = (rx.value.values["totalAudioEnergy"] as? NSNumber)?.doubleValue
         if let stage = flow.sample(tx: tx.key, sent: sent.int64Value,
-                                   rx: rx.key, received: received.int64Value, port: port) {
+                                   rx: rx.key, received: received.int64Value, port: port,
+                                   source: source, captured: captured ?? -1, decoded: decoded ?? -1) {
             CallProgress.save(Int64((expiry * 1000).rounded()), stage)
         }
     }

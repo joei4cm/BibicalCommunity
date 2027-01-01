@@ -2,6 +2,12 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 // Capacitor platform folders are generated from scratch in release builds.
 export function androidPermissions(xml) {
+  // Only the foreground WebRTC shell can enter PiP, never the lock screen.
+  xml = xml.replace(/<activity\b[^>]*android:name="\.MainActivity"[^>]*>/, (tag) =>
+    tag.includes("android:supportsPictureInPicture=")
+      ? tag
+      : tag.replace("<activity", '<activity android:supportsPictureInPicture="true"'),
+  );
   const declarations = [
     "ACCESS_NETWORK_STATE",
     "RECEIVE_BOOT_COMPLETED",

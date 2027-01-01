@@ -13,10 +13,11 @@ import java.util.concurrent.TimeUnit;
 // Test-only instrumentation, always signed with the disposable PR key.
 // It is never compiled into the application or distributed with it.
 public final class UpgradeTest extends Instrumentation {
-    private boolean seed, calls;
+    private boolean seed, calls, verify;
     private Activity activity;
 
     @Override public void onCreate(Bundle args) {
+        verify = "verify".equals(args.getString("phase"));
         calls = "calls".equals(args.getString("phase"));
         seed = "seed".equals(args.getString("phase"));
         start();
@@ -44,6 +45,20 @@ public final class UpgradeTest extends Instrumentation {
         return result.poll(5, TimeUnit.SECONDS);
     }
 
+    // Invoke the installed Capacitor plugin on the upgraded, offline APK.
+    // No camera or microphone capture is required for a window transition.
+    private void checkPicture() throws Exception {
+        evaluate("window.probePip='starting';" +
+            "Capacitor.nativePromise('CallAudio','route',{speaker:true,automatic:true})" +
+            ".then(()=>Capacitor.nativePromise('CallAudio','pictureInPicture',{portrait:true}))" +
+            ".then(()=>window.probePip='entered',()=>window.probePip='denied');true");
+        for (int i = 0; i < 50; i++) {
+            Thread.sleep(200);
+            if (activity.isInPictureInPictureMode()) return;
+        }
+        throw new AssertionError("No system PiP: " + evaluate("window.probePip"));
+    }
+
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
@@ -68,6 +83,7 @@ public final class UpgradeTest extends Instrumentation {
                 if ("\"ready\"".equals(state)) {
                     evaluate("window.upgradeResult='running';window.seedUpgrade=" + seed + ";" + script);
                 } else if ("\"pass\"".equals(state)) {
+                    if (verify) checkPicture();
                     if (seed) {
                         // finish() kills the instrumented process. Give WebView's
                         // deferred DOM storage writes time to commit while alive.
