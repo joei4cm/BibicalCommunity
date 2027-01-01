@@ -19,6 +19,7 @@ export function androidPermissions(xml) {
     "USE_FULL_SCREEN_INTENT",
     "FOREGROUND_SERVICE",
     "FOREGROUND_SERVICE_MICROPHONE",
+    "FOREGROUND_SERVICE_SPECIAL_USE",
     "WAKE_LOCK",
   ]
     .filter((key) => !xml.includes(`android:name="android.permission.${key}"`))

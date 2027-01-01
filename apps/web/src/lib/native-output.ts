@@ -8,7 +8,7 @@ export type NativeAudio = {
   route(options: { speaker: boolean; automatic: boolean; target?: Output }): Promise<Status>;
   current(): Promise<Status>;
   addListener(
-    name: "routeChanged",
+    name: "routeChanged" | "openChats",
     cb: (event: Status) => void,
   ): Promise<{ remove(): Promise<void> }>;
   pictureInPicture(options: { portrait?: boolean; close?: boolean }): Promise<void>;
@@ -19,9 +19,18 @@ export type NativeAudio = {
   }): Promise<{ callKeyHash?: string; voipToken?: string; voipPending?: boolean }>;
   renewCallToken?(options: { expired: string }): Promise<void>;
   callSettings?(options: { target: "app" | "fullScreen" | "channel" }): Promise<void>;
-  disableCalls?(): Promise<void>;
+  disableCalls?(options?: { keepMessages: boolean }): Promise<void>;
+  prepareDirect?(options: { base: string }): Promise<{ destination: string }>;
+  startDirect?(options: { destination: string; messages: boolean; calls: boolean }): Promise<void>;
+  stopDirect?(): Promise<void>;
+  directMessagesOff?(): Promise<void>;
   available(): Promise<{
     push: boolean;
+    directState?: "online" | "waiting" | "offline" | "off";
+    directMessages?: boolean;
+    directCalls?: boolean;
+    notifications?: boolean;
+    restricted?: boolean;
     callsDisabled?: boolean;
     firebaseProject?: string;
     callExpires?: number;

@@ -5,6 +5,15 @@ set -euo pipefail
 aapt=${1:?aapt}
 apk=${2:?signed APK}
 resources=$("$aapt" dump resources "$apk")
+manifest=$("$aapt" dump xmltree "$apk" AndroidManifest.xml)
+for entry in .DirectService .IncomingCallActivity .NativeCallService \
+    android.permission.FOREGROUND_SERVICE_SPECIAL_USE android.permission.USE_FULL_SCREEN_INTENT \
+    android.permission.RECORD_AUDIO android.permission.FOREGROUND_SERVICE_MICROPHONE; do
+  if ! grep -qF "$entry" <<<"$manifest"; then
+    echo "::error::Missing call component or permission $entry in signed APK" >&2
+    exit 1
+  fi
+done
 if ! grep -qF 'string/google_app_id' <<<"$resources"; then
   if [[ ${REQUIRE_CALL_PUSH:-false} == true ]]; then
     echo "::error::Firebase configuration missing from signed APK" >&2
@@ -19,10 +28,7 @@ for key in gcm_defaultSenderId google_api_key project_id; do
     exit 1
   fi
 done
-manifest=$("$aapt" dump xmltree "$apk" AndroidManifest.xml)
-for entry in .CallMessagingService .IncomingCallActivity .NativeCallService \
-    com.google.firebase.MESSAGING_EVENT android.permission.USE_FULL_SCREEN_INTENT \
-    android.permission.RECORD_AUDIO android.permission.FOREGROUND_SERVICE_MICROPHONE; do
+for entry in .CallMessagingService com.google.firebase.MESSAGING_EVENT; do
   if ! grep -qF "$entry" <<<"$manifest"; then
     echo "::error::Missing call component or permission $entry in signed APK" >&2
     exit 1

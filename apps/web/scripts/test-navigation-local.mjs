@@ -184,6 +184,27 @@ try {
         window.dispatchEvent(new Event("focus"));
       });
       await status.filter({ hasText: /build has no push|安装包未启用/ }).waitFor();
+      if (platform === "android") {
+        const network = (state) => p.evaluate((value) => {
+          window.shell.directState = value;
+          window.dispatchEvent(new Event("focus"));
+        }, state);
+        await network("off");
+        await id("direct-start").click();
+        await id("direct-alerts").locator('[data-state="online"]').waitFor();
+        assert.equal(await status.count(), 0);
+        await network("offline");
+        await id("direct-alerts").locator('[data-state="offline"]').waitFor();
+        await network("online");
+        await id("direct-alerts").locator('[data-state="online"]').waitFor();
+        if (process.env.MEDIA_SHOTS)
+          await id("direct-alerts").screenshot({ path: process.env.MEDIA_SHOTS + "/direct-ui.png" });
+        await id("direct-stop").click();
+        await id("direct-alerts").locator('[data-state="off"]').waitFor();
+        await network(null);
+        await status.waitFor();
+        console.log("Android direct setup, offline/online status, stop and provider fallback passed");
+      }
       await p.evaluate(() => {
         window.shell.buildMissing = false;
         window.shell.noMic = true;

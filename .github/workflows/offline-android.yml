@@ -168,7 +168,7 @@ jobs:
             echo "Android 6.0 及以上。安装包内置经文和研经资料。可在「我 → 系统」手动检查更新。"
             echo
             echo "官方 Android v0.1.29 支持直接覆盖升级，无需卸载。临时签名版无法覆盖，请先备份并确认可恢复。"
-            if [[ "$HAS_PUSH" != true ]]; then echo "本版未启用 Firebase 后台来电提醒。"; fi
+            if [[ "$HAS_PUSH" != true ]]; then echo "本版支持在通知设置中手动开启后台直连，需保留常驻通知。系统强行停止后需重开应用。"; fi
             echo
             echo "已通过 Android 15 模拟器从 v0.1.29 覆盖升级和启动验证。签名证书 SHA-256 为 \`$SIGNER\`。"
             echo

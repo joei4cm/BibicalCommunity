@@ -48,6 +48,19 @@ public final class UpgradeTest extends Instrumentation {
     // Invoke the installed Capacitor plugin on the upgraded, offline APK.
     // No camera or microphone capture is required for a window transition.
     private void checkPicture() throws Exception {
+        evaluate("window.directProbe='starting';" +
+            "Capacitor.nativePromise('CallAudio','prepareDirect',{base:'https://example.invalid'})" +
+            ".then(({destination})=>Capacitor.nativePromise('CallAudio','startDirect',{destination,messages:true,calls:true}))" +
+            ".then(()=>window.directProbe='ready',()=>window.directProbe='failed');true");
+        var manager = getTargetContext().getSystemService(android.app.NotificationManager.class);
+        boolean visible = false;
+        for (int i = 0; i < 60 && !visible; i++) {
+            Thread.sleep(200);
+            for (var n : manager.getActiveNotifications())
+                if (n.getId() == 71 && (n.getNotification().flags & android.app.Notification.FLAG_FOREGROUND_SERVICE) != 0)
+                    visible = true;
+        }
+        if (!visible) throw new AssertionError("Foreground listener missing " + evaluate("window.directProbe"));
         evaluate("window.probePip='starting';" +
             "Capacitor.nativePromise('CallAudio','route',{speaker:true,automatic:true})" +
             ".then(()=>Capacitor.nativePromise('CallAudio','pictureInPicture',{portrait:true}))" +

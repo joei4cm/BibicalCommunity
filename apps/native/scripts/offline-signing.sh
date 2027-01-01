@@ -10,13 +10,13 @@ digest() { openssl dgst -sha256 -binary "$1" | od -An -v -tx1 | tr -d ' \n'; }
 
 case "${1:-}" in
   prepare)
-    # The runner has the Firebase client configuration, never the offline key.
+    # Require native alerts for both direct-only and optional Firebase builds.
     out=${2:?Specify an empty staging directory}
     mkdir -p "$out"
     apk="$out/$name-unsigned.apk"
     "$tools/zipalign" -P 16 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$apk"
     : "${NATIVE_BUILD_NUMBER:?}"
-    GITHUB_OUTPUT= REQUIRE_CALL_PUSH=true bash scripts/inspect-apk.sh "$apk"
+    GITHUB_OUTPUT= bash scripts/inspect-apk.sh "$apk"
     hash=$(digest "$apk")
     echo "::notice::Offline signing input $name, build $NATIVE_BUILD_NUMBER, SHA-256 $hash"
     if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
@@ -27,7 +27,7 @@ case "${1:-}" in
   sign)
     [[ $# == 6 ]] || fail "Usage: sign unsigned.apk SHA256 build-number keystore alias"
     [[ "$3" =~ ^[a-f0-9]{64}$ && "$4" =~ ^[1-9][0-9]*$ ]] || fail "Invalid SHA-256 or build number"
-    export NATIVE_BUILD_NUMBER="$4" REQUIRE_CALL_PUSH=true
+    export NATIVE_BUILD_NUMBER="$4"
     dest="release/$name.apk"
     mkdir -p release
     [[ ! -e "$dest" && ! -L "$dest" ]] || fail "Move the existing signed output first"

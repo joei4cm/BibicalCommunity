@@ -43,12 +43,15 @@ export function emitAuthLost(error = "unauthorized"): void {
 // Sign-out, account changes and local wipe must also close the OS call
 // registration. Leave push registration on other devices untouched.
 let stopping: Promise<void> | undefined;
-export function stopDeviceCalls(): Promise<void> {
+export function stopDeviceCalls(keepMessages = false): Promise<void> {
   if (typeof window === "undefined" || !("Capacitor" in window)) return Promise.resolve();
+  if (stopping && !keepMessages) {
+    return stopping.catch(() => {}).then(() => stopDeviceCalls());
+  }
   if (!stopping) {
     stopping = import("./call-output")
       .then(({ callAudio }) => callAudio())
-      .then(({ plugin }) => plugin.disableCalls?.())
+      .then(({ plugin }) => plugin.disableCalls?.({keepMessages}))
       .finally(() => {
         stopping = undefined;
       });

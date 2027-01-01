@@ -2,7 +2,7 @@ import { DraftBackup } from "../components/DraftBackup";
 import { InstallLinks } from "../components/InstallLinks";
 import { SectionHeader } from "../components/SectionHeader";
 import { disableCallAlerts, nativePlatform } from "../lib/call-alerts";
-import { CallAlertSetup } from "./CallAlertSetup";
+import { AlertSettings, disableDirectMessages } from "./AlertSettings";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -756,6 +756,8 @@ export function MePage() {
                   const notifyMessages = e.target.checked;
                   setPrivacy((p) => ({ ...p, notifyMessages }));
                   saveNotifyPrefs({ notifyMessages });
+                  if (!notifyMessages && platform === "android")
+                    void disableDirectMessages(privacy.notifyCalls).catch(() => setMsg(t("me.pushUnavailable")));
                 }}
               />
               {t("me.notifyMessages")}
@@ -768,12 +770,13 @@ export function MePage() {
                   const notifyCalls = e.target.checked;
                   setPrivacy((p) => ({ ...p, notifyCalls }));
                   saveNotifyPrefs({ notifyCalls });
-                  if (!notifyCalls) void disableCallAlerts().catch(()=>setMsg(t("me.pushUnavailable")));
+                  if (!notifyCalls) void disableCallAlerts(privacy.notifyMessages).catch(()=>setMsg(t("me.pushUnavailable")));
                 }}
               />
               {t("me.notifyCalls")}
             </label>
-            <CallAlertSetup calls={privacy.notifyCalls} savedCalls={profile?.privacy?.notifyCalls} />
+            <AlertSettings calls={privacy.notifyCalls} messages={privacy.notifyMessages}
+              savedCalls={profile?.privacy?.notifyCalls} savedMessages={profile?.privacy?.notifyMessages} />
             <label className="check-row">
               <input
                 type="checkbox"

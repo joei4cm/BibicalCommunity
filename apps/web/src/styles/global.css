@@ -6029,3 +6029,27 @@ body:has(.sheet-backdrop) .dadao-fab {
   padding: 18vh 1rem;
   color: var(--lh-ink-muted);
 }
+
+.direct-alerts header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin-bottom: .5rem;
+}
+.direct-alerts [data-state] {
+  font-size: .8rem;
+  padding: .16rem .55rem;
+  border-radius: 1rem;
+  background: var(--lh-border);
+}
+.direct-alerts [data-state="online"] {
+  background: #d7f3e6;
+  color: #105342;
+}
+.direct-alerts summary {
+  cursor: pointer;
+  font-size: .88rem;
+  margin-block: .7rem .25rem;
+}

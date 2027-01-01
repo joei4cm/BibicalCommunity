@@ -36,6 +36,12 @@ test("one non-exported FCM handler replaces the Capacitor default", () => {
   assert.match(result, /CallMessagingService" android:exported="false"/);
   assert.match(result, /pushnotifications.MessagingService" tools:node="remove"/);
   assert.equal(result.match(/MESSAGING_EVENT/g).length, 1);
+  const direct = callService(result, false);
+  assert.doesNotMatch(direct, /firebase|pushnotifications|CallMessagingService/);
+  assert.match(direct, /DirectService" android:exported="false"/);
+  assert.match(direct, /PROPERTY_SPECIAL_USE_FGS_SUBTYPE/);
+  assert.equal(callService(direct, false), direct);
+  assert.equal(callService(direct, true).match(/MESSAGING_EVENT/g).length, 1);
 });
 
 test("APNs builds can switch environments and opt out without losing other capabilities", () => {

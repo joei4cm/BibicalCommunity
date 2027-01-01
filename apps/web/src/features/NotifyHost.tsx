@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import { nativePlatform } from "../lib/call-alerts";
 import { getToken } from "../lib/api";
 import { showAppNotification } from "../lib/notify";
 import { useCommsBadges } from "../hooks/useCommsBadges";
@@ -12,6 +13,17 @@ import { useCommsBadges } from "../hooks/useCommsBadges";
 export function NotifyHost() {
   const { t } = useTranslation();
   const location = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (nativePlatform() !== "android") return;
+    const listener = import("../lib/call-output")
+      .then(({ callAudio }) => callAudio())
+      .then(({ plugin }) => plugin.addListener("openChats", () => {
+        if (getToken()) navigate("/app/chat");
+      }))
+      .catch(() => undefined);
+    return () => { void listener.then((sub) => sub?.remove()).catch(() => {}); };
+  }, [navigate]);
   const { badges } = useCommsBadges();
   const lastUnreadRef = useRef<number | null>(null);
   const onChatRef = useRef(false);

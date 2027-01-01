@@ -1,14 +1,56 @@
+import type { Env } from "../env";
+import { snapshot } from "../services/direct";
 import { randomToken } from "../services/crypto";
 
 // One hibernating room per conversation. Only the Worker can publish, after a
 // successful insert. Never relay client frames, identities, receipts or bodies.
 export class ChatUpdatesDO implements DurableObject {
   private tickets = new Map<string, { expiry: number; membership: string | null }>();
-  constructor(private state: DurableObjectState) {}
+  constructor(
+    private state: DurableObjectState,
+    private env?: Env,
+  ) {}
 
   async fetch(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname;
     const now = Date.now();
+    if (
+      path === "/direct" &&
+      this.env &&
+      req.headers.get("Upgrade")?.toLowerCase() === "websocket"
+    ) {
+      const key = req.headers.get("X-Direct");
+      if (!key) return new Response(null, { status: 403 });
+      for (const old of this.state.getWebSockets()) old.close(4001, "replaced");
+      const { 0: client, 1: server } = new WebSocketPair();
+      this.state.acceptWebSocket(server);
+      // Attach before the snapshot. A new message cannot be lost in between.
+      this.state.waitUntil(
+        snapshot(this.env, key)
+          .then((events) => {
+            if (!events) return server.close(4003, "revoked");
+            for (const item of events) server.send(JSON.stringify(item));
+            server.send(JSON.stringify({ kind: "ready" }));
+          })
+          .catch(() => server.close(1011, "retry")),
+      );
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    if (path === "/direct-event" || path === "/direct-close") {
+      const body = path === "/direct-event" ? await req.text() : "";
+      for (const ws of this.state.getWebSockets()) {
+        try {
+          if (body) ws.send(body);
+          else {
+            ws.send(JSON.stringify({ kind: "revoked" }));
+            ws.close(4003, "revoked");
+          }
+        } catch {
+          /* a reconnect reads a fresh snapshot */
+        }
+      }
+      return new Response(null, { status: 204 });
+    }
     const membership = req.headers.get("X-Membership");
     if (path === "/ticket") {
       // Single-use, short-lived, deliberately not persisted. If the room

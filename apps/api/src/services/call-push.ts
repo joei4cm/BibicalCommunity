@@ -1,3 +1,4 @@
+import { directCall } from "./direct";
 import { buildPushPayload } from "@block65/webcrypto-web-push";
 import { importPKCS8, SignJWT } from "jose";
 import { requestGoogleBearer } from "./fcm-auth";
@@ -341,8 +342,13 @@ export async function notifyCall(
   },
 ) {
   const config = pushConfig(env);
-  if (!config.web && !config.android && !config.ios) return;
+  const providers = !!(config.web || config.android || config.ios);
+  if (!providers && !(env.CHAT_UPDATES && lifecycle)) return;
   if (!(await enforceRateLimit(env.DB, "call:push:" + from, 6, 60000)).ok) return;
+  if (env.CHAT_UPDATES && lifecycle) {
+    lifecycle.waitUntil(directCall(env,conversationId,from,expires,lifecycle).catch(()=>console.warn("Direct call delivery unavailable")));
+  }
+  if (!providers) return;
   const targets = await env.DB.prepare(
     `
     SELECT p.session_id,p.payload,p.destination,u.privacy_json FROM call_push p
