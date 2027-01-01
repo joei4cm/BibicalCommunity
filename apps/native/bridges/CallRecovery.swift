@@ -125,16 +125,26 @@ struct MicRecovery {
 // Local evidence only. Do not persist stream IDs, port UIDs or counters.
 struct CallAudioFlow {
     private var previous: (tx: String, sent: Int64, rx: String, received: Int64, port: String?)?
+    private var signal: (source: String?, captured: Double, decoded: Double)?
     private var reported = 4
 
     mutating func reset() { previous = nil }
 
-    mutating func sample(tx: String, sent: Int64, rx: String, received: Int64, port: String?) -> Int? {
+    mutating func sample(tx: String, sent: Int64, rx: String, received: Int64, port: String?,
+                         source: String? = nil, captured: Double = -1, decoded: Double = -1) -> Int? {
         guard sent >= 0, received >= 0 else { reset(); return nil }
-        defer { previous = (tx, sent, rx, received, port) }
+        defer {
+            previous = (tx, sent, rx, received, port)
+            signal = (source, captured, decoded)
+        }
         guard let old = previous, old.tx == tx, old.rx == rx,
               sent > old.sent, received > old.received else { return nil }
-        let stage = port != nil && old.port == port ? 6 : 5
+        var stage = port != nil && old.port == port ? 6 : 5
+        if stage == 6, let last = signal, let source = source, last.source == source,
+           last.captured >= 0, last.decoded >= 0, captured.isFinite, decoded.isFinite,
+           captured > last.captured, decoded > last.decoded {
+            stage = 7
+        }
         guard stage > reported else { return nil }
         reported = stage
         return stage

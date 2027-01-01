@@ -229,6 +229,9 @@ try {
       await p.evaluate(() => { window.shell.callStage = 6; });
       await id("call-refresh").click();
       await card.locator(".call-flow").filter({ hasText: /hands-free|蓝牙/ }).waitFor();
+      await p.evaluate(() => { window.shell.callStage = 7; });
+      await id("call-refresh").click();
+      await card.locator(".call-flow").filter({ hasText: /Sound detected|声音信号/ }).waitFor();
       assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       if (process.env.MEDIA_SHOTS)
         await card.screenshot({path: process.env.MEDIA_SHOTS + "/" + platform + "-audio-check.png"});

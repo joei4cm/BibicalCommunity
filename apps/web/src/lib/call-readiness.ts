@@ -74,6 +74,7 @@ export function deliveryCheck(device: Device, server: PushSetup, now = Date.now(
     "callMedia",
     "callDuplex",
     "callHandsFree",
+    "callSignal",
   ] as const;
   const provider = {
     accepted: "callAccepted",

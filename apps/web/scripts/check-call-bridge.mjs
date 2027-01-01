@@ -49,6 +49,7 @@ export async function installBridge(page, platform) {
           "disableCalls",
           "renewCallToken",
           "callSettings",
+          "pictureInPicture",
           "available",
           "route",
           "current",
@@ -70,6 +71,7 @@ export async function installBridge(page, platform) {
       },
       async nativePromise(_, method, options) {
         if (method === "installed") return { code: 12, version: "1.0.0", signer: "a".repeat(64) };
+        if (method === "pictureInPicture") state.pip = !options.close;
         if (method === "callSettings") state.target = options.target;
         if (method === "disableCalls") {
           state.callsDisabled = true;

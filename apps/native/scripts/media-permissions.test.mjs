@@ -23,3 +23,15 @@ it("preserves prior iOS descriptions and patches the outer plist dictionary", ()
   assert.match(xml, /Camera<\/string>/);
   assert.ok(xml.indexOf("NSMicrophoneUsageDescription") > xml.indexOf("</dict>"));
 });
+
+it("only allows PiP in the foreground shell and preserves activity settings", () => {
+  const xml = androidPermissions(
+    '<manifest><activity android:name=".IncomingCallActivity"/><activity android:configChanges="screenSize" android:name=".MainActivity" /></manifest>',
+  );
+  assert.equal(androidPermissions(xml), xml);
+  assert.match(
+    xml,
+    /<activity android:supportsPictureInPicture="true" android:configChanges="screenSize" android:name=".MainActivity"/,
+  );
+  assert.equal(xml.match(/supportsPictureInPicture/g).length, 1);
+});

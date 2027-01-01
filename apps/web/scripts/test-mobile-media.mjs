@@ -159,6 +159,11 @@ async function connect(video) {
     await b.waitForFunction(() => window.shell.removed === 1);
     await Promise.all([a, b].map((p) => verifyRoutes(p, video)));
     console.log("Capacitor mock push, delayed audio route, failure and headset passed");
+    if (video) {
+      const { checkNativePicture } = await import("./check-call-picture.mjs");
+      await Promise.all([a, b].map(checkNativePicture));
+      console.log("Android privacy cover and iOS video presentation bridge simulations passed");
+    }
   }
   if (process.env.TEST_RECONNECT) {
     const endpoints = [a, b];
@@ -284,6 +289,29 @@ async function received(video) {
           }),
       );
   }
+  if (process.env.TEST_ENERGY) {
+    for (const page of [a, b]) {
+      await page.waitForFunction(async () => {
+        const report = await window.peers.at(-1).getStats();
+        const audio = [...report.values()].filter(s => s.kind === "audio");
+        const tx = audio.find(s => s.type === "outbound-rtp");
+        const rx = audio.find(s => s.type === "inbound-rtp");
+        const src = report.get(tx.mediaSourceId);
+        if (!src || !rx) return false;
+        const values = [tx.packetsSent, rx.packetsReceived, src.totalAudioEnergy, rx.totalAudioEnergy];
+        const key = [tx.id,rx.id,src.id].join("/");
+        const old = window.energy;
+        if (!old || old.key !== key) {
+          window.energy = {key,values};
+          return false;
+        }
+        if (!values.every((v,i) => v > old.values[i])) return false;
+        window.energy = null;
+        return true;
+      }, undefined, {polling:300,timeout:9000});
+    }
+    console.log("Both peers increased audio RTP and microphone/remote energy on stable tracks");
+  }
   if (process.env.TEST_RELAY === "1") {
     for (const p of [a, b]) {
       const candidate = await p.evaluate(async () => {
@@ -322,6 +350,10 @@ try {
   }
   if (process.env.RTC_TEST_MODULE) {
     await (await import("./check-rtc-media.mjs")).checkMedia(a, b);
+  } else if (process.env.PICTURE_ONLY) {
+    await connect(true);
+    await (await import("./check-call-picture.mjs")).checkCallPicture(a, shot);
+    await hangup();
   } else if (process.env.UI_ONLY || process.env.VOICE_ONLY) {
     // Deny one request and verify the user can record again without reloading.
     await a.evaluate(() => {

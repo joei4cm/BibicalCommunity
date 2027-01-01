@@ -560,6 +560,11 @@
   height: 44px;
   z-index: 1;
 }
+.call-overlay:not(.call-compact) .call-pip {
+  left: auto;
+  right: max(1rem, env(safe-area-inset-right));
+  justify-content: center;
+}
 .call-overlay:not(.call-compact) .has-video .call-info {
   max-width: min(64%, 24rem);
 }
@@ -645,12 +650,61 @@
   width: 0;
   height: 0;
 }
-.call-compact .has-video .call-remote {
-  position: static;
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
-  order: -1;
+.call-overlay.call-compact {
+  overflow: visible;
+  box-shadow: 0 2px 12px #061f2538;
+  background: linear-gradient(110deg, #14574f, #0a4848);
+}
+.call-compact[data-floating="true"] .call-remote {
+  position: fixed;
+  inset: auto;
+  width: clamp(110px, 36vw, 202px);
+  height: clamp(92px, min(44vw, 29dvh), 245px);
+  z-index: 2;
+  border-radius: 18px;
+  border: 1px solid #ffffff70;
+  box-shadow: 0 7px 24px #071c2855, 0 1px 3px #04181844;
+  background: #081921;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.call-compact .call-remote:active {
+  cursor: grabbing;
+}
+.call-pip-hint {
+  position: fixed;
+  bottom: max(6rem, calc(env(safe-area-inset-bottom) + 5rem));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 86vw;
+  padding: .55rem .9rem;
+  font-size: .85rem;
+  border-radius: 16px;
+  color: white;
+  background: #071c28e6;
+  pointer-events: none;
+  animation: call-hint-out 3s forwards;
+  z-index: 3;
+}
+@keyframes call-hint-out {
+  0%, 84% { opacity: 1; }
+  100% { opacity: 0; visibility: hidden; }
+}
+/* Android PiP captures the whole activity. Do not show chats or self view
+   during transitions, including when the remote side ends the call. */
+html[data-call-pip] {
+  background: #05181e;
+}
+html[data-call-pip] body,
+html[data-call-pip] body * {
+  visibility: hidden !important;
+}
+html[data-call-pip] body .call-overlay .call-remote {
+  visibility: visible !important;
+  object-fit: contain;
 }
 .call-compact .call-size {
   flex: 1;
