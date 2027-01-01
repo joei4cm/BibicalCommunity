@@ -5,6 +5,7 @@
 | Artifact | 用途 |
 | --- | --- |
 | android-apk | 非调试 APK。签名、安装和冷启动均在 CI 验证 |
+| android-offline-signing | 仅配置 Firebase 后在 main 推送构建中生成。未签名 APK 供离线签发，保留三天 |
 | android-unsigned-bundle | Android 发布 AAB，需另行签名才能提交商店 |
 | ios-simulator | 可在 Xcode 模拟器使用的 .app |
 | ios-unsigned-archive | iPhone 真机架构的未签名 xcarchive。上架或分发仍需 Apple 团队、证书与描述文件 |
@@ -56,9 +57,16 @@ PR 的 Android 15 测试额外安装一个仅供验证的测试程序。它会�
 
 正式证书的公开 SHA-256 指纹保存在 `apps/native/android-release.sha256`。仓库不保存签名密钥或密码。以后发布请使用相同密钥、递增的版本号和构建号。签名任务会拒绝不同证书。
 
-当密钥由发布者离线保管时，在干净的主分支版本上构建，按上面的签名流程在本机使用 `apps/native/scripts/sign-apk.sh`。确认 `SHA256SUMS` 与包名后，把**仅含已签名 APK** 的独立临时分支推送到 `android-delivery/vX.Y.Z`，根目录文件名为 `LogosHome-X.Y.Z-android.apk`。该分支对外公开，禁止放入凭据、密钥、源码或测试包，不要合并此分支。
+1. 配置客户端 Secret `FCM_ANDROID_CONFIG` 后，在 main 的 **Package** 推送构建完成且检查全部通过后下载 `android-offline-signing`，解压出未签名 APK。从同一次运行的 Android 任务摘要单独记录提交、构建号和未签名 APK 的 SHA-256。常规 `android-apk` 已签名，不可用作输入。
+2. 在断网的 Linux 或 macOS 签名机上准备可信的同一提交、Node.js、JDK 21、OpenSSL、unzip 和 Android Build Tools 35.0.0。设置 `ANDROID_HOME`，在 `apps/native` 运行以下命令。密钥留在仓库外，按终端提示输入密码，签名后妥善保管密钥与加密备份。
 
-从 main 手动运行 **Publish offline-signed Android**，输入新标签和独立核对过的 APK SHA-256。任务仅读取指定文件，校验内容摘要、证书指纹、版本、正式构建和内置经文，在 Android 15 上从首个长期签名版本 v0.1.27 覆盖安装并启动成功后，单独的发布任务才会创建 GitHub Release 并回读校验。如要同时发布桌面包，填写同一 main 提交上因 push 触发且已成功的 Package 运行 ID（desktop_run）。默认只发布 Android。确认公开下载后移除临时分支，重新运行 Deploy Cloudflare 刷新首页索引。非 main 的手动部署只生成预览站，不修改生产数据库或 Worker。
+```bash
+bash scripts/offline-signing.sh sign "$UNSIGNED_APK" "$SHA256" "$BUILD_NUMBER" "$KEYSTORE_PATH" "$KEY_ALIAS"
+```
+
+3. 脚本核对摘要、包名、版本、构建号、16 KiB 对齐、离线资料和 Firebase 资源。证书不符会在签名前中止。核对签名后的 SHA-256，仅把 `release/LogosHome-X.Y.Z-android.apk` 放到独立临时分支 `android-delivery/vX.Y.Z` 的根目录。**分支公开可见**，不要放入凭据、源码或测试包，禁止合并。
+4. 从 main 运行 **Publish offline-signed Android**，填写新标签和签名后的 SHA-256。默认勾选 `verify_only`，只检查证书、内容、构建号递增和 Android 15 从 v0.1.29 覆盖升级与启动。准备发布时用相同参数取消勾选，任务会重新验证再发布。要同时发布桌面包，填入同一 main 提交成功的 Package 推送运行 ID（`desktop_run`）。确认公开下载后移除临时分支，重新运行 Deploy Cloudflare 刷新首页索引。
+5. PR 在所有 Android 产物上传后才用虚构的 Firebase 配置另行打包。测试在隔离目录使用一次性证书，验证签名、拒绝错误摘要、错误构建号和错误证书。此步骤不联系 Firebase。
 
 ## 提交 iPhone 真机版本
 
@@ -70,6 +78,6 @@ PR 的 Android 15 测试额外安装一个仅供验证的测试程序。它会�
 | IOS_PROFILE_BASE64 | 对应应用的 App Store .mobileprovision 的 Base64，推送环境须为 production |
 | ASC_KEY_ID、ASC_ISSUER_ID、ASC_PRIVATE_KEY | 有上传权限的 App Store Connect 团队 API 密钥 ID、签发者 ID 和完整 .p8 文本。与 APNs 服务端密钥分开 |
 
-可先在 Package 手动运行中选择 main，仅勾选 `verify_ios_signing`。这一步需要证书、密码和描述文件，实际导出并检查签名、包名、生产 APNs 权限和后台模式。不会读取上传密钥、提交 TestFlight 或保留签名 IPA。此检查不代表推送已送达真机。
+可先在 Package 手动运行中选择 main，仅勾选 `verify_ios_signing`。这一步需要证书、密码和描述文件，先核对描述文件包含有效的签名身份，若已配置 APNs 团队还会检查团队一致性。实际导出并检查签名、包名、生产 APNs 权限和后台模式。不会读取上传密钥、提交 TestFlight 或保留签名 IPA。此检查不代表推送已送达真机。
 
 先配置 [Worker 的 APNs 与 TURN](mobile-calls.md)。在 Actions → Package → Run workflow 选择 main，勾选 upload_testflight。无需勾选 create_release。该操作将构建并签名 Capacitor 客户端，检查最终应用的包名、签名权限与后台模式，再将 IPA 提交到 App Store Connect。签名材料和 IPA 不进入 GitHub Release。等待 Apple 处理完成，在 TestFlight 分配测试组并通过邀请安装。普通推送、PR 和打标签不会自动上传到 Apple。

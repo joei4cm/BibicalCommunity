@@ -1,0 +1,13 @@
+{
+  "project_info": { "project_number": "123456789000", "project_id": "demo-offline-calls" },
+  "client": [
+    {
+      "client_info": {
+        "android_client_info": { "package_name": "app.logoshome.shell" },
+        "mobilesdk_app_id": "1:123456789000:android:0123456789abcdef"
+      },
+      "api_key": [{ "current_key": "fixture-only-no-connection" }]
+    }
+  ],
+  "configuration_version": "1"
+}

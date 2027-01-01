@@ -23,13 +23,6 @@ cleanup() {
 trap cleanup EXIT
 printf '%s' "$IOS_PROFILE_BASE64" | base64 -D > "$dir/profile.mobileprovision"
 security cms -D -i "$dir/profile.mobileprovision" > "$dir/profile.plist"
-uuid=$(python3 scripts/ios-profile.py "$dir")
-profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
-mkdir -p "$profiles"
-test ! -e "$profiles/$uuid.mobileprovision"
-profile="$profiles/$uuid.mobileprovision"
-cp "$dir/profile.mobileprovision" "$profile"
-
 password=$(openssl rand -hex 32)
 security create-keychain -p "$password" "$keychain"
 security set-keychain-settings -lut 3600 "$keychain"
@@ -38,6 +31,13 @@ printf '%s' "$IOS_CERTIFICATE_BASE64" | base64 -D > "$dir/sign.p12"
 security import "$dir/sign.p12" -k "$keychain" -P "$IOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
 security list-keychains -d user -s "$keychain" "$original"
+uuid=$(security find-identity -v -p codesigning "$keychain" | python3 scripts/ios-profile.py "$dir")
+profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+mkdir -p "$profiles"
+test ! -e "$profiles/$uuid.mobileprovision"
+profile="$profiles/$uuid.mobileprovision"
+cp "$dir/profile.mobileprovision" "$profile"
+
 if [[ "$mode" == --upload ]]; then
   mkdir "$dir/private_keys"
   printf '%s' "$ASC_PRIVATE_KEY" > "$dir/private_keys/AuthKey_$ASC_KEY_ID.p8"

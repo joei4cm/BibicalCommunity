@@ -76,7 +76,10 @@ test("provider sync includes only configured values and keeps multiline credenti
   assert.doesNotMatch(ok.stdout, /warning|PRIVATE KEY|fixture-secret|example.invalid/);
   for (const invalid of [
     { ...valid, FCM_ANDROID_CONFIG: config("other") },
-    { ...valid, CALL_APNS_KEY: JSON.parse(fcm.CALL_FCM_SERVICE_ACCOUNT).private_key },
+    {
+      ...valid,
+      CALL_APNS_KEY: JSON.parse(fcm.CALL_FCM_SERVICE_ACCOUNT).private_key,
+    },
     { ...valid, CALL_APNS_ENV: "bad" },
     {
       ...valid,
@@ -94,4 +97,66 @@ test("provider sync includes only configured values and keeps multiline credenti
     );
   }
   assert.match(build({}, true).stdout, /not managed by Actions/);
+});
+
+test("FCM preflight checks sender permissions without targeting a device or exposing credentials", async (t) => {
+  const { verifyFcm } = await import("../../scripts/verify-fcm.mjs");
+  const { readFileSync } = await import("node:fs");
+  const fixture = readFileSync(
+    new URL("../../../native/tests/firebase-fixture.json", import.meta.url),
+    "utf8",
+  );
+  const env = {
+    FCM_ANDROID_CONFIG: fixture,
+    CALL_FCM_SERVICE_ACCOUNT: JSON.stringify({
+      project_id: "demo-offline-calls",
+      client_email: "probe@example.invalid",
+      private_key: generateKeyPairSync("rsa", { modulusLength: 2048 })
+        .privateKey.export({ type: "pkcs8", format: "pem" })
+        .toString(),
+    }),
+  };
+  let mode = "success";
+  const requests: Request[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    requests.push(new Request(url, init));
+    if (mode === "oauth") throw Error("sensitive OAuth error");
+    if (url.includes("oauth2")) return Response.json({ access_token: "test-bearer" });
+    return mode === "success"
+      ? Response.json({})
+      : new Response("sensitive result", { status: 403 });
+  });
+  await assert.rejects(
+    verifyFcm({
+      ...env,
+      FCM_ANDROID_CONFIG: fixture.replace("demo-", "other-"),
+    }),
+    /different Firebase/,
+  );
+  await assert.rejects(verifyFcm({}), /requires/);
+  assert.equal(requests.length, 0);
+  await verifyFcm(env);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0]!.url, "https://oauth2.googleapis.com/token");
+  assert.equal(
+    requests[1]!.url,
+    "https://fcm.googleapis.com/v1/projects/demo-offline-calls/messages:send",
+  );
+  assert.ok(requests.every((r) => r.redirect === "error" && r.method === "POST"));
+  assert.equal(requests[1]!.headers.get("authorization"), "Bearer test-bearer");
+  assert.deepEqual(await requests[1]!.json(), {
+    validate_only: true,
+    message: {
+      topic: "logoshome-configuration-check",
+      data: { kind: "configuration-check" },
+      android: { priority: "HIGH", ttl: "0s" },
+    },
+  });
+  for (mode of ["oauth", "denied"]) {
+    await assert.rejects(verifyFcm(env), (e: Error) => {
+      assert.match(e.message, mode === "oauth" ? /OAuth failed/ : /HTTP 403/);
+      assert.doesNotMatch(e.message, /sensitive|PRIVATE KEY|test-bearer|example.invalid/);
+      return true;
+    });
+  }
 });

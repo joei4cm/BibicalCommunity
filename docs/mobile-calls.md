@@ -43,6 +43,7 @@ Web 和 Capacitor 在「我的」打开来电通知，保存隐私设置并点�
 ## 打包和排查
 
 - GitHub Actions 在可信构建中读取 `FCM_ANDROID_CONFIG` 密钥，内容为客户端配置原文。构建脚本校验包名、发送方编号、应用 ID 和 API key。服务账号 JSON 留在 Worker，不能打进客户端。生产前核对两份配置的项目 ID 一致，确认 Android 设备有可用的 Google Play 服务。
+- 同时在 Actions 托管 `FCM_ANDROID_CONFIG` 和 `CALL_FCM_SERVICE_ACCOUNT` 时，可将仓库变量 `VERIFY_FCM_SENDER` 设为 `true`。部署会在改动生产环境前进行 Google OAuth 和 FCM HTTP v1 的 `validate_only` 检查，失败会中止部署。也可在已安全配置这两个环境变量的机器上进入 `apps/api`，运行 `node --import tsx scripts/verify-fcm.mjs`。检查使用固定测试主题，不指定设备，不发送通知。通过仅证明发送权限可用。仅由 Worker 托管凭据时保持此选项关闭。
 - iOS 设备归档读取仓库变量 `CALL_APNS_ENV`。指定 `development` 或 `production`，与最终签名保持一致。不传该变量会在同步时关闭推送。模拟器包和未签名的归档无法验证真机推送。导出已签名的应用后，在 Mac 上运行 `bash apps/native/scripts/verify-ios-push.sh /path/to/App.app`，核对包名、签名授权和配置环境。归档重新签名后再次检查。
 - 两个平台准备好后可将仓库变量 `REQUIRE_CALL_PUSH` 设为 `true`，让缺少推送配置的非 PR 打包失败。普通验证构建允许无配置并显示警告。完整发布需要固定签名和 Firebase 客户端配置。单独发布 Android 时也需要固定签名和证书指纹，若未强制推送，缺少 Firebase 时会在发布说明中注明后台来电不可用。登录后若配置接口返回不可用，检查 Worker 密钥格式。推送请求失败时 Worker 日志只记录平台和状态，不输出设备令牌或密钥。
 - 新版 Capacitor 在 Android 8 及以上注册原生来电能力。FCM 高优先级数据消息由系统服务接收，应用在前台且屏幕解锁时转入应用内来电，其余情况尝试全屏来电或私密通知。主叫挂断、被叫拒绝或其他设备应答后，服务端尝试撤回来电。即使撤回丢失，系统也会按剩余邀请时间清理。不要强行停止应用后期待它继续接收推送。Android 设置里检查来电渠道是否允许声音和锁屏显示。
