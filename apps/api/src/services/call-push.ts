@@ -346,7 +346,11 @@ export async function notifyCall(
   if (!providers && !(env.CHAT_UPDATES && lifecycle)) return;
   if (!(await enforceRateLimit(env.DB, "call:push:" + from, 6, 60000)).ok) return;
   if (env.CHAT_UPDATES && lifecycle) {
-    lifecycle.waitUntil(directCall(env,conversationId,from,expires,lifecycle).catch(()=>console.warn("Direct call delivery unavailable")));
+    lifecycle.waitUntil(
+      directCall(env, conversationId, from, expires, lifecycle).catch(() =>
+        console.warn("Direct call delivery unavailable"),
+      ),
+    );
   }
   if (!providers) return;
   const targets = await env.DB.prepare(

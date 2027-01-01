@@ -193,6 +193,20 @@ try {
         await id("direct-start").click();
         await id("direct-alerts").locator('[data-state="online"]').waitFor();
         assert.equal(await status.count(), 0);
+        // Dispatch twice through the actual provider. A revoked membership
+        // must fail closed without starting a retry loop in the background.
+        let attempts = 0;
+        const count = (req) => {
+          if (req.url().endsWith("/v1/chat/calls") && req.postDataJSON()?.conversationId === "older-room") attempts++;
+        };
+        p.on("request",count);
+        const denied = p.waitForResponse(r => r.url().endsWith("/v1/chat/calls") && r.status() === 403);
+        await p.evaluate(() => {
+          const ring = {kind:"incoming-call",conversationId:"older-room",expires:String(Date.now()+20000)};
+          window.shell.emit("directRing",ring);
+          window.shell.emit("directRing",ring);
+        });
+        await denied;
         await network("offline");
         await id("direct-alerts").locator('[data-state="offline"]').waitFor();
         await network("online");
@@ -202,6 +216,8 @@ try {
         await id("direct-stop").click();
         await id("direct-alerts").locator('[data-state="off"]').waitFor();
         await network(null);
+        p.off("request",count);
+        assert.equal(attempts,1);
         await status.waitFor();
         console.log("Android direct setup, offline/online status, stop and provider fallback passed");
       }

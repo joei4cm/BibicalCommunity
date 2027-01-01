@@ -649,7 +649,11 @@ async function postMessage(
   // Delivery is durable in D1. A notification failure must never cause a resend.
   notifyConversation(c, conversationId);
   if (body.contentType === "msg" && c.env.CHAT_UPDATES)
-    c.executionCtx.waitUntil(directMessage(c.env,conversationId,member.userId,createdAt).catch(()=>{}));
+    c.executionCtx.waitUntil(
+      directMessage(c.env, conversationId, member.userId, createdAt).catch(() =>
+        console.warn("Direct message delivery unavailable"),
+      ),
+    );
   return c.json({ id, createdAt, expiresAt }, 201);
 }
 chatRoutes.get("/conversations/:id/messages", async (c) => {

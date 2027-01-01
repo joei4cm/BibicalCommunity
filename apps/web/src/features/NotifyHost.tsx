@@ -18,11 +18,15 @@ export function NotifyHost() {
     if (nativePlatform() !== "android") return;
     const listener = import("../lib/call-output")
       .then(({ callAudio }) => callAudio())
-      .then(({ plugin }) => plugin.addListener("openChats", () => {
-        if (getToken()) navigate("/app/chat");
-      }))
+      .then(({ plugin }) =>
+        plugin.addListener("openChats", () => {
+          if (getToken()) navigate("/app/chat");
+        }),
+      )
       .catch(() => undefined);
-    return () => { void listener.then((sub) => sub?.remove()).catch(() => {}); };
+    return () => {
+      void listener.then((sub) => sub?.remove()).catch(() => {});
+    };
   }, [navigate]);
   const { badges } = useCommsBadges();
   const lastUnreadRef = useRef<number | null>(null);
@@ -30,8 +34,7 @@ export function NotifyHost() {
 
   useEffect(() => {
     onChatRef.current =
-      location.pathname.startsWith("/app/chat") &&
-      !new URLSearchParams(location.search).get("tab");
+      location.pathname.startsWith("/app/chat") && !new URLSearchParams(location.search).get("tab");
   }, [location.pathname, location.search]);
 
   useEffect(() => {

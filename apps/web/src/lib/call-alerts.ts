@@ -175,6 +175,13 @@ export function onCallAlert(wake: (id: string) => void) {
   const message = (event: MessageEvent) => handle(event.data);
   navigator.serviceWorker?.addEventListener("message", message);
   const kind = nativePlatform();
+  const direct =
+    kind === "android"
+      ? import("./call-output")
+          .then(({ callAudio }) => callAudio())
+          .then(({ plugin }) => plugin.addListener("directRing", handle))
+          .catch(() => undefined)
+      : null;
   const listeners = kind
     ? import("@capacitor/push-notifications")
         .then(async ({ PushNotifications: p }) => {
@@ -320,6 +327,7 @@ export function onCallAlert(wake: (id: string) => void) {
   return () => {
     active = false;
     navigator.serviceWorker?.removeEventListener("message", message);
+    void direct?.then((sub) => sub?.remove()).catch(() => {});
     void listeners?.then((items) => items.forEach((item) => void item.remove()));
   };
 }

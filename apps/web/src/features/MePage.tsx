@@ -770,13 +770,18 @@ export function MePage() {
                   const notifyCalls = e.target.checked;
                   setPrivacy((p) => ({ ...p, notifyCalls }));
                   saveNotifyPrefs({ notifyCalls });
-                  if (!notifyCalls) void disableCallAlerts(privacy.notifyMessages).catch(()=>setMsg(t("me.pushUnavailable")));
+                  if (!notifyCalls)
+                    void disableCallAlerts(privacy.notifyMessages).catch(() => setMsg(t("me.pushUnavailable")));
                 }}
               />
               {t("me.notifyCalls")}
             </label>
-            <AlertSettings calls={privacy.notifyCalls} messages={privacy.notifyMessages}
-              savedCalls={profile?.privacy?.notifyCalls} savedMessages={profile?.privacy?.notifyMessages} />
+            <AlertSettings
+              calls={privacy.notifyCalls}
+              messages={privacy.notifyMessages}
+              savedCalls={profile?.privacy?.notifyCalls}
+              savedMessages={profile?.privacy?.notifyMessages}
+            />
             <label className="check-row">
               <input
                 type="checkbox"

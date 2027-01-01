@@ -79,6 +79,30 @@ const msg = () =>
   );
 let feed = open();
 await feed.read("ready");
+function post(u, users) {
+  const envelope = { ratchetHeader: "test", ciphertext: "test" };
+  return {
+    requestId: crypto.randomUUID(),
+    ratchetHeader: "group-fanout:v1",
+    ciphertext: JSON.stringify({
+      v: 1,
+      from: u.userId,
+      envelopes: Object.fromEntries(users.map((p) => [p.userId, envelope])),
+    }),
+  };
+}
+
+for (const kind of ["group", "channel"]) {
+  const { id } = await api("chat/conversations", { kind, title: "test", memberIds: [b.userId] }, a);
+  const item = post(a, [b]);
+  const send = () => api("chat/conversations/" + id + "/messages", item, a);
+  const receipt = await send();
+  assert.deepEqual(await feed.read("message"), { kind: "message", at: receipt.createdAt });
+  assert.equal((await send()).id, receipt.id);
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  assert.deepEqual(feed.pending, []);
+  console.log(kind + " delivered once with duplicate submission");
+}
 const first = await msg();
 assert.deepEqual(await feed.read("message"), { kind: "message", at: first.createdAt });
 feed.close();

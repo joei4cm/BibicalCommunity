@@ -427,9 +427,24 @@ public class CallAudio extends Plugin {
         }
     }
 
-    @Override protected void handleOnResume() { changed(); }
+    // Only hand off to the active WebView. The authenticated signaling
+    // connection still has to confirm the invitation before displaying it.
+    private static java.lang.ref.WeakReference<CallAudio> active = new java.lang.ref.WeakReference<>(null);
+    static void directRing(java.util.Map<String, String> data) {
+        CallAudio plugin = active.get();
+        if (plugin == null) return;
+        JSObject event = new JSObject();
+        for (String key : new String[]{"kind", "conversationId", "expires"}) event.put(key, data.get(key));
+        plugin.notifyListeners("directRing", event, true);
+    }
+
+    @Override protected void handleOnResume() {
+        active = new java.lang.ref.WeakReference<>(this);
+        changed();
+    }
 
     @Override protected void handleOnDestroy() {
+        if (active.get() == this) active.clear();
         try { restore(); } catch (RuntimeException ignored) { /* Already detached. */ }
         super.handleOnDestroy();
     }

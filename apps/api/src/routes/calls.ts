@@ -27,7 +27,7 @@ import { enforceRateLimit } from "../services/rate-limit";
 
 export const callRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 
-callRoutes.route("/direct",directRoutes);
+callRoutes.route("/direct", directRoutes);
 callRoutes.get("/push", requireAuth, async (c) => {
   const row = await c.env.DB.prepare(
     `SELECT u.privacy_json AS privacy, p.payload, p.last_expires, p.last_result,d.deadline AS directDeadline,d.call_key IS NOT NULL AS directCalls
@@ -35,7 +35,8 @@ callRoutes.get("/push", requireAuth, async (c) => {
   )
     .bind(c.get("sessionId"), c.get("sessionId"), c.get("userId"))
     .first<{
-      directDeadline:number|null; directCalls:number;
+      directDeadline: number | null;
+      directCalls: number;
       privacy: string;
       payload: string | null;
       last_expires: number | null;
@@ -56,7 +57,8 @@ callRoutes.get("/push", requireAuth, async (c) => {
     ...pushConfig(c.env),
     direct: !!c.env.CHAT_UPDATES,
     directCalls: !!row?.directCalls,
-    directDeadline: row?.directCalls && readPrivacy(row.privacy)?.notifyCalls ? row.directDeadline : null,
+    directDeadline:
+      row?.directCalls && readPrivacy(row.privacy)?.notifyCalls ? row.directDeadline : null,
     registered: !!target,
     renewalNeeded:
       row?.last_result === "expired" && row.payload ? JSON.parse(row.payload).kind : null,
@@ -107,7 +109,9 @@ callRoutes.delete("/push", requireAuth, async (c) => {
   const id = c.get("sessionId");
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM call_push WHERE session_id=?").bind(id),
-    c.env.DB.prepare("UPDATE android_direct SET call_key=NULL,room=NULL,deadline=NULL WHERE session_id=?").bind(id),
+    c.env.DB.prepare(
+      "UPDATE android_direct SET call_key=NULL,room=NULL,deadline=NULL WHERE session_id=?",
+    ).bind(id),
   ]);
   return c.json({ ok: true });
 });

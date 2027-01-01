@@ -89,10 +89,10 @@ public final class DirectService extends Service {
     static boolean wants(Context c,String key) {
         return prefs(c).getBoolean(key,false);
     }
-    static void callsOff(Context c) {
+    static synchronized void callsOff(Context c) {
         prefs(c).edit().putBoolean("calls",false).apply();
     }
-    static void messagesOff(Context c) {
+    static synchronized void messagesOff(Context c) {
         if (!wants(c,"calls")) { stop(c); return; }
         prefs(c).edit().putBoolean("messages",false).apply();
         c.getSystemService(NotificationManager.class).cancel(MESSAGE);
@@ -119,7 +119,7 @@ public final class DirectService extends Service {
     }
 
     // Never display the message body, sender, account or conversation on the lock screen.
-    static void deliver(Context c, JSONObject event) {
+    static synchronized void deliver(Context c, JSONObject event) {
         if (!enabled(c)) return;
         String kind=event.optString("kind");
         if ("message".equals(kind)) {
@@ -140,7 +140,7 @@ public final class DirectService extends Service {
             HashMap<String,String> data=new HashMap<>();
             for (String field : new String[]{"kind","conversationId","expires","systemCall","video"})
                 data.put(field,event.optString(field));
-            CallAlerts.receive(c,data,"direct-"+data.get("expires"));
+            if (CallAlerts.receive(c,data,"direct-"+data.get("expires"))) CallAudio.directRing(data);
         }
     }
 

@@ -8,7 +8,11 @@ export type NativeAudio = {
   route(options: { speaker: boolean; automatic: boolean; target?: Output }): Promise<Status>;
   current(): Promise<Status>;
   addListener(
-    name: "routeChanged" | "openChats",
+    name: "directRing" | "openChats",
+    cb: (event: Record<string, unknown>) => void,
+  ): Promise<{ remove(): Promise<void> }>;
+  addListener(
+    name: "routeChanged",
     cb: (event: Status) => void,
   ): Promise<{ remove(): Promise<void> }>;
   pictureInPicture(options: { portrait?: boolean; close?: boolean }): Promise<void>;
