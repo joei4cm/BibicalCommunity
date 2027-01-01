@@ -281,6 +281,24 @@ jobs:
           path: apps/native/android/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
           retention-days: 14
+      - name: Install offline signing build tools
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && steps.push.outputs.enabled == 'true')
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
+          fi
+      - name: Prepare verified unsigned APK for the offline key holder
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.push.outputs.enabled == 'true'
+        working-directory: apps/native
+        run: bash scripts/offline-signing.sh prepare "$RUNNER_TEMP/offline"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.push.outputs.enabled == 'true'
+        with:
+          name: android-offline-signing
+          path: ${{ runner.temp }}/offline/*-unsigned.apk
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
       - name: Sign and verify release APK
         id: sign
         working-directory: apps/native
@@ -308,6 +326,15 @@ jobs:
           path: apps/native/release/LogosHome-*-android.apk
           if-no-files-found: error
           retention-days: 14
+      # Exercise Google Services only AFTER all uploads. Never distribute the fixture.
+      - name: Test offline signing with a synthetic Firebase client
+        if: github.event_name == 'pull_request'
+        working-directory: apps/native
+        run: |
+          test ! -e android/app/google-services.json
+          cp tests/firebase-fixture.json android/app/google-services.json
+          (cd android && ./gradlew assembleRelease)
+          bash tests/offline-signing.sh
 
   android-install:
     needs: mobile-android

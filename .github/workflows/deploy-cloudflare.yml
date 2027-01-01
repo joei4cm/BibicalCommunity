@@ -65,6 +65,14 @@ jobs:
 
       - run: pnpm install
 
+      - name: Validate FCM sender permissions without delivering messages
+        if: github.ref == 'refs/heads/main' && vars.VERIFY_FCM_SENDER == 'true'
+        working-directory: apps/api
+        env:
+          FCM_ANDROID_CONFIG: ${{ secrets.FCM_ANDROID_CONFIG }}
+          CALL_FCM_SERVICE_ACCOUNT: ${{ secrets.CALL_FCM_SERVICE_ACCOUNT }}
+        run: node --import tsx scripts/verify-fcm.mjs
+
       - run: pnpm --filter @logoshome/shared --filter @logoshome/bible --filter @logoshome/crypto --filter @logoshome/ui build
 
       - name: Prepare production wrangler config (D1 + R2)

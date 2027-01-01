@@ -1,6 +1,8 @@
 """Prepare signing for the generated App target only. Never sign CocoaPods targets manually."""
 from datetime import datetime, timezone
 from pathlib import Path
+import hashlib
+import os
 import plistlib
 import re
 import sys
@@ -9,12 +11,23 @@ import uuid
 BUNDLE = "app.logoshome.shell"
 
 
-def prepare(profile, project):
+def check_identity(profile, identities):
+    # macOS security find-identity identifies installed signing identities by SHA-1.
+    available = set(re.findall(r'^\s*\d+\) ([A-Fa-f0-9]{40}) "', identities, re.M))
+    allowed = {hashlib.sha1(cert).hexdigest().upper()
+               for cert in profile.get("DeveloperCertificates", [])}
+    if not allowed.intersection(item.upper() for item in available):
+        raise ValueError("No valid signing identity in the imported keychain matches this profile")
+
+
+def prepare(profile, project, provider_team=None):
     ent = profile["Entitlements"]
     team = profile["TeamIdentifier"][0]
     expiry = profile["ExpirationDate"]
     if not re.fullmatch(r"[A-Z0-9]{10}", team):
         raise ValueError("Invalid Apple team")
+    if provider_team and provider_team != team:
+        raise ValueError("APNs provider and provisioning profile teams differ")
     if expiry.replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc):
         raise ValueError("Expired provisioning profile")
     if (ent.get("application-identifier") != team + "." + BUNDLE
@@ -43,7 +56,8 @@ if __name__ == "__main__":
     directory = Path(sys.argv[1])
     project = Path("ios/App/App.xcodeproj/project.pbxproj")
     profile = plistlib.loads((directory / "profile.plist").read_bytes())
-    patched, options = prepare(profile, project.read_text())
+    check_identity(profile, sys.stdin.read())
+    patched, options = prepare(profile, project.read_text(), os.getenv("CALL_APNS_TEAM"))
     project.write_text(patched)
     (directory / "export.plist").write_bytes(plistlib.dumps(options))
     print(options["provisioningProfiles"][BUNDLE])

@@ -1,5 +1,6 @@
 import { buildPushPayload } from "@block65/webcrypto-web-push";
 import { importPKCS8, SignJWT } from "jose";
+import { requestGoogleBearer } from "./fcm-auth";
 import { z } from "zod";
 import type { Env } from "../env";
 import { readPrivacy } from "./privacy-policy";
@@ -115,25 +116,7 @@ async function googleBearer(account: string, key: string) {
     cachedGoogle.expires > Date.now()
   )
     return cachedGoogle.bearer;
-  const url = "https://oauth2.googleapis.com/token";
-  const assertion = await new SignJWT({
-    scope: "https://www.googleapis.com/auth/firebase.messaging",
-  })
-    .setProtectedHeader({ alg: "RS256" })
-    .setIssuer(account)
-    .setAudience(url)
-    .setIssuedAt()
-    .setExpirationTime("50m")
-    .sign(await importPKCS8(key, "RS256"));
-  const response = await fetch(url, {
-    method: "POST",
-    body: new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion,
-    }),
-  });
-  const { access_token } = await response.json<{ access_token?: string }>();
-  if (!response.ok || !access_token) throw new Error("FCM authorization failed");
+  const access_token = await requestGoogleBearer(account, key);
   cachedGoogle = {
     key,
     account,
@@ -215,6 +198,7 @@ export async function sendCallPush(
         `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(project_id)}/messages:send`,
         {
           method: "POST",
+          redirect: "error",
           headers: {
             Authorization: "Bearer " + bearer,
             "Content-Type": "application/json",

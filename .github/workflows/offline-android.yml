@@ -5,6 +5,10 @@ name: Publish offline-signed Android
 on:
   workflow_dispatch:
     inputs:
+      verify_only:
+        description: "Check the signed update on Android 15 without publishing a Release"
+        type: boolean
+        default: true
       sha256:
         description: "SHA-256 of the signed release APK on android-delivery/v<version>"
         required: true
@@ -64,13 +68,18 @@ jobs:
         working-directory: apps/native
         env:
           REQUIRE_CALL_PUSH: ${{ vars.REQUIRE_CALL_PUSH }}
-        run: bash scripts/verify-offline-apk.sh
-      - name: Fetch the first production-signed Android release as an upgrade baseline
+        run: |
+          bash scripts/verify-offline-apk.sh
+      - name: Require a newer build than the public APK
+        env:
+          CODE: ${{ steps.check.outputs.code }}
+        run: test "$CODE" -gt 282
+      - name: Fetch the current production-signed Android release as an upgrade baseline
         run: |
           curl -fsSL --retry 4 --retry-all-errors \
-            "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.28/LogosHome-0.1.28-android.apk" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.29/LogosHome-0.1.29-android.apk" \
             -o "$RUNNER_TEMP/production.apk"
-          echo "c811fc6663874a01d31bebfa5247f3eac5d876fb077d87f86c89eb71fab93693  $RUNNER_TEMP/production.apk" | sha256sum -c -
+          echo "b509d0891ecb61e1e0c32fd4d72f26e1cbe0122e143190c44f322e373e899649  $RUNNER_TEMP/production.apk" | sha256sum -c -
       - name: Upgrade and launch the exact signed APK on Android 15
         timeout-minutes: 10
         working-directory: apps/native
@@ -89,7 +98,7 @@ jobs:
 
   publish:
     # Branch runs only exercise the exact APK. Release writes require main.
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.verify_only
     needs: verify
     runs-on: ubuntu-latest
     permissions:
@@ -158,10 +167,10 @@ jobs:
             echo
             echo "Android 6.0 及以上。安装包内置经文和研经资料。可在「我 → 系统」手动检查更新。"
             echo
-            echo "官方 Android v0.1.28 支持直接覆盖升级，无需卸载。更早的临时签名版无法覆盖，请先备份并确认可恢复。"
+            echo "官方 Android v0.1.29 支持直接覆盖升级，无需卸载。临时签名版无法覆盖，请先备份并确认可恢复。"
             if [[ "$HAS_PUSH" != true ]]; then echo "本版未启用 Firebase 后台来电提醒。"; fi
             echo
-            echo "已通过 Android 15 模拟器从 v0.1.28 覆盖升级和启动验证。签名证书 SHA-256 为 \`$SIGNER\`。"
+            echo "已通过 Android 15 模拟器从 v0.1.29 覆盖升级和启动验证。签名证书 SHA-256 为 \`$SIGNER\`。"
             echo
             echo "<!-- logoshome-android:$CODE:$SIGNER -->"
           } > notes.md
