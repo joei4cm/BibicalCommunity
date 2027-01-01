@@ -15,13 +15,15 @@ final class CallBluetooth {
     private final Handler main = new Handler(Looper.getMainLooper());
     private AudioManager.AudioRecordingCallback recorder;
     private Runnable repair;
-    private boolean repaired;
+    private boolean repaired, pending;
+    private int observedPort = -1;
 
     // Output selection alone cannot prove that WebRTC is using the car mic.
     // Ambiguous or redacted recording information is treated as unknown.
     static Boolean microphone(AudioManager audio) {
-        if (Build.VERSION.SDK_INT < 24 || !selected(audio)) return null;
+        if (Build.VERSION.SDK_INT < 24) return null;
         try {
+            if (!selected(audio)) return null;
             List<AudioRecordingConfiguration> inputs = audio.getActiveRecordingConfigurations();
             if (inputs.size() != 1) return null;
             AudioRecordingConfiguration input = inputs.get(0);
@@ -30,13 +32,33 @@ final class CallBluetooth {
             if (source == null || !source.isSource()) return null;
             if (!duplex(source)) return false;
             if (Build.VERSION.SDK_INT < 31) return true;
-            return matchingInput(audio.getCommunicationDevice(), new AudioDeviceInfo[]{source}) != null;
+            AudioDeviceInfo output = audio.getCommunicationDevice();
+            if (!duplex(output)) return null;
+            if (source.getType() != output.getType()) return false;
+            AudioDeviceInfo expected = matchingInput(output, audio.getDevices(AudioManager.GET_DEVICES_INPUTS));
+            return expected == null ? null : expected.getId() == source.getId();
         } catch (RuntimeException unavailable) { return null; }
     }
 
+    static int confirmedPort(AudioManager audio) {
+        // Older SCO APIs do not identify the selected output uniquely.
+        if (Build.VERSION.SDK_INT < 31) return -1;
+        try {
+            AudioDeviceInfo output = audio.getCommunicationDevice();
+            if (duplex(output) && Boolean.TRUE.equals(microphone(audio))
+                    && output.equals(audio.getCommunicationDevice())) return output.getId();
+        } catch (RuntimeException ignored) { /* route disappeared */ }
+        return -1;
+    }
+
     void observe(AudioManager audio, Runnable changed) {
+        observe(audio, changed, () -> {});
+    }
+
+    void observe(AudioManager audio, Runnable changed, Runnable rebindMicrophone) {
         if (Build.VERSION.SDK_INT < 24 || recorder != null) return;
         repair = () -> {
+            pending = false;
             if (recorder == null || repaired || !Boolean.FALSE.equals(microphone(audio))) return;
             repaired = true;
             try {
@@ -50,6 +72,9 @@ final class CallBluetooth {
                     select(audio);
                 }
             } catch (RuntimeException ignored) { /* device disconnected */ }
+            // AudioRecord may have restarted on the phone even though the
+            // headset port ID and WebRTC's cached preference never changed.
+            rebindMicrophone.run();
             changed.run();
         };
         recorder = new AudioManager.AudioRecordingCallback() {
@@ -66,10 +91,19 @@ final class CallBluetooth {
 
     void verify(AudioManager audio) {
         if (recorder == null) return;
-        main.removeCallbacks(repair);
-        Boolean input = microphone(audio);
-        if (!selected(audio)) repaired = false;
-        if (!repaired && Boolean.FALSE.equals(input)) main.postDelayed(repair, 1100);
+        try {
+            Boolean input = microphone(audio);
+            AudioDeviceInfo output = Build.VERSION.SDK_INT >= 31 ? audio.getCommunicationDevice() : null;
+            int port = output == null ? -1 : output.getId();
+            if (!selected(audio) || Boolean.TRUE.equals(input) || observedPort != port) repaired = false;
+            if (observedPort != port || !Boolean.FALSE.equals(input)) {
+                main.removeCallbacks(repair);
+                pending = false;
+            }
+            observedPort = port;
+            // A burst of recording callbacks must not postpone repair indefinitely.
+            if (!repaired && !pending && Boolean.FALSE.equals(input)) pending = main.postDelayed(repair, 1100);
+        } catch (RuntimeException unavailable) { /* media service restarting */ }
     }
 
     void close(AudioManager audio) {
@@ -79,7 +113,7 @@ final class CallBluetooth {
             catch (RuntimeException ignored) { /* media service restarted */ }
         }
         recorder = null;
-        repaired = false;
+        pending = repaired = false;
         release(audio);
     }
 
@@ -92,17 +126,23 @@ final class CallBluetooth {
     // input counterpart, which can have a different id. Never pair unrelated
     // headsets just because they both support telephony.
     static AudioDeviceInfo matchingInput(AudioDeviceInfo output, AudioDeviceInfo[] inputs) {
-        AudioDeviceInfo candidate = null;
+        AudioDeviceInfo exact = null, unknown = null;
+        int exactCount = 0, unknownCount = 0;
         String address = output != null && Build.VERSION.SDK_INT >= 28 ? output.getAddress() : "";
         for (AudioDeviceInfo input : inputs) {
             if (!duplex(input) || (output != null && output.getType() != input.getType())) continue;
-            if (Build.VERSION.SDK_INT >= 28 && address != null && !address.isEmpty()
-                    && input.getAddress() != null && !input.getAddress().isEmpty()
-                    && !address.equals(input.getAddress())) continue;
-            if (candidate != null) return null;
-            candidate = input;
+            String source = Build.VERSION.SDK_INT >= 28 ? input.getAddress() : "";
+            if (address == null || address.isEmpty() || source == null || source.isEmpty()) {
+                unknown = input;
+                unknownCount++;
+            } else if (address.equals(source)) {
+                exact = input;
+                exactCount++;
+            }
         }
-        return candidate;
+        // Prefer the identified car over a second headset with a redacted address.
+        if (exactCount > 0) return exactCount == 1 ? exact : null;
+        return unknownCount == 1 ? unknown : null;
     }
 
     static AudioDeviceInfo capture(AudioManager audio, boolean wasBluetooth) {
@@ -145,7 +185,10 @@ final class CallBluetooth {
         // AudioManager can still report the removed SCO route in the device
         // callback. Only the current list tells us what can be selected.
         if (Build.VERSION.SDK_INT >= 31) {
-            for (AudioDeviceInfo d : audio.getAvailableCommunicationDevices())
+            AudioDeviceInfo current = audio.getCommunicationDevice();
+            List<AudioDeviceInfo> routes = audio.getAvailableCommunicationDevices();
+            if (duplex(current) && routes.contains(current)) return true;
+            for (AudioDeviceInfo d : routes)
                 if (duplex(d) && audio.setCommunicationDevice(d)) return true;
             return false;
         }

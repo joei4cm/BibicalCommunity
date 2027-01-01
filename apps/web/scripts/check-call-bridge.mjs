@@ -47,6 +47,7 @@ export async function installBridge(page, platform) {
         header("CallAudio", [
           "prepareCalls",
           "disableCalls",
+          "renewCallToken",
           "callSettings",
           "available",
           "route",
@@ -98,7 +99,12 @@ export async function installBridge(page, platform) {
         if (method === "requestPermissions" || method === "checkPermissions")
           return { receive: "granted" };
         if (method === "createChannel") state.channel = options;
-        if (method === "register") state.emit("registration", { value: "a".repeat(64) });
+        if (method === "renewCallToken") {
+          state.renewals = (state.renewals || 0) + 1;
+          if (options.expired !== "a".repeat(64)) throw Error("Wrong stale token");
+          state.fresh = true;
+        }
+        if (method === "register") state.emit("registration", { value: (state.fresh ? "f" : "a").repeat(64) });
         if (method === "route") {
           const output = options.target ?? (options.speaker ? "speaker" : "earpiece");
           if (options.automatic) state.output = output;

@@ -291,6 +291,44 @@ export async function sendCallPush(
   return push(false);
 }
 
+// PATCH can only renew an opt-in for this session, app and platform. Never
+// insert on refresh, even if a logout or privacy change raced a token event.
+export async function refreshCallTarget(
+  db: Env["DB"],
+  session: string,
+  target: Exclude<Target, { kind: "web" }>,
+  waitingForPushKit = false,
+) {
+  const destination = await sha256Hex(target.token);
+  const keepVoip =
+    target.kind === "ios" &&
+    target.app === "shell" &&
+    !!target.callKeyHash &&
+    !target.voipToken &&
+    waitingForPushKit;
+  const change = await db
+    .prepare(
+      `UPDATE OR IGNORE call_push SET destination=?1,
+       payload=CASE WHEN ?2 AND json_extract(payload,'$.callKeyHash')=json_extract(?3,'$.callKeyHash')
+         AND json_extract(payload,'$.environment') IS json_extract(?3,'$.environment')
+         AND json_type(payload,'$.voipToken')='text'
+         THEN json_set(?3,'$.voipToken',json_extract(payload,'$.voipToken')) ELSE ?3 END,
+       last_result=CASE WHEN last_result='expired' THEN NULL ELSE last_result END
+     WHERE session_id=?4 AND json_extract(payload,'$.kind')=?5 AND json_extract(payload,'$.app')=?6
+       AND (last_result IS NOT 'expired' OR destination<>?1)`,
+    )
+    .bind(destination, Number(keepVoip), JSON.stringify(target), session, target.kind, target.app)
+    .run();
+  if (change.meta.changes) return { ok: true, updated: true };
+  const expired = await db
+    .prepare(
+      "SELECT 1 FROM call_push WHERE session_id=? AND destination=? AND last_result='expired' AND json_extract(payload,'$.kind')=? AND json_extract(payload,'$.app')=?",
+    )
+    .bind(session, destination, target.kind, target.app)
+    .first();
+  return { ok: true, updated: false, expired: !!expired };
+}
+
 export async function notifyCall(
   env: Env,
   conversationId: string,
@@ -313,6 +351,7 @@ export async function notifyCall(
     WHERE m.conversation_id=? AND c.kind='dm' AND m.archived=0 AND m.user_id<>?
     AND s.expires_at>? AND u.tombstoned=0
     AND EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=c.id AND user_id=?)
+    AND p.last_result IS NOT 'expired'
     LIMIT 10`,
   )
     .bind(conversationId, from, Date.now(), from)
@@ -368,9 +407,23 @@ export async function notifyCall(
           res?.status === 404 &&
           (await res.text()).includes("UNREGISTERED"))
       ) {
-        await env.DB.prepare("DELETE FROM call_push WHERE destination=? AND payload=?")
-          .bind(row.destination, row.payload)
-          .run();
+        if (target.kind !== "web" && target.app === "shell") {
+          // Remove the unusable token and native answer secret immediately.
+          // Keep only session consent and a one-way destination hash to reject
+          // a cached token on refresh. A late rejection cannot retire a new token.
+          await env.DB.prepare(
+            `UPDATE call_push SET payload=json_object('kind',?,'app','shell'),
+               last_result='expired',last_expires=NULL
+             WHERE session_id=? AND destination=? AND payload=?
+               AND (last_expires IS NULL OR last_expires < ?)`,
+          )
+            .bind(target.kind, row.session_id, row.destination, row.payload, expires)
+            .run();
+        } else {
+          await env.DB.prepare("DELETE FROM call_push WHERE destination=? AND payload=?")
+            .bind(row.destination, row.payload)
+            .run();
+        }
       } else if (
         target.kind !== "web" &&
         target.app === "shell" &&

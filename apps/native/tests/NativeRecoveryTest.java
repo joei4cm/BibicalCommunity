@@ -85,6 +85,53 @@ public class NativeRecoveryTest {
         return service;
     }
 
+    @Test public void audioEvidenceRequiresTheSameStreamsAndMatchingHandsFreePort() {
+        var flow = new CallAudioFlow();
+        assertEquals(0, flow.sample("a", 20, "b", 10, -1));
+        assertEquals(0, flow.sample("a", 30, "b", 10, -1));
+        assertEquals(0, flow.sample("a", 30, "b", 20, -1));
+        assertEquals(0, flow.sample("other", 40, "b", 30, -1));
+        flow.reset();
+        assertEquals(0, flow.sample("a", 50, "b", 40, 7));
+        assertEquals(5, flow.sample("a", 60, "b", 50, 8));
+        assertEquals(0, flow.sample("a", -1, "b", 55, 8));
+        assertEquals(0, flow.sample("a", 70, "b", 60, 8));
+        assertEquals(6, flow.sample("a", 80, "b", 70, 8));
+        assertEquals(0, flow.sample("a", 90, "b", 80, -1));
+    }
+
+    @Test public void cancelledRingCannotReopenWhileUiDismissalIsQueued() throws Exception {
+        var service = start();
+        var notices = service.getSharedPreferences("call-notices", 0);
+        long deadline = notices.getLong("dm", 0);
+        assertTrue(NativeCallService.canOpen(service, "dm", deadline));
+        notices.edit().putLong("dm", -deadline).apply();
+        assertFalse(NativeCallService.canOpen(service, "dm", deadline));
+        assertFalse(service.attach("dm", deadline, () -> {}));
+        service.answer();
+        assertFalse(service.answered);
+        service.hangup();
+    }
+
+    @Test public void answerBeforeSignalingIsReadyClaimsExactlyOnce() throws Exception {
+        var service = start();
+        long deadline = service.getSharedPreferences("call-notices", 0).getLong("dm", 0);
+        var link = links.get(0);
+        service.answer();
+        assertTrue(service.answered);
+        assertNull(link.last);
+        String ring = "{\"type\":\"ring\",\"expires\":" + deadline + "}";
+        link.listener.onMessage(link, ring);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(link.last.contains("accept-native"));
+        link.last = null;
+        service.answer();
+        link.listener.onMessage(link, ring);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertNull(link.last);
+        service.hangup();
+    }
+
     @Test public void cpuLockOnlyCoversAnsweredHandshakeAndRecovery() throws Exception {
         var service = start();
         service.keepConnecting();

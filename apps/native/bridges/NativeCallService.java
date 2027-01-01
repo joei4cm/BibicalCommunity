@@ -101,7 +101,9 @@ public final class NativeCallService extends Service {
 
     static boolean canOpen(Context c, String room, long expires) {
         if (disabled(c)) return false;
-        if (live != null && live.matches(room, expires) && !live.finished) return true;
+        // A cancellation marks the notice synchronously. The UI-thread
+        // dismissal may still be queued when an old notification is tapped.
+        if (live != null && live.matches(room, expires) && !live.finished && live.answered) return true;
         return expires > System.currentTimeMillis()
                 && configured(c)
                 && c.getSharedPreferences("call-notices", MODE_PRIVATE).getLong(room, 0) == expires;
@@ -171,6 +173,7 @@ public final class NativeCallService extends Service {
     private String offer;
     private final JSONArray ice = new JSONArray();
     private boolean ready;
+    private final CallAudioFlow flow = new CallAudioFlow();
     private final CallBluetooth bluetooth = new CallBluetooth();
     private AudioManager audio;
     private AudioFocusRequest focus;
@@ -187,10 +190,10 @@ public final class NativeCallService extends Service {
     }
 
     boolean attach(String id, long deadline, Runnable changed) {
-        if (finished || (room != null && !matches(id, deadline))) return false;
+        if (finished || (room != null && !matches(id, deadline))
+                || (!answered && !canOpen(this, id, deadline))) return false;
         render = changed;
         if (room != null) return true;
-        if (!canOpen(this, id, deadline)) return false;
         room = id;
         expires = deadline;
         live = this;
@@ -296,10 +299,39 @@ public final class NativeCallService extends Service {
         }
         if (!reconnecting) {
             reconnecting = true;
+            flow.reset();
             main.postDelayed(reconnectDeadline, 23000);
             update();
         }
         main.postDelayed(dial, retryDelay(attempts++));
+    }
+
+    private void audioReport(java.util.Collection<org.webrtc.RTCStats> streams) {
+        if (!connected || finished || muted || interrupted || reconnecting || audio == null) {
+            flow.reset();
+            return;
+        }
+        String tx = null, rx = null;
+        long sent = -1, received = -1;
+        for (var stream : streams) {
+            var data = stream.getMembers();
+            if (!"audio".equals(data.get("kind"))) continue;
+            if ("outbound-rtp".equals(stream.getType()) && data.get("packetsSent") instanceof Number) {
+                if (tx != null) { flow.reset(); return; }
+                tx = stream.getId();
+                sent = ((Number) data.get("packetsSent")).longValue();
+            }
+            if ("inbound-rtp".equals(stream.getType()) && data.get("packetsReceived") instanceof Number) {
+                if (rx != null) { flow.reset(); return; }
+                rx = stream.getId();
+                received = ((Number) data.get("packetsReceived")).longValue();
+            }
+        }
+        // Some vehicle kits finish switching input after the route callback.
+        bluetooth.verify(audio);
+        int port = CallBluetooth.confirmedPort(audio);
+        int stage = flow.sample(tx, sent, rx, received, port);
+        if (stage > 0) progress(this, expires, stage);
     }
 
     private void mediaState(boolean up) {
@@ -312,6 +344,7 @@ public final class NativeCallService extends Service {
             main.removeCallbacks(restartIce);
             main.removeCallbacks(iceDeadline);
         } else if (connected) {
+            flow.reset();
             // Give transient route changes time to recover before requesting fresh ICE.
             main.postDelayed(requestIce, 1800);
             // A legacy caller may not understand the request. Fall back to resume.
@@ -430,7 +463,7 @@ public final class NativeCallService extends Service {
                     resumeToken = frame.optString("resumeToken", null);
                     peer =
                             new NativePeer(
-                                    this, servers, this::send, this::mediaState, this::hangup);
+                                    this, servers, this::send, this::mediaState, this::audioReport, this::hangup);
                     peer.followOutput(audio);
                     if (offer != null) peer.offer(offer);
                     for (int i = 0; i < ice.length(); i++) peer.ice(ice.getJSONObject(i));
@@ -502,6 +535,7 @@ public final class NativeCallService extends Service {
     }
 
     void mute() {
+        flow.reset();
         muted = !muted;
         if (peer != null) peer.mute(muted || interrupted);
         update();
@@ -517,6 +551,8 @@ public final class NativeCallService extends Service {
     void focusChanged(int change) {
         if (finished) return;
         interrupted = change != AudioManager.AUDIOFOCUS_GAIN;
+        if (interrupted) flow.reset();
+        if (!interrupted && audio != null) bluetooth.verify(audio);
         if (peer != null) peer.mute(muted || interrupted);
         update();
     }
@@ -566,10 +602,13 @@ public final class NativeCallService extends Service {
             }
         };
         audio.registerAudioDeviceCallback(devices, main);
-        bluetooth.observe(audio, this::update);
+        bluetooth.observe(audio, this::update, () -> {
+            if (!finished && !interrupted && peer != null) peer.rebindInput(audio);
+        });
         if (Build.VERSION.SDK_INT >= 31) {
             AudioManager.OnCommunicationDeviceChangedListener listener = output -> {
                 if (finished) return;
+                flow.reset();
                 bluetooth.verify(audio);
                 update();
             };
@@ -590,10 +629,12 @@ public final class NativeCallService extends Service {
 
     private void preferPrivate() {
         try {
-            if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
+            // Preserve a car selected in the system route picker while other
+            // headset ports are added or removed.
             if (!CallBluetooth.available(audio)) bluetooth.release(audio);
             routeError = !CallAudio.preferHeadset(audio) && !bluetooth.select(audio)
                     && !choose(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
+            if (routeError && Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
         } catch (RuntimeException unavailable) { routeError = true; }
     }
 

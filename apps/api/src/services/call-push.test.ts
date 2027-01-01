@@ -7,6 +7,7 @@ import {
   sendCallPush,
   trustedPushEndpoint,
   notifyCall,
+  refreshCallTarget,
 } from "./call-push.ts";
 import type { Env } from "../env";
 
@@ -179,7 +180,7 @@ test("only capable Android shells receive a data-only ring and matching dismissa
 });
 
 test("privacy opt-out, invalid privacy and stale registrations fail closed", async (t) => {
-  const data = { kind: "ios", app: "shell", token: "a".repeat(64) };
+  const data = { kind: "ios", app: "mobile", token: "a".repeat(64) };
   let sent = 0,
     deleted = 0;
   const apns = await generateKeyPair("ES256", { extractable: true });
@@ -404,7 +405,7 @@ test("receipt records distinguish VoIP acceptance, fallback, rejection and ambig
             return {
               first: () => stmt.get(...args),
               all: () => ({ results: stmt.all(...args) }),
-              run: () => stmt.run(...args),
+              run: () => ({ meta: stmt.run(...args) }),
             };
           },
         };
@@ -432,6 +433,73 @@ test("receipt records distinguish VoIP acceptance, fallback, rejection and ambig
   status = 200;
   await notifyCall(env, "room", "bob", expires);
   assert.equal(latest(), "unknown", "a late response must not overwrite a newer invitation");
+  const registration = JSON.parse(payload);
+  const { voipToken, ...pending } = registration;
+  const stored = () =>
+    JSON.parse(db.prepare("SELECT payload FROM call_push").get()?.payload as string);
+  await refreshCallTarget(env.DB, "s1", pending, true);
+  assert.equal(stored().voipToken, voipToken, "cold APNs callback retains PushKit");
+  await refreshCallTarget(env.DB, "s1", { ...pending, environment: "development" }, true);
+  assert.equal(stored().voipToken, undefined, "no cross-environment token reuse");
+  await refreshCallTarget(env.DB, "s1", registration);
+  await refreshCallTarget(env.DB, "s1", pending);
+  assert.equal(stored().voipToken, undefined, "explicit invalidation drops PushKit");
+  db.exec("DELETE FROM rate_limits");
+  t.mock.restoreAll();
+  let sends = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    sends++;
+    return new Response(null, { status: 410 });
+  });
+  await notifyCall(env, "room", "bob", expires + 100);
+  assert.equal(latest(), "expired");
+  assert.deepEqual(stored(), { kind: "ios", app: "shell" });
+  await notifyCall(env, "room", "bob", expires + 101);
+  assert.equal(sends, 1, "no delivery to retired tokens");
+  assert.equal((await refreshCallTarget(env.DB, "s1", pending)).expired, true);
+  assert.equal(
+    (await refreshCallTarget(env.DB, "s1", { ...pending, kind: "android", token: "n".repeat(64) }))
+      .updated,
+    false,
+  );
+  const rotated = { ...registration, token: "e".repeat(64) };
+  assert.equal((await refreshCallTarget(env.DB, "s1", rotated)).updated, true);
+  assert.equal(latest(), null);
+  assert.deepEqual(stored(), rotated);
+  db.exec("DELETE FROM rate_limits");
+  const android = {
+    kind: "android",
+    app: "shell",
+    nativeCalls: true,
+    token: "x".repeat(64),
+  } as const;
+  db.prepare("UPDATE call_push SET payload=?").run(JSON.stringify(android));
+  await refreshCallTarget(env.DB, "s1", android);
+  env.CALL_FCM_SERVICE_ACCOUNT = JSON.stringify({
+    project_id: "demo",
+    client_email: "probe@example.invalid",
+    private_key: await exportPKCS8(
+      (await generateKeyPair("RS256", { extractable: true })).privateKey,
+    ),
+  });
+  t.mock.restoreAll();
+  let unregistered = false;
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.startsWith("https://oauth2.googleapis.com"))
+      return Response.json({ access_token: "test" });
+    return new Response(unregistered ? "UNREGISTERED" : "NOT_FOUND", { status: 404 });
+  });
+  await notifyCall(env, "room", "bob", expires + 102);
+  assert.equal(latest(), "rejected", "an unrelated 404 must not trigger deletion");
+  unregistered = true;
+  await notifyCall(env, "room", "bob", expires + 103);
+  assert.equal(latest(), "expired");
+  assert.deepEqual(stored(), { kind: "android", app: "shell" });
+  assert.equal((await refreshCallTarget(env.DB, "s1", android)).expired, true);
+  const replacement = { ...android, token: "y".repeat(64) };
+  assert.equal((await refreshCallTarget(env.DB, "s1", replacement)).updated, true);
+  assert.deepEqual(stored(), replacement);
   db.exec("DELETE FROM sessions");
+  assert.equal((await refreshCallTarget(env.DB, "s1", registration)).updated, false);
   assert.equal(latest(), undefined);
 });

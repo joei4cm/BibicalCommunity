@@ -15,7 +15,8 @@ export type NativeAudio = {
   prepareCalls?(options: {
     base: string;
     prompt: boolean;
-  }): Promise<{ callKeyHash?: string; voipToken?: string }>;
+  }): Promise<{ callKeyHash?: string; voipToken?: string; voipPending?: boolean }>;
+  renewCallToken?(options: { expired: string }): Promise<void>;
   callSettings?(options: { target: "app" | "fullScreen" | "channel" }): Promise<void>;
   disableCalls?(): Promise<void>;
   available(): Promise<{

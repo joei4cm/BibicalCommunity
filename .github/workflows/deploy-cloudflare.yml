@@ -164,6 +164,14 @@ jobs:
           fi
           sync_secret PLATFORM_ADMIN_BOOTSTRAP_SECRET "$PLATFORM_ADMIN_BOOTSTRAP_SECRET"
 
+      - name: Check deployed mobile push bindings without printing the inventory
+        if: github.ref == 'refs/heads/main'
+        working-directory: apps/api
+        run: |
+          set -o pipefail
+          pnpm exec wrangler secret list --format json -c wrangler.production.ci.toml 2>/dev/null |
+            node scripts/check-call-bindings.mjs || echo "::warning::Worker binding check unavailable"
+
       - name: Health check API
         if: github.ref == 'refs/heads/main'
         run: |

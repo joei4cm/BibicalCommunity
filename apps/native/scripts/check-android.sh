@@ -99,10 +99,11 @@ if [[ -f "$fixture" ]]; then
   # test receiver. Exercise the installed APK with full-screen permission off.
   adb shell am force-stop app.logoshome.shell
   adb shell appops set app.logoshome.shell USE_FULL_SCREEN_INTENT deny
+  adb shell pm grant app.logoshome.shell android.permission.RECORD_AUDIO
   adb shell input keyevent KEYCODE_SLEEP
   check_storage calls calls-verified
   adb shell appops set app.logoshome.shell USE_FULL_SCREEN_INTENT default
-  echo "::notice::Android 15 screen-off incoming call, actions, cancellation and opt-out passed"
+  echo "::notice::Android 15 screen-off notification, answer, native mute/unmute, hangup, cancellation and opt-out passed"
   echo "::notice::Android 15 offline upgrade preserved reading place, encrypted chat and journal drafts, draft key, and notification grant."
   adb shell am force-stop app.logoshome.shell
 fi

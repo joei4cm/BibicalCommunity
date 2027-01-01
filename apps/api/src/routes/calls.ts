@@ -1,5 +1,11 @@
 import { readPrivacy } from "../services/privacy-policy";
-import { invitationMs, mintCallId, pushConfig, pushTarget } from "../services/call-push";
+import {
+  invitationMs,
+  mintCallId,
+  pushConfig,
+  pushTarget,
+  refreshCallTarget,
+} from "../services/call-push";
 import { Hono, type Context } from "hono";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
@@ -46,6 +52,8 @@ callRoutes.get("/push", requireAuth, async (c) => {
   return c.json({
     ...pushConfig(c.env),
     registered: !!target,
+    renewalNeeded:
+      row?.last_result === "expired" && row.payload ? JSON.parse(row.payload).kind : null,
     notifyCalls: !!row && !!readPrivacy(row.privacy)?.notifyCalls,
     systemCalls,
     ...(row?.last_expires &&
@@ -79,24 +87,15 @@ callRoutes.post("/push", requireAuth, async (c) => {
 });
 // A token rotation racing logout/opt-out must never create a subscription.
 callRoutes.patch("/push", requireAuth, async (c) => {
-  const body = pushTarget.safeParse(await c.req.json().catch(() => null));
+  const input = await c.req.json().catch(() => null);
+  const body = pushTarget.safeParse(input);
   if (!body.success || body.data.kind === "web")
     return c.json({ error: "invalid_push_destination" }, 400);
   const target = body.data;
   if (!pushConfig(c.env)[target.kind]) return c.json({ error: "push_unavailable" }, 503);
-  await c.env.DB.prepare(
-    `UPDATE OR IGNORE call_push SET destination=?,payload=?
-     WHERE session_id=? AND json_extract(payload,'$.kind')=? AND json_extract(payload,'$.app')=?`,
-  )
-    .bind(
-      await sha256Hex(target.token),
-      JSON.stringify(target),
-      c.get("sessionId"),
-      target.kind,
-      target.app,
-    )
-    .run();
-  return c.json({ ok: true });
+  return c.json(
+    await refreshCallTarget(c.env.DB, c.get("sessionId"), target, input.voipPending === true),
+  );
 });
 callRoutes.delete("/push", requireAuth, async (c) => {
   await c.env.DB.prepare("DELETE FROM call_push WHERE session_id=?").bind(c.get("sessionId")).run();

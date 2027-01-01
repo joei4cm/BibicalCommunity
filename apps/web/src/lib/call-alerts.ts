@@ -126,13 +126,20 @@ export async function enableAlerts(calls: boolean) {
     const value = await token;
     if (!value || !session || getToken() !== session || !loadNotifyPrefs().notifyCalls)
       return "unavailable";
+    // Re-read after APNs registration. PushKit may have supplied or retired
+    // its token while the regular notification permission dialog was open.
+    const latest = kind === "ios" ? await prepareCalls(false) : system;
+    if (getToken() !== session || !loadNotifyPrefs().notifyCalls) return "unavailable";
     await api(path, {
-      method: "POST",
-      body: registration(kind, value, info, system),
+      method:
+        config.renewalNeeded === kind || (config.systemCalls === "ios" && latest.voipPending)
+          ? "PATCH"
+          : "POST",
+      body: registration(kind, value, info, latest),
     });
     if (getToken() !== session || !loadNotifyPrefs().notifyCalls) return "unavailable";
     // A PushKit token can arrive between the system prompt and the first POST.
-    if (kind === "ios" && !system.voipToken && (await prepareCalls(false)).voipToken)
+    if (kind === "ios" && !latest.voipToken && (await prepareCalls(false)).voipToken)
       await push.register();
     const status = await checkCallSetup();
     return status === "callSystemRegistered" ? "granted" : (status ?? "unavailable");
@@ -175,6 +182,7 @@ export function onCallAlert(wake: (id: string) => void) {
           // network connection, and token rotation can happen while offline.
           let updating = Promise.resolve();
           let refreshing = false;
+          let renewed = false;
           let retries = 0;
           let timer: ReturnType<typeof setTimeout> | undefined;
           const retry = () => {
@@ -192,10 +200,11 @@ export function onCallAlert(wake: (id: string) => void) {
               const config = await api<PushSetup>(path, { cache: "no-store" });
               const device = await capabilities();
               if (
-                config.registered &&
+                (config.registered || config.renewalNeeded === kind) &&
                 config.notifyCalls !== false &&
                 config[kind] &&
                 device.push &&
+                !device.blocked &&
                 !device.callsDisabled &&
                 !wrongProject(kind, device, config) &&
                 (await p.checkPermissions()).receive === "granted" &&
@@ -234,10 +243,21 @@ export function onCallAlert(wake: (id: string) => void) {
                     return;
                   const system = await prepareCalls(false);
                   if (!active || getToken() !== session || !loadNotifyPrefs().notifyCalls) return;
-                  await api(path, {
+                  const result = await api<{ expired?: boolean; updated?: boolean }>(path, {
                     method: "PATCH",
                     body: registration(kind, value, info, system),
                   });
+                  if (!active || getToken() !== session || !loadNotifyPrefs().notifyCalls) return;
+                  if (result?.expired && kind === "android" && !renewed) {
+                    const { plugin } = await (await import("./call-output")).callAudio();
+                    if (!active || getToken() !== session || !loadNotifyPrefs().notifyCalls) return;
+                    await plugin.renewCallToken?.({ expired: value });
+                    renewed = true;
+                    if (active && getToken() === session && loadNotifyPrefs().notifyCalls)
+                      await p.register();
+                    return;
+                  }
+                  if (result?.updated) renewed = false;
                   retries = 0;
                   clearTimeout(timer);
                   timer = undefined;
@@ -274,10 +294,20 @@ export function onCallAlert(wake: (id: string) => void) {
               .catch(() => null);
             if (rotated) subscriptions.push(rotated);
           }
-          window.addEventListener("online", refresh);
+          // Mobile OSes suspend timers while locked and may never fire an
+          // online event. Give each foreground session a fresh retry budget.
+          const resume = () => {
+            if (!document.hidden && navigator.onLine) {
+              retries = 0;
+              refresh();
+            }
+          };
+          document.addEventListener("visibilitychange", resume);
+          window.addEventListener("online", resume);
           subscriptions.push({
             remove: async () => {
-              window.removeEventListener("online", refresh);
+              window.removeEventListener("online", resume);
+              document.removeEventListener("visibilitychange", resume);
               clearTimeout(timer);
             },
           });

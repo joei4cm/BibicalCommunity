@@ -121,6 +121,20 @@ public class CallAudioTest {
         audio.reset(new Request(false, false));
     }
 
+    @Test public void answeringKeepsTheSystemSelectedCarWhenAnotherHeadsetIsFirst() {
+        AudioDeviceInfo other = device(AudioDeviceInfo.TYPE_BLE_HEADSET);
+        AudioDeviceInfo car = device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        shadowOf(manager).setAvailableCommunicationDevices(Arrays.asList(other, car));
+        assertTrue(manager.setCommunicationDevice(car));
+        assertTrue(CallAudio.preferHeadset(manager));
+        assertSame(car, manager.getCommunicationDevice());
+        assertTrue(new CallBluetooth().select(manager));
+        assertSame(car, manager.getCommunicationDevice());
+        shadowOf(manager).setAvailableCommunicationDevices(Arrays.asList(other));
+        assertTrue(CallAudio.preferHeadset(manager));
+        assertSame(other, manager.getCommunicationDevice());
+    }
+
     @Test public void handsFreeInputIsUniqueAndMatchesThePlaybackProfile() {
         AudioDeviceInfo car = device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
         AudioDeviceInfo mic = device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO);

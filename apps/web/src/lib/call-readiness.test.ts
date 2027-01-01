@@ -69,6 +69,11 @@ it("reports only local milestones for the exact invitation within a day", () => 
   const local = { ...device, callExpires: delivery.expires, callStage: 4 };
   const config = { ...server, delivery };
   assert.equal(deliveryCheck(local, config, now)?.message, "callMedia");
+  const car = { ...local, callStage: 6 };
+  assert.equal(deliveryCheck({ ...local, callStage: 5 }, config, now)?.message, "callDuplex");
+  assert.equal(deliveryCheck(car, config, now)?.message, "callHandsFree");
+  assert.equal(deliveryCheck({ ...car, callExpires: now }, config, now)?.stage, 0);
+  assert.equal(deliveryCheck({ ...car, callsDisabled: true }, config, now), null);
   assert.equal(deliveryCheck({ ...local, callExpires: now }, config, now)?.message, "callAccepted");
   assert.equal(deliveryCheck(local, { ...config, notifyCalls: false }, now), null);
   assert.equal(deliveryCheck(local, config, now + 86400001), null);
@@ -104,4 +109,15 @@ it("local opt-out overrides a stale server registration and old call receipt", (
     ),
     null,
   );
+});
+
+it("expired registrations request renewal only on the opted-in platform", () => {
+  const expired = { ...server, registered: false, renewalNeeded: "android" as const };
+  assert.equal(callReadiness("android", device, expired, "granted"), "callTokenExpired");
+  assert.equal(callReadiness("ios", device, expired, "granted"), "callSetupNeeded");
+  assert.equal(
+    callReadiness("android", { ...device, callsDisabled: true }, expired, "granted"),
+    "callSetupNeeded",
+  );
+  assert.equal(callReadiness("android", device, expired, "denied"), "notifyDenied");
 });
