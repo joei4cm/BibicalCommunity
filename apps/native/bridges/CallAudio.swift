@@ -25,8 +25,9 @@ enum HandsFree {
         let options = (session.availableInputs ?? []).filter(supports)
         if let output = session.currentRoute.outputs.first, supports(output) {
             let out = CallPort(id: output.uid, name: output.portName)
-            let ports = options.map { CallPort(id: $0.uid, name: $0.portName) }
-            return out.inputIndex(in: ports).map { options[$0] }
+            let sameProfile = options.filter { $0.portType == output.portType }
+            let ports = sameProfile.map { CallPort(id: $0.uid, name: $0.portName) }
+            return out.inputIndex(in: ports).map { sameProfile[$0] }
         }
         return options.count == 1 ? options.first : nil
     }

@@ -23,6 +23,7 @@ final class NativePeer implements PeerConnection.Observer {
     private final Consumer<String> send;
     private final Consumer<Boolean> mediaState;
     private final Runnable failed;
+    private final Consumer<Collection<RTCStats>> audioReport;
     private final PeerConnection pc;
     private final AudioSource source;
     private final RtpSender sender;
@@ -39,10 +40,12 @@ final class NativePeer implements PeerConnection.Observer {
             JSONArray servers,
             Consumer<String> send,
             Consumer<Boolean> mediaState,
+            Consumer<Collection<RTCStats>> audioReport,
             Runnable failed)
             throws JSONException {
         this.send = send;
         this.mediaState = mediaState;
+        this.audioReport = audioReport;
         this.failed = failed;
         PeerConnection.RTCConfiguration config = configuration(servers);
         if (!initialized) {
@@ -188,6 +191,7 @@ final class NativePeer implements PeerConnection.Observer {
         if (closed) return;
         pc.getStats(stats -> post(() -> {
             if (ready && !busy) {
+                audioReport.accept(stats.getStatsMap().values());
                 for (RTCStats stream : stats.getStatsMap().values()) {
                     Map<String, Object> data = stream.getMembers();
                     if (!"remote-inbound-rtp".equals(stream.getType()) || !"audio".equals(data.get("kind"))) continue;

@@ -251,6 +251,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
             forName: AVAudioSession.routeChangeNotification, object: session, queue: .main
         ) { [weak self, weak call] _ in
             guard let call = call, self?.current === call else { return }
+            call.routeChanged()
             if call.playing { self?.handsFree.verify(session) }
         }
     }
@@ -292,6 +293,8 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
     private var stopped = false
     private var connected = false
     private var closing = false
+    private var flow = CallAudioFlow()
+    func routeChanged() { flow.reset() }
     private var gate = CallAudioGate()
     var playing: Bool { gate.playback && !stopped }
     var muted: Bool {
@@ -311,6 +314,7 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
     }
     private func applyAudio() {
         guard !stopped else { return }
+        if !gate.microphone { flow.reset() }
         track?.isEnabled = gate.microphone
         if pc != nil { RTCAudioSession.sharedInstance().isAudioEnabled = gate.playback }
     }
@@ -374,6 +378,7 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
     private func lost(_ task: URLSessionWebSocketTask) {
         guard !closing, !stopped, task === socket else { return }
         socket = nil
+        flow.reset()
         let status = (task.response as? HTTPURLResponse)?.statusCode
         let closed = task.closeCode == .normalClosure || task.closeCode == .policyViolation
         task.cancel(with: .goingAway, reason: nil)
@@ -401,6 +406,29 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
     private var bandwidth = VoiceBandwidth()
     private var capped = false
 
+    private func checkAudio(_ report: RTCStatisticsReport) {
+        guard connected, gate.microphone, !recovery.active, !negotiating else {
+            flow.reset()
+            return
+        }
+        let streams = report.statistics.filter { ($0.value.values["kind"] as? String) == "audio" }
+        let outgoing = streams.filter { $0.value.type == "outbound-rtp" }
+        let incoming = streams.filter { $0.value.type == "inbound-rtp" }
+        guard outgoing.count == 1, incoming.count == 1,
+              let tx = outgoing.first, let rx = incoming.first,
+              let sent = tx.value.values["packetsSent"] as? NSNumber,
+              let received = rx.value.values["packetsReceived"] as? NSNumber else {
+            flow.reset()
+            return
+        }
+        let session = AVAudioSession.sharedInstance()
+        let port = HandsFree.microphone(session) == true ? session.currentRoute.outputs.first?.uid : nil
+        if let stage = flow.sample(tx: tx.key, sent: sent.int64Value,
+                                   rx: rx.key, received: received.int64Value, port: port) {
+            CallProgress.save(Int64((expiry * 1000).rounded()), stage)
+        }
+    }
+
     private func scheduleReport() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             guard let self = self, !self.stopped, let peer = self.pc else { return }
@@ -409,6 +437,7 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
                 DispatchQueue.main.async {
                     guard let self = self, !self.stopped else { return }
                     defer { self.scheduleReport() }
+                    self.checkAudio(report)
                     guard self.connected, let stream = report.statistics.values.first(where: {
                         $0.type == "remote-inbound-rtp" && ($0.values["kind"] as? String) == "audio"
                     }), let sender = self.pc?.senders.first(where: { $0.track?.kind == "audio" }) else { return }
@@ -438,6 +467,7 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
             iceDeadline?.cancel()
             iceDeadline = nil
         } else if connected {
+            flow.reset()
             let timeout = DispatchWorkItem { [weak self] in self?.ended?(.failed) }
             iceDeadline = timeout
             DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: timeout)

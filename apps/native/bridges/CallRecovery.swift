@@ -122,6 +122,25 @@ struct MicRecovery {
     }
 }
 
+// Local evidence only. Do not persist stream IDs, port UIDs or counters.
+struct CallAudioFlow {
+    private var previous: (tx: String, sent: Int64, rx: String, received: Int64, port: String?)?
+    private var reported = 4
+
+    mutating func reset() { previous = nil }
+
+    mutating func sample(tx: String, sent: Int64, rx: String, received: Int64, port: String?) -> Int? {
+        guard sent >= 0, received >= 0 else { reset(); return nil }
+        defer { previous = (tx, sent, rx, received, port) }
+        guard let old = previous, old.tx == tx, old.rx == rx,
+              sent > old.sent, received > old.received else { return nil }
+        let stage = port != nil && old.port == port ? 6 : 5
+        guard stage > reported else { return nil }
+        reported = stage
+        return stage
+    }
+}
+
 // Keep a single receipt for comparison with this registration's server result.
 struct CallProgress {
     private(set) var expires: Int64 = 0

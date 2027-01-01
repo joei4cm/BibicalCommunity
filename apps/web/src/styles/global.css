@@ -1291,6 +1291,22 @@ body:has(.app-folio) {
   font-size: 0.87rem;
   line-height: 1.5;
 }
+.call-delivery .call-flow {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+.call-flow span {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  color: var(--lh-accent);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
 .call-delivery > div {
   display: flex;
   flex-wrap: wrap;

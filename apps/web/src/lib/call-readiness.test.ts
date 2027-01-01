@@ -69,6 +69,11 @@ it("reports only local milestones for the exact invitation within a day", () => 
   const local = { ...device, callExpires: delivery.expires, callStage: 4 };
   const config = { ...server, delivery };
   assert.equal(deliveryCheck(local, config, now)?.message, "callMedia");
+  const car = { ...local, callStage: 6 };
+  assert.equal(deliveryCheck({ ...local, callStage: 5 }, config, now)?.message, "callDuplex");
+  assert.equal(deliveryCheck(car, config, now)?.message, "callHandsFree");
+  assert.equal(deliveryCheck({ ...car, callExpires: now }, config, now)?.stage, 0);
+  assert.equal(deliveryCheck({ ...car, callsDisabled: true }, config, now), null);
   assert.equal(deliveryCheck({ ...local, callExpires: now }, config, now)?.message, "callAccepted");
   assert.equal(deliveryCheck(local, { ...config, notifyCalls: false }, now), null);
   assert.equal(deliveryCheck(local, config, now + 86400001), null);

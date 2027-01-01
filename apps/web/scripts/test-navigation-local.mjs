@@ -222,6 +222,16 @@ try {
       const card = id("call-delivery");
       await card.locator('li[data-done="true"]').nth(3).waitFor();
       assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      assert.equal(await card.locator(".call-flow").count(), 0);
+      await p.evaluate(() => { window.shell.callStage = 5; });
+      await id("call-refresh").click();
+      await card.locator(".call-flow").filter({ hasText: /sent and received|发送并接收/ }).waitFor();
+      await p.evaluate(() => { window.shell.callStage = 6; });
+      await id("call-refresh").click();
+      await card.locator(".call-flow").filter({ hasText: /hands-free|蓝牙/ }).waitFor();
+      assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      if (process.env.MEDIA_SHOTS)
+        await card.screenshot({path: process.env.MEDIA_SHOTS + "/" + platform + "-audio-check.png"});
       setDelivery({ at: at + 1, expires: expires + 1, result: "accepted" });
       await id("call-refresh").click();
       await card.locator('li[data-done="false"]').nth(3).waitFor();

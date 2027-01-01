@@ -48,7 +48,7 @@ public final class UpgradeTest extends Instrumentation {
         Bundle result = new Bundle();
         try {
             if (calls) {
-                CallNotificationCheck.run(getTargetContext());
+                CallNotificationCheck.run(this);
                 result.putString("upgrade", "calls-verified");
                 finish(Activity.RESULT_OK, result);
                 return;

@@ -15,14 +15,15 @@ final class CallBluetooth {
     private final Handler main = new Handler(Looper.getMainLooper());
     private AudioManager.AudioRecordingCallback recorder;
     private Runnable repair;
-    private boolean repaired;
+    private boolean repaired, pending;
     private int observedPort = -1;
 
     // Output selection alone cannot prove that WebRTC is using the car mic.
     // Ambiguous or redacted recording information is treated as unknown.
     static Boolean microphone(AudioManager audio) {
-        if (Build.VERSION.SDK_INT < 24 || !selected(audio)) return null;
+        if (Build.VERSION.SDK_INT < 24) return null;
         try {
+            if (!selected(audio)) return null;
             List<AudioRecordingConfiguration> inputs = audio.getActiveRecordingConfigurations();
             if (inputs.size() != 1) return null;
             AudioRecordingConfiguration input = inputs.get(0);
@@ -39,6 +40,17 @@ final class CallBluetooth {
         } catch (RuntimeException unavailable) { return null; }
     }
 
+    static int confirmedPort(AudioManager audio) {
+        // Older SCO APIs do not identify the selected output uniquely.
+        if (Build.VERSION.SDK_INT < 31) return -1;
+        try {
+            AudioDeviceInfo output = audio.getCommunicationDevice();
+            if (duplex(output) && Boolean.TRUE.equals(microphone(audio))
+                    && output.equals(audio.getCommunicationDevice())) return output.getId();
+        } catch (RuntimeException ignored) { /* route disappeared */ }
+        return -1;
+    }
+
     void observe(AudioManager audio, Runnable changed) {
         observe(audio, changed, () -> {});
     }
@@ -46,6 +58,7 @@ final class CallBluetooth {
     void observe(AudioManager audio, Runnable changed, Runnable rebindMicrophone) {
         if (Build.VERSION.SDK_INT < 24 || recorder != null) return;
         repair = () -> {
+            pending = false;
             if (recorder == null || repaired || !Boolean.FALSE.equals(microphone(audio))) return;
             repaired = true;
             try {
@@ -78,13 +91,19 @@ final class CallBluetooth {
 
     void verify(AudioManager audio) {
         if (recorder == null) return;
-        main.removeCallbacks(repair);
-        Boolean input = microphone(audio);
-        AudioDeviceInfo output = Build.VERSION.SDK_INT >= 31 ? audio.getCommunicationDevice() : null;
-        int port = output == null ? -1 : output.getId();
-        if (!selected(audio) || Boolean.TRUE.equals(input) || observedPort != port) repaired = false;
-        observedPort = port;
-        if (!repaired && Boolean.FALSE.equals(input)) main.postDelayed(repair, 1100);
+        try {
+            Boolean input = microphone(audio);
+            AudioDeviceInfo output = Build.VERSION.SDK_INT >= 31 ? audio.getCommunicationDevice() : null;
+            int port = output == null ? -1 : output.getId();
+            if (!selected(audio) || Boolean.TRUE.equals(input) || observedPort != port) repaired = false;
+            if (observedPort != port || !Boolean.FALSE.equals(input)) {
+                main.removeCallbacks(repair);
+                pending = false;
+            }
+            observedPort = port;
+            // A burst of recording callbacks must not postpone repair indefinitely.
+            if (!repaired && !pending && Boolean.FALSE.equals(input)) pending = main.postDelayed(repair, 1100);
+        } catch (RuntimeException unavailable) { /* media service restarting */ }
     }
 
     void close(AudioManager audio) {
@@ -94,7 +113,7 @@ final class CallBluetooth {
             catch (RuntimeException ignored) { /* media service restarted */ }
         }
         recorder = null;
-        repaired = false;
+        pending = repaired = false;
         release(audio);
     }
 

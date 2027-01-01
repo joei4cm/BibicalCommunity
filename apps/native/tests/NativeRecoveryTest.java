@@ -85,6 +85,21 @@ public class NativeRecoveryTest {
         return service;
     }
 
+    @Test public void audioEvidenceRequiresTheSameStreamsAndMatchingHandsFreePort() {
+        var flow = new CallAudioFlow();
+        assertEquals(0, flow.sample("a", 20, "b", 10, -1));
+        assertEquals(0, flow.sample("a", 30, "b", 10, -1));
+        assertEquals(0, flow.sample("a", 30, "b", 20, -1));
+        assertEquals(0, flow.sample("other", 40, "b", 30, -1));
+        flow.reset();
+        assertEquals(0, flow.sample("a", 50, "b", 40, 7));
+        assertEquals(5, flow.sample("a", 60, "b", 50, 8));
+        assertEquals(0, flow.sample("a", -1, "b", 55, 8));
+        assertEquals(0, flow.sample("a", 70, "b", 60, 8));
+        assertEquals(6, flow.sample("a", 80, "b", 70, 8));
+        assertEquals(0, flow.sample("a", 90, "b", 80, -1));
+    }
+
     @Test public void cancelledRingCannotReopenWhileUiDismissalIsQueued() throws Exception {
         var service = start();
         var notices = service.getSharedPreferences("call-notices", 0);

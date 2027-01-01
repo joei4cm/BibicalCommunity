@@ -125,10 +125,15 @@ export function CallAlertSetup({ calls, savedCalls }: { calls: boolean; savedCal
                   ),
                 )}
               </ol>
-              <p role="status">{t("me." + delivery.message)}</p>
+              <p role="status" className={delivery.stage >= 5 ? "call-flow" : undefined}>
+                {delivery.stage >= 5 && <span aria-hidden="true">↕</span>}
+                {t("me." + delivery.message)}
+              </p>
             </>
           )}
-          <small>{t("me.callVerifyHint")}</small>
+          <small>
+            {t(delivery && delivery.stage >= 5 ? "me.callHearHint" : "me.callVerifyHint")}
+          </small>
         </section>
       )}
       <div className="toolbar">

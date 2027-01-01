@@ -173,6 +173,7 @@ public final class NativeCallService extends Service {
     private String offer;
     private final JSONArray ice = new JSONArray();
     private boolean ready;
+    private final CallAudioFlow flow = new CallAudioFlow();
     private final CallBluetooth bluetooth = new CallBluetooth();
     private AudioManager audio;
     private AudioFocusRequest focus;
@@ -298,10 +299,39 @@ public final class NativeCallService extends Service {
         }
         if (!reconnecting) {
             reconnecting = true;
+            flow.reset();
             main.postDelayed(reconnectDeadline, 23000);
             update();
         }
         main.postDelayed(dial, retryDelay(attempts++));
+    }
+
+    private void audioReport(java.util.Collection<org.webrtc.RTCStats> streams) {
+        if (!connected || finished || muted || interrupted || reconnecting || audio == null) {
+            flow.reset();
+            return;
+        }
+        String tx = null, rx = null;
+        long sent = -1, received = -1;
+        for (var stream : streams) {
+            var data = stream.getMembers();
+            if (!"audio".equals(data.get("kind"))) continue;
+            if ("outbound-rtp".equals(stream.getType()) && data.get("packetsSent") instanceof Number) {
+                if (tx != null) { flow.reset(); return; }
+                tx = stream.getId();
+                sent = ((Number) data.get("packetsSent")).longValue();
+            }
+            if ("inbound-rtp".equals(stream.getType()) && data.get("packetsReceived") instanceof Number) {
+                if (rx != null) { flow.reset(); return; }
+                rx = stream.getId();
+                received = ((Number) data.get("packetsReceived")).longValue();
+            }
+        }
+        // Some vehicle kits finish switching input after the route callback.
+        bluetooth.verify(audio);
+        int port = CallBluetooth.confirmedPort(audio);
+        int stage = flow.sample(tx, sent, rx, received, port);
+        if (stage > 0) progress(this, expires, stage);
     }
 
     private void mediaState(boolean up) {
@@ -314,6 +344,7 @@ public final class NativeCallService extends Service {
             main.removeCallbacks(restartIce);
             main.removeCallbacks(iceDeadline);
         } else if (connected) {
+            flow.reset();
             // Give transient route changes time to recover before requesting fresh ICE.
             main.postDelayed(requestIce, 1800);
             // A legacy caller may not understand the request. Fall back to resume.
@@ -432,7 +463,7 @@ public final class NativeCallService extends Service {
                     resumeToken = frame.optString("resumeToken", null);
                     peer =
                             new NativePeer(
-                                    this, servers, this::send, this::mediaState, this::hangup);
+                                    this, servers, this::send, this::mediaState, this::audioReport, this::hangup);
                     peer.followOutput(audio);
                     if (offer != null) peer.offer(offer);
                     for (int i = 0; i < ice.length(); i++) peer.ice(ice.getJSONObject(i));
@@ -504,6 +535,7 @@ public final class NativeCallService extends Service {
     }
 
     void mute() {
+        flow.reset();
         muted = !muted;
         if (peer != null) peer.mute(muted || interrupted);
         update();
@@ -519,6 +551,7 @@ public final class NativeCallService extends Service {
     void focusChanged(int change) {
         if (finished) return;
         interrupted = change != AudioManager.AUDIOFOCUS_GAIN;
+        if (interrupted) flow.reset();
         if (!interrupted && audio != null) bluetooth.verify(audio);
         if (peer != null) peer.mute(muted || interrupted);
         update();
@@ -575,6 +608,7 @@ public final class NativeCallService extends Service {
         if (Build.VERSION.SDK_INT >= 31) {
             AudioManager.OnCommunicationDeviceChangedListener listener = output -> {
                 if (finished) return;
+                flow.reset();
                 bluetooth.verify(audio);
                 update();
             };

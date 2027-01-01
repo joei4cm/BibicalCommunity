@@ -29,7 +29,8 @@ export function callReadiness(
   if (device.blocked || permission === "denied") return "notifyDenied";
   if (!device.callsDisabled && permission === "granted" && server.renewalNeeded === kind)
     return "callTokenExpired";
-  if (device.callsDisabled || !server.registered || permission !== "granted") return "callSetupNeeded";
+  if (device.callsDisabled || !server.registered || permission !== "granted")
+    return "callSetupNeeded";
   if (device.microphone === false) return "callMicNeeded";
   if (device.lockScreenDisabled) return "lockScreenDisabled";
   if (kind === "android" && device.quietChannel) return "quietCallChannel";
@@ -65,7 +66,15 @@ export function deliveryCheck(device: Device, server: PushSetup, now = Date.now(
   // An accepted request may never reach a sleeping device. Don't infer any
   // device milestones from HTTP success or from an older invitation.
   const stage = device.callExpires === d.expires ? (device.callStage ?? 0) : 0;
-  const local = [null, "callArrived", "callPresented", "callAnswered", "callMedia"] as const;
+  const local = [
+    null,
+    "callArrived",
+    "callPresented",
+    "callAnswered",
+    "callMedia",
+    "callDuplex",
+    "callHandsFree",
+  ] as const;
   const provider = {
     accepted: "callAccepted",
     alert: "callFallback",
