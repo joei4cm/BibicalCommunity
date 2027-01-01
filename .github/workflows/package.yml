@@ -235,6 +235,8 @@ jobs:
         run: |
           javac -d "$RUNNER_TEMP" bridges/CallNotice.java tests/CallNoticeTest.java
           java -ea -cp "$RUNNER_TEMP" app.logoshome.shell.CallNoticeTest
+          javac -d "$RUNNER_TEMP" bridges/DirectHealth.java tests/DirectHealthTest.java
+          java -ea -cp "$RUNNER_TEMP" app.logoshome.shell.DirectHealthTest
       - name: Generate Android project and verify shell
         id: push
         env:

@@ -78,7 +78,12 @@ const msg = () =>
     a,
   );
 let feed = open();
-await feed.read("ready");
+assert.equal((await feed.read("ready")).probe, true);
+feed.send("probe");
+assert.deepEqual(await feed.read("alive"), { kind: "alive" });
+feed.send("probe");
+await feed.read("busy");
+console.log("Authenticated health probe passed, bursts limited");
 function post(u, users) {
   const envelope = { ratchetHeader: "test", ciphertext: "test" };
   return {
@@ -107,6 +112,7 @@ const first = await msg();
 assert.deepEqual(await feed.read("message"), { kind: "message", at: first.createdAt });
 feed.close();
 const second = await msg();
+await register();
 feed = open();
 await feed.read("ready");
 assert.deepEqual(await feed.read("message"), { kind: "message", at: second.createdAt });
@@ -117,6 +123,7 @@ caller.emitFrame("ring", { video: true });
 const ring = await feed.read("incoming-call");
 assert.equal(ring.conversationId, room);
 assert.equal(ring.video, "true");
+await register();
 assert.equal((await status()).directDeadline, +ring.expires);
 feed.close();
 feed = open();
@@ -156,3 +163,18 @@ feed.close();
 assert.equal((await status()).directCalls, false);
 await open().read("error");
 console.log("Direct credential revoked and live socket received revocation");
+
+const replacement = randomBytes(32).toString("hex");
+await api("calls/direct", { destination: sha(replacement), messages: true }, b);
+const retire = (secret) =>
+  fetch(origin + path, { method: "DELETE", headers: { Authorization: "Direct " + secret } });
+assert.equal((await retire(key)).status, 204);
+const fresh = connect(path, replacement, "Direct");
+await fresh.read("ready");
+assert.equal((await retire(replacement)).status, 204);
+await fresh.read("revoked");
+fresh.close();
+await connect(path, replacement, "Direct").read("error");
+console.log(
+  "Notification stop is scoped to the current credential, stale stops cannot revoke a replacement",
+);

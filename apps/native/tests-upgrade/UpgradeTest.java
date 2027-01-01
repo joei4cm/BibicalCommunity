@@ -61,6 +61,18 @@ public final class UpgradeTest extends Instrumentation {
                     visible = true;
         }
         if (!visible) throw new AssertionError("Foreground listener missing " + evaluate("window.directProbe"));
+        // Radios are off and example.invalid cannot answer. The plugin must
+        // never report success from a cached service status.
+        evaluate("window.checked='pending';Capacitor.nativePromise('CallAudio','checkDirect',{})" +
+            ".then(r=>window.checked=r.state,()=>window.checked='error');true");
+        String state = "";
+        for (int i = 0; i < 40; i++) {
+            Thread.sleep(100);
+            state = evaluate("window.checked");
+            if (!"\"pending\"".equals(state)) break;
+        }
+        if (!"\"offline\"".equals(state) && !"\"waiting\"".equals(state))
+            throw new AssertionError("Unexpected offline probe " + state);
         evaluate("window.probePip='starting';" +
             "Capacitor.nativePromise('CallAudio','route',{speaker:true,automatic:true})" +
             ".then(()=>Capacitor.nativePromise('CallAudio','pictureInPicture',{portrait:true}))" +

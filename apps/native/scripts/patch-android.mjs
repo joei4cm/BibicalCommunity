@@ -138,6 +138,7 @@ for (const name of [
   "LibraryExport.java",
   "CallNotice.java",
   "CallAlerts.java",
+  "DirectHealth.java",
   "DirectService.java",
   "IncomingCallActivity.java",
   "NativeCallService.java",

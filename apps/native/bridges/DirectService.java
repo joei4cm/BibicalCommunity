@@ -45,13 +45,22 @@ public final class DirectService extends Service {
         Uri uri = Uri.parse(base);
         if (!"https".equals(uri.getScheme()) || uri.getHost()==null || uri.getUserInfo()!=null
             || uri.getQuery()!=null || uri.getFragment()!=null) throw new IOException();
-        stop(c);
-        byte[] bytes = new byte[32];
-        new SecureRandom().nextBytes(bytes);
-        String secret = hex(bytes);
-        try (DataOutputStream out = new DataOutputStream(new FileOutputStream(file(c)))) {
-            out.writeUTF(base);
-            out.writeUTF(secret);
+        // Updating an opt-in must not kill the listener if a permission
+        // prompt is dismissed or the registration request fails offline.
+        String secret;
+        if (enabled(c)) {
+            try (DataInputStream in = new DataInputStream(new FileInputStream(file(c)))) {
+                if (!base.equals(in.readUTF())) throw new IOException("Stop before switching servers");
+                secret = in.readUTF();
+            }
+        } else {
+            byte[] bytes = new byte[32];
+            new SecureRandom().nextBytes(bytes);
+            secret = hex(bytes);
+            try (DataOutputStream out = new DataOutputStream(new FileOutputStream(file(c)))) {
+                out.writeUTF(base);
+                out.writeUTF(secret);
+            }
         }
         String digest = hex(MessageDigest.getInstance("SHA-256").digest(secret.getBytes(StandardCharsets.UTF_8)));
         prefs(c).edit().putString("pending",digest).apply();
@@ -61,7 +70,9 @@ public final class DirectService extends Service {
     static synchronized void enable(Context c,String pending,boolean messages,boolean calls) {
         if (pending==null || !pending.equals(prefs(c).getString("pending",null)) || !file(c).isFile())
             throw new IllegalStateException();
-        prefs(c).edit().remove("pending").putBoolean("calls",calls).putBoolean("messages",messages).putBoolean("enabled",true).apply();
+        prefs(c).edit().remove("pending").putBoolean("calls",calls).putBoolean("messages",messages).putBoolean("enabled",true).putString("active",pending).apply();
+        DirectService live = instance;
+        if (live != null && live.runningDigest.equals(pending)) return;
         try { c.startForegroundService(new Intent(c,DirectService.class)); }
         catch (RuntimeException denied) { stop(c); throw denied; }
     }
@@ -74,13 +85,16 @@ public final class DirectService extends Service {
         c.getSystemService(NotificationManager.class).cancel(MESSAGE);
     }
 
-    private static volatile boolean running;
+    private static volatile DirectService instance;
+    private String runningDigest = "";
     static final String OPEN = "app.logoshome.shell.OPEN_CHATS";
 
     // A task killer may suppress START_STICKY. Only resume a previous opt-in
     // from a visible activity, never a boot receiver or a repeating alarm.
     static void foreground(Context c) {
-        if (!running && enabled(c) && Build.VERSION.SDK_INT >= 26) {
+        DirectService live = instance;
+        if (live != null && enabled(c)) live.main.post(() -> live.check(false, null));
+        if (live == null && enabled(c) && Build.VERSION.SDK_INT >= 26) {
             try { c.startForegroundService(new Intent(c, DirectService.class)); }
             catch (RuntimeException ignored) { status = "offline"; }
         }
@@ -90,11 +104,11 @@ public final class DirectService extends Service {
         return prefs(c).getBoolean(key,false);
     }
     static synchronized void callsOff(Context c) {
-        prefs(c).edit().putBoolean("calls",false).apply();
+        prefs(c).edit().remove("pending").putBoolean("calls",false).apply();
     }
     static synchronized void messagesOff(Context c) {
         if (!wants(c,"calls")) { stop(c); return; }
-        prefs(c).edit().putBoolean("messages",false).apply();
+        prefs(c).edit().remove("pending").putBoolean("messages",false).apply();
         c.getSystemService(NotificationManager.class).cancel(MESSAGE);
     }
 
@@ -144,6 +158,37 @@ public final class DirectService extends Service {
         }
     }
 
+    // The notification Stop action may run without the WebView or a login
+    // token. Erase locally first and retire only this exact server credential.
+    private static synchronized void stopFromNotification(Context context) {
+        Request revoke = null;
+        try { revoke = request(context).delete().build(); }
+        catch (IOException | RuntimeException ignored) { }
+        stop(context);
+        if (revoke == null) return;
+        http.newCall(revoke).enqueue(new Callback() {
+            @Override public void onFailure(Call call, IOException e) { /* offline */ }
+            @Override public void onResponse(Call call, Response response) { response.close(); }
+        });
+    }
+
+    private static Request.Builder request(Context context) throws IOException {
+        try (DataInputStream in = new DataInputStream(new FileInputStream(file(context)))) {
+            return new Request.Builder().url(in.readUTF() + "/v1/calls/direct/ws")
+                    .header("Authorization", "Direct " + in.readUTF());
+        }
+    }
+
+    static void checkNow(DirectHealth.Result callback) {
+        DirectService live = instance;
+        if (live == null) callback.complete("offline", 0);
+        else live.main.post(() -> live.check(false, callback));
+    }
+
+    private final DirectHealth health = new DirectHealth();
+    private boolean validated;
+    private boolean blocked;
+    private long lastRetry = -1;
     private final Handler main=new Handler(Looper.getMainLooper());
     private ConnectivityManager networks;
     private Network current;
@@ -153,8 +198,47 @@ public final class DirectService extends Service {
     private final Runnable retry=this::connect;
     private final Runnable stable=()->attempts=0;
     private final Runnable handshakeTimeout=()->lost(socket,false);
+    private final Runnable probeTimeout = () -> lost(socket, false);
+
+    private void check(boolean recovered, DirectHealth.Result callback) {
+        if (closed || !enabled(this) || current == null || blocked) {
+            if (callback != null) callback.complete("offline", 0);
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (socket == null) {
+            if ((recovered || callback != null) && (lastRetry < 0 || now - lastRetry >= 3000)) {
+                lastRetry = now;
+                main.removeCallbacks(retry);
+                connect();
+            }
+            if (callback != null) callback.complete("waiting", 0);
+        } else if (!"online".equals(status)) {
+            if (callback != null) callback.complete("waiting", 0);
+        } else if (health.begin(now, recovered, callback)) {
+            if (socket.send("probe")) main.postDelayed(probeTimeout, DirectHealth.TIMEOUT_MS);
+            else lost(socket, false);
+        }
+    }
+
     private final ConnectivityManager.NetworkCallback changes=new ConnectivityManager.NetworkCallback(){
         @Override public void onAvailable(Network network) { switchNetwork(network); }
+        @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities info) {
+            if (!network.equals(current) || closed) return;
+            // Validation is only a recovery hint. Some domestic ROMs cannot
+            // reach the Android connectivity checker even with usable internet.
+            boolean valid = info.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            boolean recovered = !validated && valid;
+            validated = valid;
+            if (recovered) check(true, null);
+        }
+        @Override public void onBlockedStatusChanged(Network network, boolean restricted) {
+            if (!network.equals(current) || closed || blocked == restricted) return;
+            blocked = restricted;
+            clearSocket();
+            update(blocked ? "offline" : "waiting");
+            if (!blocked) main.postDelayed(retry, 400);
+        }
         @Override public void onLost(Network network) {
             if(network.equals(current)) switchNetwork(null);
         }
@@ -166,6 +250,8 @@ public final class DirectService extends Service {
     }
     private void clearSocket() {
         main.removeCallbacks(retry);
+        main.removeCallbacks(probeTimeout);
+        health.reset();
         main.removeCallbacks(stable);
         main.removeCallbacks(handshakeTimeout);
         WebSocket old=socket;
@@ -175,6 +261,7 @@ public final class DirectService extends Service {
     private void switchNetwork(Network next) {
         if (closed || java.util.Objects.equals(current,next)) return;
         current=next;
+        validated = blocked = false;
         clearSocket();
         attempts=0;
         update(next==null?"offline":"waiting");
@@ -192,10 +279,9 @@ public final class DirectService extends Service {
         if(current!=null) main.postDelayed(retry,backoff(attempts++,Math.random()));
     }
     private void connect() {
-        if(closed || socket!=null || current==null || !enabled(this)) return;
-        try (DataInputStream in=new DataInputStream(new FileInputStream(file(this)))) {
-            Request request=new Request.Builder().url(in.readUTF()+"/v1/calls/direct/ws")
-                .header("Authorization","Direct "+in.readUTF()).build();
+        if(closed || blocked || socket!=null || current==null || !enabled(this)) return;
+        try {
+            Request request = request(this).build();
             socket=http.newWebSocket(request,new WebSocketListener(){
                 @Override public void onMessage(WebSocket ws,String body) {
                     main.post(()->{
@@ -206,8 +292,12 @@ public final class DirectService extends Service {
                             if ("revoked".equals(kind)) lost(ws,true);
                             else if ("ready".equals(kind)) {
                                 main.removeCallbacks(handshakeTimeout);
+                                health.ready(frame.optBoolean("probe"), SystemClock.elapsedRealtime());
                                 update("online");
                                 main.postDelayed(stable,30000);
+                            } else if ("alive".equals(kind) || "busy".equals(kind)) {
+                                main.removeCallbacks(probeTimeout);
+                                health.reply(SystemClock.elapsedRealtime(), "busy".equals(kind));
                             } else deliver(DirectService.this,frame);
                         } catch(Exception ignored) { /* malformed notice or permission revoked */ }
                     });
@@ -224,13 +314,20 @@ public final class DirectService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
-        if (intent!=null && STOP.equals(intent.getAction())) { stop(this); return START_NOT_STICKY; }
+        if (intent!=null && STOP.equals(intent.getAction())) { stopFromNotification(this); return START_NOT_STICKY; }
         var manager=getSystemService(NotificationManager.class);
         if (!enabled(this) || !manager.areNotificationsEnabled()) { stop(this); return START_NOT_STICKY; }
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,"加利利 · 后台连接",NotificationManager.IMPORTANCE_LOW));
         try {
             startForeground(STATUS,notice());
-            running=true;
+            String digest = prefs(this).getString("active", "");
+            if (networks != null && !digest.equals(runningDigest)) {
+                clearSocket();
+                current = null;
+                switchNetwork(networks.getActiveNetwork());
+            }
+            runningDigest = digest;
+            instance = this;
             if(networks==null) {
                 networks=getSystemService(ConnectivityManager.class);
                 networks.registerDefaultNetworkCallback(changes,main);
@@ -242,7 +339,7 @@ public final class DirectService extends Service {
     }
     @Override public IBinder onBind(Intent intent) { return null; }
     @Override public void onDestroy() {
-        running=false;
+        if (instance == this) instance = null;
         closed=true;
         clearSocket();
         if(networks!=null) try { networks.unregisterNetworkCallback(changes); } catch(RuntimeException ignored) {}

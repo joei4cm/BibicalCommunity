@@ -26,6 +26,10 @@ export type NativeAudio = {
   disableCalls?(options?: { keepMessages: boolean }): Promise<void>;
   prepareDirect?(options: { base: string }): Promise<{ destination: string }>;
   startDirect?(options: { destination: string; messages: boolean; calls: boolean }): Promise<void>;
+  checkDirect?(): Promise<{
+    state: "ok" | "busy" | "failed" | "waiting" | "offline" | "unsupported";
+    millis: number;
+  }>;
   stopDirect?(): Promise<void>;
   directMessagesOff?(): Promise<void>;
   available(): Promise<{

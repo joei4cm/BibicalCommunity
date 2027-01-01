@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import { snapshot } from "../services/direct";
+import { directDevice, snapshot } from "../services/direct";
 import { randomToken } from "../services/crypto";
 
 // One hibernating room per conversation. Only the Worker can publish, after a
@@ -24,13 +24,14 @@ export class ChatUpdatesDO implements DurableObject {
       for (const old of this.state.getWebSockets()) old.close(4001, "replaced");
       const { 0: client, 1: server } = new WebSocketPair();
       this.state.acceptWebSocket(server);
+      server.serializeAttachment({ direct: key });
       // Attach before the snapshot. A new message cannot be lost in between.
       this.state.waitUntil(
         snapshot(this.env, key)
           .then((events) => {
             if (!events) return server.close(4003, "revoked");
             for (const item of events) server.send(JSON.stringify(item));
-            server.send(JSON.stringify({ kind: "ready" }));
+            server.send(JSON.stringify({ kind: "ready", probe: true }));
           })
           .catch(() => server.close(1011, "retry")),
       );
@@ -110,7 +111,27 @@ export class ChatUpdatesDO implements DurableObject {
       headers: { "Sec-WebSocket-Protocol": token },
     });
   }
-  async webSocketMessage(ws: WebSocket) {
+  async webSocketMessage(ws: WebSocket, message?: string | ArrayBuffer) {
+    // A single fixed control frame is allowed on registered direct listeners.
+    // Never reflect client data or turn chat subscriptions into a relay.
+    if (message === "probe" && this.env) {
+      const a = ws.deserializeAttachment();
+      if (a?.direct) {
+        const now = Date.now();
+        if (a.checked && now - a.checked < 3000) {
+          ws.send('{"kind":"busy"}');
+          return;
+        }
+        ws.serializeAttachment({ direct: a.direct, checked: now });
+        if (!(await directDevice(this.env, a.direct))) {
+          ws.send('{"kind":"revoked"}');
+          ws.close(4003, "revoked");
+          return;
+        }
+        ws.send('{"kind":"alive"}');
+        return;
+      }
+    }
     ws.close(1008, "receive only");
   }
   async webSocketClose(ws: WebSocket) {

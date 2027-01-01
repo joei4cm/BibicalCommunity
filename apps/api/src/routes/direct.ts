@@ -17,13 +17,19 @@ directRoutes.post("/", requireAuth, async (c) => {
   if (!data || (!data.messages && !data.callKeyHash))
     return c.json({ error: "invalid_direct" }, 400);
   const session = c.get("sessionId");
+  // Keep unread and in-flight call recovery intact on a settings change.
+  // A listener is rotated only when its credential actually changes.
   const old = await c.env.DB.prepare("SELECT destination FROM android_direct WHERE session_id=?")
     .bind(session)
     .first<{ destination: string }>();
   await c.env.DB.prepare(
     `INSERT INTO android_direct(session_id,destination,call_key,messages,since) VALUES (?,?,?,?,?)
     ON CONFLICT(session_id) DO UPDATE SET destination=excluded.destination,call_key=excluded.call_key,
-    messages=excluded.messages,since=excluded.since,room=NULL,deadline=NULL,video=NULL`,
+    messages=excluded.messages,
+    since=CASE WHEN destination=excluded.destination AND messages=1 THEN since ELSE excluded.since END,
+    room=CASE WHEN destination=excluded.destination AND call_key=excluded.call_key THEN room END,
+    deadline=CASE WHEN destination=excluded.destination AND call_key=excluded.call_key THEN deadline END,
+    video=CASE WHEN destination=excluded.destination AND call_key=excluded.call_key THEN video END`,
   )
     .bind(session, data.destination, data.callKeyHash ?? null, +data.messages, Date.now())
     .run();
@@ -40,6 +46,19 @@ directRoutes.delete("/", requireAuth, async (c) => {
     .first<{ destination: string }>();
   if (old) await disconnect(c.env, old.destination);
   return c.json({ ok: true });
+});
+
+// The ongoing notification has no account bearer. It can retire only
+// its own listener, including when a newer registration races the stop.
+directRoutes.delete("/ws", async (c) => {
+  const secret = c.req.header("authorization")?.match(/^Direct ([a-f0-9]{64})$/)?.[1];
+  if (!secret) return c.text("Unauthorized", 401);
+  const key = await sha256Hex(secret);
+  const old = await c.env.DB.prepare("DELETE FROM android_direct WHERE destination=?")
+    .bind(key)
+    .run();
+  if (old.meta.changes) await disconnect(c.env, key);
+  return c.body(null, 204);
 });
 
 directRoutes.get("/ws", async (c) => {

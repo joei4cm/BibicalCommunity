@@ -185,6 +185,15 @@ public class CallAudio extends Plugin {
         } catch (RuntimeException error) { call.reject("Cannot start listener"); }
     }
 
+    @PluginMethod public void checkDirect(PluginCall call) {
+        DirectService.checkNow((state, millis) -> {
+            JSObject result = new JSObject();
+            result.put("state", state);
+            result.put("millis", millis);
+            call.resolve(result);
+        });
+    }
+
     @PluginMethod public void stopDirect(PluginCall call) {
         DirectService.stop(getContext());
         call.resolve();

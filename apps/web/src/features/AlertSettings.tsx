@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, getApiBase, getToken } from "../lib/api";
 import { deviceCallsStopped } from "../lib/auth-session";
@@ -29,6 +29,9 @@ export function AlertSettings(props: Settings) {
   const { t } = useTranslation();
   const { calls, messages, savedCalls, savedMessages } = props;
   const [device, setDevice] = useState<Device>();
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState("");
+  const generation = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const state = device?.directState;
@@ -57,7 +60,32 @@ export function AlertSettings(props: Settings) {
     };
   }, [android, enabled, calls, messages]);
 
+  useEffect(() => {
+    generation.current++;
+    setChecking(false);
+    setResult("");
+  }, [state, calls, messages]);
+
+  async function check() {
+    const id = ++generation.current;
+    setChecking(true);
+    setResult("");
+    try {
+      const { plugin } = await audio();
+      const reply = await plugin.checkDirect?.();
+      if (id === generation.current && reply)
+        setResult(t("me.directProbe_" + reply.state, { ms: reply.millis }));
+    } catch {
+      if (id === generation.current) setResult(t("me.directProbe_unsupported"));
+    } finally {
+      if (id === generation.current) setChecking(false);
+    }
+  }
+
   async function toggle(start: boolean) {
+    generation.current++;
+    setChecking(false);
+    setResult("");
     const session = getToken();
     const base = getApiBase();
     const current = () => !!session && getToken() === session && base === getApiBase();
@@ -82,7 +110,7 @@ export function AlertSettings(props: Settings) {
       const key = calls
         ? (await plugin.prepareCalls?.({ base, prompt: true }))?.callKeyHash
         : undefined;
-      if (calls && !key) {
+      if (calls && !key && !messages) {
         setError("callMicNeeded");
         return;
       }
@@ -92,7 +120,7 @@ export function AlertSettings(props: Settings) {
         body: JSON.stringify({ destination, callKeyHash: key, messages }),
       });
       if (!matches()) return;
-      await plugin.startDirect({ destination, calls, messages });
+      await plugin.startDirect({ destination, calls: !!key, messages });
     } catch {
       if (current()) setError("directError");
     } finally {
@@ -108,7 +136,9 @@ export function AlertSettings(props: Settings) {
     device.notifications === false || (enabled && calls && device.blocked)
       ? "notifyDenied"
       : enabled && calls && device.microphone === false
-        ? "callMicNeeded"
+        ? device.directMessages && !device.directCalls
+          ? "directMessagesOnly"
+          : "callMicNeeded"
         : enabled && calls && device.lockScreenDisabled
           ? "lockScreenDisabled"
           : enabled && calls && device.quietChannel
@@ -140,6 +170,34 @@ export function AlertSettings(props: Settings) {
         {error && <p role="alert">{t("me." + error)}</p>}
         {issue && <p>{t("me." + issue)}</p>}
         {device.restricted && <p>{t("me.directRestricted")}</p>}
+        {enabled && (
+          <div className="direct-health">
+            <button
+              type="button"
+              data-testid="direct-check"
+              disabled={busy || checking}
+              onClick={() => void check()}
+            >
+              <svg
+                width="17"
+                height="17"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              >
+                <path d="M2 12h5l3-8 4 16 3-8h5" />
+              </svg>
+              {t(checking ? "me.directChecking" : "me.directCheck")}
+            </button>
+            <span data-testid="direct-result" role="status">
+              {result}
+            </span>
+          </div>
+        )}
         <div className="toolbar">
           {(calls || messages) && (!enabled || changed) && (
             <button

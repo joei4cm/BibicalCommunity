@@ -37,6 +37,23 @@ public class CallMessagingTest {
         assertFalse(DirectService.enabled(service));
     }
 
+    @Test public void changingSettingsPreservesActiveListenerAndCannotUndoAnOptOut() throws Exception {
+        String base = "https://example.invalid";
+        String initial = DirectService.prepare(service, base);
+        DirectService.enable(service, initial, true, true);
+        assertEquals(initial, DirectService.prepare(service, base));
+        assertTrue(DirectService.enabled(service));
+        assertTrue(DirectService.wants(service, "messages"));
+        assertThrows(java.io.IOException.class, () -> DirectService.prepare(service, "https://other.invalid"));
+        DirectService.messagesOff(service);
+        assertThrows(IllegalStateException.class, () -> DirectService.enable(service, initial, true, true));
+        assertTrue(DirectService.enabled(service));
+        assertFalse(DirectService.wants(service, "messages"));
+        assertTrue(DirectService.wants(service, "calls"));
+        DirectService.stop(service);
+        assertFalse(DirectService.enabled(service));
+    }
+
     @Test public void directRetrySpreadsBurstsAndCapsPowerCost() {
         assertEquals(1600L, DirectService.backoff(0, 0));
         assertEquals(4000L, DirectService.backoff(1, 0.5));
