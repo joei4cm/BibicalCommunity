@@ -39,10 +39,36 @@ enum HandsFree {
         return expected.uid == source.uid
     }
 
-    static func repair(_ session: AVAudioSession) {
-        guard microphone(session) == false, let source = input(session),
-              session.preferredInput?.uid != source.uid else { return }
-        try? session.setPreferredInput(source)
+}
+
+// AVAudioSession can retain a preferred HFP input while the recorder uses
+// the handset after an interruption. Recheck the live route after it settles.
+final class HandsFreeMonitor {
+    private var retry: DispatchWorkItem?
+    private var recovery = MicRecovery()
+
+    func reset() {
+        retry?.cancel()
+        retry = nil
+        recovery = MicRecovery()
+    }
+
+    func verify(_ session: AVAudioSession) {
+        guard let output = session.currentRoute.outputs.first, HandsFree.supports(output),
+              let input = HandsFree.input(session) else { reset(); return }
+        let matched = HandsFree.microphone(session)
+        if matched == true { reset(); return }
+        guard recovery.request(input: input.uid, matched: matched) else { return }
+        retry?.cancel()
+        let task = DispatchWorkItem { [weak self] in
+            guard self != nil, session.currentRoute.outputs.first?.uid == output.uid,
+                  HandsFree.microphone(session) == false,
+                  let live = HandsFree.input(session), live.uid == input.uid else { return }
+            try? session.setPreferredInput(live)
+        }
+        retry = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: task)
+        if session.preferredInput?.uid != input.uid { try? session.setPreferredInput(input) }
     }
 }
 
@@ -170,6 +196,7 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    private let handsFree = HandsFreeMonitor()
     private let audio = AVAudioSession.sharedInstance()
     private var original: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
 
@@ -254,11 +281,12 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
         }
         try audio.setActive(true)
         if automatic && output == "bluetooth" {
-            HandsFree.repair(audio)
+            handsFree.verify(audio)
         } else if selectedPort == "bluetooth" {
             guard let device = carPort else { throw NSError(domain:"CallAudio", code:1) }
             try audio.overrideOutputAudioPort(.none)
             try audio.setPreferredInput(device)
+            handsFree.verify(audio)
         } else if selectedPort == "earpiece" {
             try audio.overrideOutputAudioPort(.none)
             try audio.setPreferredInput(audio.availableInputs?.first { $0.portType == .builtInMic })
@@ -283,14 +311,13 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
                 try? plugin.audio.setPreferredInput(nil)
                 try? plugin.audio.overrideOutputAudioPort(.none)
             }
-            if !plugin.interrupted && plugin.output == "bluetooth" {
-                HandsFree.repair(plugin.audio)
-            }
+            if !plugin.interrupted { plugin.handsFree.verify(plugin.audio) }
             plugin.refresh()
         }
         observe(AVAudioSession.interruptionNotification) { plugin, event in
             guard let raw = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
             plugin.interrupted = raw == AVAudioSession.InterruptionType.began.rawValue
+            if plugin.interrupted { plugin.handsFree.reset() }
             plugin.proximity()
             let options = event.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             if !plugin.interrupted && AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
@@ -329,6 +356,7 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
                     self.previousProximity = UIDevice.current.isProximityMonitoringEnabled
                     self.listen()
                 }
+                self.handsFree.reset()
                 self.selectedPort = call.getString("target")
                 self.wantsSpeaker = call.getBool("speaker") == true
                 try self.activate(automatic: call.getBool("automatic") == true)
@@ -339,6 +367,7 @@ final class CallAudio: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func restore() {
+        handsFree.reset()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
         interrupted = false

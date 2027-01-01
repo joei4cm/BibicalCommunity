@@ -3,6 +3,7 @@ import type { NativeAudio } from "./native-output";
 export type Platform = "ios" | "android";
 export type PushSetup = {
   registered: boolean;
+  renewalNeeded?: Platform | null;
   firebaseProject?: string;
   delivery?: {
     expires: number;
@@ -26,6 +27,8 @@ export function callReadiness(
   if (wrongProject(kind, device, server)) return "callWrongProject";
   if (server.notifyCalls === false) return "callSaveFirst";
   if (device.blocked || permission === "denied") return "notifyDenied";
+  if (!device.callsDisabled && permission === "granted" && server.renewalNeeded === kind)
+    return "callTokenExpired";
   if (device.callsDisabled || !server.registered || permission !== "granted") return "callSetupNeeded";
   if (device.microphone === false) return "callMicNeeded";
   if (device.lockScreenDisabled) return "lockScreenDisabled";

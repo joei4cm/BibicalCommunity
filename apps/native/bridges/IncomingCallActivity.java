@@ -45,6 +45,7 @@ public final class IncomingCallActivity extends Activity implements ServiceConne
         super.onResume();
         visible = true;
         updateProximity();
+        execute();
     }
 
     @Override protected void onPause() {
@@ -225,7 +226,11 @@ public final class IncomingCallActivity extends Activity implements ServiceConne
     }
 
     private void execute() {
-        if (service == null || isFinishing() || !hasWindowFocus()) return;
+        if (service == null || !visible || isFinishing() || !hasWindowFocus()) return;
+        if (!service.answered && !NativeCallService.canOpen(this, room, expires)) {
+            finish();
+            return;
+        }
         String next = action;
         action = "show";
         if ("decline".equals(next)) service.decline();

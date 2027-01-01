@@ -220,6 +220,13 @@ final class NativePeer implements PeerConnection.Observer {
         if (sender.setParameters(params)) capped = limit;
     }
 
+    void rebindInput(AudioManager audio) {
+        if (!closed && CallBluetooth.selected(audio)) {
+            inputId = -1;
+            followOutput(audio);
+        }
+    }
+
     void followOutput(AudioManager audio) {
         if (closed) return;
         try {

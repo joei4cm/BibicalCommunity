@@ -10,6 +10,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     static let shared = SystemCalls()
     private let provider: CXProvider
     private var registry: PKPushRegistry?
+    private let handsFree = HandsFreeMonitor()
     private var routeObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
     private var rings = IncomingRings()
@@ -23,6 +24,9 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     ]
     var tokenChanged: (() -> Void)?
     private(set) var token: String?
+    // On a cold launch the ordinary APNs callback can precede PushKit.
+    // Distinguish an outstanding callback from an explicit invalidation.
+    private var awaitingVoipToken = false
 
     private override init() {
         let config = CXProviderConfiguration(localizedName: "加利利")
@@ -53,6 +57,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     func start() {
         guard !defaults.bool(forKey: "callsDisabled"), registry == nil, defaults.string(forKey: endpointKey) != nil else { return }
         let push = PKPushRegistry(queue: .main)
+        awaitingVoipToken = true
         registry = push
         push.delegate = self
         push.desiredPushTypes = [.voIP]
@@ -77,6 +82,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         start()
         var info: [String: Any] = ["callKeyHash": SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()]
         if let value = token { info["voipToken"] = value }
+        else if awaitingVoipToken { info["voipPending"] = true }
         completion(info)
     }
 
@@ -85,6 +91,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         tokenChanged = nil
         rings = IncomingRings()
         registry?.desiredPushTypes = []
+        awaitingVoipToken = false
         registry = nil
         token = nil
         defaults.removeObject(forKey: "callProgress")
@@ -105,12 +112,16 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
 
     func pushRegistry(_ registry: PKPushRegistry, didUpdate credentials: PKPushCredentials, for type: PKPushType) {
         guard type == .voIP, registry === self.registry else { return }
+        awaitingVoipToken = false
         token = credentials.token.map { String(format: "%02x", $0) }.joined()
         tokenChanged?()
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
-        if type == .voIP && registry === self.registry { token = nil; tokenChanged?() }
+        guard type == .voIP, registry === self.registry else { return }
+        awaitingVoipToken = false
+        token = nil
+        tokenChanged?()
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload,
@@ -157,6 +168,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     }
 
     private func stopObservingRoute() {
+        handsFree.reset()
         if let observer = routeObserver { NotificationCenter.default.removeObserver(observer) }
         routeObserver = nil
         if let observer = interruptionObserver { NotificationCenter.default.removeObserver(observer) }
@@ -201,6 +213,8 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {
         guard let call = current, call.id == action.callUUID else { action.fail(); return }
         call.setHeld(action.isOnHold)
+        if call.playing { handsFree.verify(AVAudioSession.sharedInstance()) }
+        else { handsFree.reset() }
         action.fulfill()
     }
 
@@ -217,7 +231,7 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         current?.activate(true)
         stopObservingRoute()
         guard let call = current else { return }
-        HandsFree.repair(session)
+        if call.playing { handsFree.verify(session) }
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: session, queue: .main
         ) { [weak self, weak call] note in
@@ -226,17 +240,18 @@ final class SystemCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             if type == .began {
+                self?.handsFree.reset()
                 call.interrupt(true)
             } else if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
                 call.interrupt(false)
-                HandsFree.repair(session)
+                if call.playing { self?.handsFree.verify(session) }
             }
         }
         routeObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: session, queue: .main
         ) { [weak self, weak call] _ in
             guard let call = call, self?.current === call else { return }
-            HandsFree.repair(session)
+            if call.playing { self?.handsFree.verify(session) }
         }
     }
 
@@ -278,6 +293,7 @@ private final class IncomingAudio: NSObject, RTCPeerConnectionDelegate {
     private var connected = false
     private var closing = false
     private var gate = CallAudioGate()
+    var playing: Bool { gate.playback && !stopped }
     var muted: Bool {
         get { gate.muted }
         set { gate.muted = newValue; applyAudio() }

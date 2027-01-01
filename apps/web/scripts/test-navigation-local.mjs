@@ -226,6 +226,30 @@ try {
       await id("call-refresh").click();
       await card.locator('li[data-done="false"]').nth(3).waitFor();
       await card.getByRole("status").filter({ hasText: /Provider accepted|推送服务已受理/ }).waitFor();
+      // Expired tokens must recover on foreground without a permission prompt.
+      let expired = true;
+      const retire = (route) => {
+        const r = route.request();
+        if (expired && r.method() === "GET")
+          return route.fulfill({ json: { [platform]: true, registered: false, renewalNeeded: platform } });
+        if (expired && r.method() === "PATCH") {
+          if (r.postDataJSON().token !== "f".repeat(64))
+            return route.fulfill({json: {ok:true, updated:false, expired:true}});
+          expired = false;
+        }
+        return route.fallback();
+      };
+      await p.route("**/v1/calls/push", retire);
+      await id("call-refresh").click();
+      await status.filter({ hasText: /expired|已过期/ }).waitFor();
+      await p.evaluate((platform) => {
+        window.shell.fresh = platform === "ios";
+        document.dispatchEvent(new Event("visibilitychange"));
+      }, platform);
+      await status.filter({ hasText: /audio only|只使用语音/ }).waitFor();
+      assert.equal(expired, false);
+      assert.equal(await p.evaluate(() => window.shell.renewals ?? 0), platform === "android" ? 1 : 0);
+      await p.unroute("**/v1/calls/push", retire);
       // Simulate a disconnected Worker. Local revocation must not wait for
       // DELETE and a server registration alone cannot restore lock-screen access.
       await p.route("**/v1/calls/push", route =>

@@ -106,6 +106,22 @@ struct CallPort {
     }
 }
 
+// One repair per mismatched route. A route change callback triggered by
+// setPreferredInput must not cause an endless loop of reconfiguration.
+struct MicRecovery {
+    private var attempted: String?
+
+    mutating func request(input: String?, matched: Bool?) -> Bool {
+        guard let input = input, matched != true else {
+            attempted = nil
+            return false
+        }
+        guard matched == false, attempted != input else { return false }
+        attempted = input
+        return true
+    }
+}
+
 // Keep a single receipt for comparison with this registration's server result.
 struct CallProgress {
     private(set) var expires: Int64 = 0

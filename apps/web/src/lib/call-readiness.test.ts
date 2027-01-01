@@ -105,3 +105,14 @@ it("local opt-out overrides a stale server registration and old call receipt", (
     null,
   );
 });
+
+it("expired registrations request renewal only on the opted-in platform", () => {
+  const expired = { ...server, registered: false, renewalNeeded: "android" as const };
+  assert.equal(callReadiness("android", device, expired, "granted"), "callTokenExpired");
+  assert.equal(callReadiness("ios", device, expired, "granted"), "callSetupNeeded");
+  assert.equal(
+    callReadiness("android", { ...device, callsDisabled: true }, expired, "granted"),
+    "callSetupNeeded",
+  );
+  assert.equal(callReadiness("android", device, expired, "denied"), "notifyDenied");
+});

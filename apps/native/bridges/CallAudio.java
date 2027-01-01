@@ -115,6 +115,30 @@ public class CallAudio extends Plugin {
         } catch (RuntimeException error) { call.reject("Settings unavailable", error); }
     }
 
+    // Only replace a token after the server has confirmed this exact value
+    // was unregistered by FCM. Capacitor unregister() resolves before deletion.
+    @PluginMethod public void renewCallToken(PluginCall call) {
+        String expired = call.getString("expired", "");
+        if (expired.isEmpty() || NativeCallService.disabled(getContext())) {
+            call.reject("Call registration unavailable");
+            return;
+        }
+        try {
+            var messaging = com.google.firebase.messaging.FirebaseMessaging.getInstance();
+            messaging.getToken().addOnCompleteListener(current -> {
+                if (!current.isSuccessful() || NativeCallService.disabled(getContext())) {
+                    call.reject("Call registration unavailable");
+                    return;
+                }
+                if (!expired.equals(current.getResult())) { call.resolve(); return; }
+                messaging.deleteToken().addOnCompleteListener(deleted -> {
+                    if (deleted.isSuccessful()) call.resolve();
+                    else call.reject("Cannot renew call registration");
+                });
+            });
+        } catch (RuntimeException unavailable) { call.reject("Call registration unavailable"); }
+    }
+
     @PluginMethod public void disableCalls(PluginCall call) {
         NativeCallService.disable(getContext());
         call.resolve();
@@ -206,7 +230,10 @@ public class CallAudio extends Plugin {
 
     static boolean preferHeadset(AudioManager audio) {
         if (Build.VERSION.SDK_INT >= 31) {
-            for (AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
+            AudioDeviceInfo current = audio.getCommunicationDevice();
+            var routes = audio.getAvailableCommunicationDevices();
+            if (current != null && headset(current) && routes.contains(current)) return true;
+            for (AudioDeviceInfo device : routes) {
                 if (headset(device) && audio.setCommunicationDevice(device)) return true;
             }
         } else if (audio.isWiredHeadsetOn() || audio.isBluetoothScoOn()) {

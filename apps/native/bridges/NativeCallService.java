@@ -101,7 +101,9 @@ public final class NativeCallService extends Service {
 
     static boolean canOpen(Context c, String room, long expires) {
         if (disabled(c)) return false;
-        if (live != null && live.matches(room, expires) && !live.finished) return true;
+        // A cancellation marks the notice synchronously. The UI-thread
+        // dismissal may still be queued when an old notification is tapped.
+        if (live != null && live.matches(room, expires) && !live.finished && live.answered) return true;
         return expires > System.currentTimeMillis()
                 && configured(c)
                 && c.getSharedPreferences("call-notices", MODE_PRIVATE).getLong(room, 0) == expires;
@@ -187,10 +189,10 @@ public final class NativeCallService extends Service {
     }
 
     boolean attach(String id, long deadline, Runnable changed) {
-        if (finished || (room != null && !matches(id, deadline))) return false;
+        if (finished || (room != null && !matches(id, deadline))
+                || (!answered && !canOpen(this, id, deadline))) return false;
         render = changed;
         if (room != null) return true;
-        if (!canOpen(this, id, deadline)) return false;
         room = id;
         expires = deadline;
         live = this;
@@ -517,6 +519,7 @@ public final class NativeCallService extends Service {
     void focusChanged(int change) {
         if (finished) return;
         interrupted = change != AudioManager.AUDIOFOCUS_GAIN;
+        if (!interrupted && audio != null) bluetooth.verify(audio);
         if (peer != null) peer.mute(muted || interrupted);
         update();
     }
@@ -566,7 +569,9 @@ public final class NativeCallService extends Service {
             }
         };
         audio.registerAudioDeviceCallback(devices, main);
-        bluetooth.observe(audio, this::update);
+        bluetooth.observe(audio, this::update, () -> {
+            if (!finished && !interrupted && peer != null) peer.rebindInput(audio);
+        });
         if (Build.VERSION.SDK_INT >= 31) {
             AudioManager.OnCommunicationDeviceChangedListener listener = output -> {
                 if (finished) return;
@@ -590,10 +595,12 @@ public final class NativeCallService extends Service {
 
     private void preferPrivate() {
         try {
-            if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
+            // Preserve a car selected in the system route picker while other
+            // headset ports are added or removed.
             if (!CallBluetooth.available(audio)) bluetooth.release(audio);
             routeError = !CallAudio.preferHeadset(audio) && !bluetooth.select(audio)
                     && !choose(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
+            if (routeError && Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
         } catch (RuntimeException unavailable) { routeError = true; }
     }
 

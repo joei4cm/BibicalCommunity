@@ -160,3 +160,28 @@ test("FCM preflight checks sender permissions without targeting a device or expo
     });
   }
 });
+
+test("Worker push check distinguishes partial provider bindings without logging unrelated secrets", () => {
+  const path = fileURLToPath(new URL("../../scripts/check-call-bindings.mjs", import.meta.url));
+  const check = (input: string) => {
+    const r = spawnSync(process.execPath, [path], { input, encoding: "utf8" });
+    assert.equal(r.status, 0);
+    assert.doesNotMatch(r.stdout + r.stderr, /unrelated|opaque|CALL_/);
+    return r.stdout;
+  };
+  const list = (...keys: string[]) =>
+    JSON.stringify(
+      ["unrelated", ...keys].map((name) => ({
+        type: "secret_text",
+        name,
+        value: "opaque",
+      })),
+    );
+  const partial = check(list("CALL_FCM_SERVICE_ACCOUNT", "CALL_APNS_TEAM"));
+  assert.match(partial, /FCM sender bindings present/);
+  assert.match(partial, /APNs sender bindings incomplete/);
+  const apple = check(list("CALL_APNS_TEAM", "CALL_APNS_KEY_ID", "CALL_APNS_KEY"));
+  assert.match(apple, /APNs sender bindings present/);
+  assert.match(apple, /FCM sender bindings incomplete/);
+  assert.match(check("opaque"), /Unable to confirm/);
+});

@@ -150,7 +150,11 @@ export function CallAlertSetup({ calls, savedCalls }: { calls: boolean; savedCal
           data-testid="me-enable-notifications"
           onClick={() => void enable()}
         >
-          {t(status === "callSystemRegistered" ? "me.callRenew" : "me.enableNotifications")}
+          {t(
+            status === "callSystemRegistered" || status === "callTokenExpired"
+              ? "me.callRenew"
+              : "me.enableNotifications",
+          )}
         </button>
         {native && settings && (
           <button
