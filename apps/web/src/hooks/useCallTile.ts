@@ -20,16 +20,22 @@ export function useCallTile(
     const tile = ref.current;
     if (!tile) return;
     const viewport = window.visualViewport;
-    const left = (viewport?.offsetLeft ?? 0) + 12;
+    const bar = tile.closest("dialog");
+    const insets = bar && getComputedStyle(bar);
+    const offset = viewport?.offsetLeft ?? 0;
+    const left = offset + 12 + (parseFloat(insets?.paddingLeft ?? "") || 0);
+    const edge =
+      offset + (viewport?.width ?? innerWidth) - (parseFloat(insets?.paddingRight ?? "") || 0);
     const top = Math.max(0, viewport?.offsetTop ?? 0);
     const height = viewport?.height ?? innerHeight;
-    const start = top + (tile.closest("dialog")?.offsetHeight ?? 56) + (height >= 420 ? 66 : 8);
-    const right = Math.max(left, left + (viewport?.width ?? innerWidth) - tile.offsetWidth - 24);
-    // Leave room for the composer and the on-screen keyboard.
-    const bottom = Math.max(
-      start,
-      top + (viewport?.height ?? innerHeight) - tile.offsetHeight - 86,
-    );
+    const start = top + (bar?.offsetHeight ?? 56) + (height >= 420 ? 66 : 8);
+    const right = Math.max(left, edge - tile.offsetWidth - 12);
+    // iOS may resize only the visual viewport when the keyboard appears.
+    // Keep the composer usable even if there is too little space for video.
+    const available = top + height - start - 86;
+    tile.style.maxHeight = Math.max(0, available) + "px";
+    tile.style.visibility = available < 44 ? "hidden" : "";
+    const bottom = Math.max(start, top + height - tile.offsetHeight - 86);
     const c = corner.current;
     tile.style.left = Math.max(left, Math.min(x ?? (c.left ? left : right), right)) + "px";
     tile.style.top = Math.max(start, Math.min(y ?? (c.top ? start : bottom), bottom)) + "px";
@@ -48,7 +54,7 @@ export function useCallTile(
     visualViewport?.addEventListener("scroll", snap);
     return () => {
       drag.current = null;
-      tile.style.left = tile.style.top = "";
+      tile.style.left = tile.style.top = tile.style.maxHeight = tile.style.visibility = "";
       window.removeEventListener("resize", snap);
       visualViewport?.removeEventListener("resize", snap);
       visualViewport?.removeEventListener("scroll", snap);

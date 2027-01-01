@@ -34,6 +34,11 @@ export async function checkCallPicture(page, shot) {
   await id(page, "chat-composer").fill("通话中的草稿");
   await id(page, "call-mute").tap();
   await shot(page, "dragged");
+  await page.setViewportSize({ width: 390, height: 208 });
+  await page.waitForFunction(() => {
+    const box = document.querySelector(".call-remote").getBoundingClientRect();
+    return box.top >= 56 && box.height >= 44 && box.bottom <= innerHeight - 80;
+  });
   await page.setViewportSize({ width: 700, height: 320 });
   await page.waitForFunction(
     () => document.querySelector(".call-remote").getBoundingClientRect().bottom <= innerHeight - 80,

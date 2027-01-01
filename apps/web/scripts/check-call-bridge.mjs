@@ -149,7 +149,6 @@ export async function suspendListener(page) {
 export async function deliverAlert(page) {
   await page.evaluate(() => {
     const s = window.shell;
-    s.suspended = false;
     const data = {
       kind: "incoming-call",
       conversationId: s.room,
@@ -160,6 +159,9 @@ export async function deliverAlert(page) {
     tap({ ...data, expires: "1" });
     tap(data, "dismiss");
     s.deliver = () => {
+      // Background retry timers can fire while assertions run. Only the
+      // real notification tap should bring the simulated radio back online.
+      s.suspended = false;
       tap(data);
       tap(data);
     };
