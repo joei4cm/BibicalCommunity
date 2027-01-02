@@ -872,7 +872,13 @@ export function CallProvider({ children }: { children: ReactNode }) {
                 }
               };
               listenSocksRef.current.set(conversationId, sock);
-            } catch {
+            } catch (error) {
+              // A delayed alert may refer to a room we have since left.
+              // Never drain the listener budget retrying a rejected invitation.
+              if (error instanceof Error && error.message === "forbidden") {
+                if (!closed && priority === conversationId) setPriority(null);
+                return;
+              }
               /* listen optional per convo — retry on next wake */
               if (!closed) scheduleListenWake();
             }

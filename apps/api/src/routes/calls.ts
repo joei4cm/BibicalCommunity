@@ -1,3 +1,4 @@
+import { directRoutes } from "./direct";
 import { readPrivacy } from "../services/privacy-policy";
 import {
   invitationMs,
@@ -26,13 +27,16 @@ import { enforceRateLimit } from "../services/rate-limit";
 
 export const callRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 
+callRoutes.route("/direct", directRoutes);
 callRoutes.get("/push", requireAuth, async (c) => {
   const row = await c.env.DB.prepare(
-    `SELECT u.privacy_json AS privacy, p.payload, p.last_expires, p.last_result
-     FROM users u LEFT JOIN call_push p ON p.session_id=? WHERE u.id=?`,
+    `SELECT u.privacy_json AS privacy, p.payload, p.last_expires, p.last_result,d.deadline AS directDeadline,d.call_key IS NOT NULL AS directCalls
+     FROM users u LEFT JOIN call_push p ON p.session_id=? LEFT JOIN android_direct d ON d.session_id=? WHERE u.id=?`,
   )
-    .bind(c.get("sessionId"), c.get("userId"))
+    .bind(c.get("sessionId"), c.get("sessionId"), c.get("userId"))
     .first<{
+      directDeadline: number | null;
+      directCalls: number;
       privacy: string;
       payload: string | null;
       last_expires: number | null;
@@ -51,6 +55,10 @@ callRoutes.get("/push", requireAuth, async (c) => {
   c.header("Cache-Control", "no-store");
   return c.json({
     ...pushConfig(c.env),
+    direct: !!c.env.CHAT_UPDATES,
+    directCalls: !!row?.directCalls,
+    directDeadline:
+      row?.directCalls && readPrivacy(row.privacy)?.notifyCalls ? row.directDeadline : null,
     registered: !!target,
     renewalNeeded:
       row?.last_result === "expired" && row.payload ? JSON.parse(row.payload).kind : null,
@@ -98,7 +106,13 @@ callRoutes.patch("/push", requireAuth, async (c) => {
   );
 });
 callRoutes.delete("/push", requireAuth, async (c) => {
-  await c.env.DB.prepare("DELETE FROM call_push WHERE session_id=?").bind(c.get("sessionId")).run();
+  const id = c.get("sessionId");
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM call_push WHERE session_id=?").bind(id),
+    c.env.DB.prepare(
+      "UPDATE android_direct SET call_key=NULL,room=NULL,deadline=NULL WHERE session_id=?",
+    ).bind(id),
+  ]);
   return c.json({ ok: true });
 });
 
@@ -299,12 +313,13 @@ callRoutes.get("/native/ws", async (c) => {
     `
     SELECT s.user_id AS userId,u.privacy_json AS privacy FROM conversation_members m
     JOIN conversations d ON d.id=m.conversation_id JOIN users u ON u.id=m.user_id
-    JOIN sessions s ON s.user_id=m.user_id JOIN call_push p ON p.session_id=s.id
+    JOIN sessions s ON s.user_id=m.user_id JOIN devices v ON v.id=s.device_id AND v.revoked=0
+    LEFT JOIN call_push p ON p.session_id=s.id LEFT JOIN android_direct a ON a.session_id=s.id
     WHERE m.conversation_id=? AND m.archived=0 AND d.kind='dm' AND u.tombstoned=0
-      AND s.expires_at>? AND json_extract(p.payload,'$.app')='shell'
-      AND json_extract(p.payload,'$.callKeyHash')=? LIMIT 1`,
+      AND s.expires_at>? AND ((json_extract(p.payload,'$.app')='shell'
+      AND json_extract(p.payload,'$.callKeyHash')=?) OR a.call_key=?) LIMIT 1`,
   )
-    .bind(room, Date.now(), device)
+    .bind(room, Date.now(), device, device)
     .first<{ userId: string; privacy: string }>();
   if (!row || !readPrivacy(row.privacy)?.notifyCalls) return c.text("Forbidden", 403);
   c.set("userId", row.userId);

@@ -45,6 +45,10 @@ export async function installBridge(page, platform) {
       PluginHeaders: [
         header("AppIdentity", ["installed"]),
         header("CallAudio", [
+          "prepareDirect",
+          "startDirect",
+          "stopDirect",
+          "checkDirect",
           "prepareCalls",
           "disableCalls",
           "renewCallToken",
@@ -73,6 +77,16 @@ export async function installBridge(page, platform) {
         if (method === "installed") return { code: 12, version: "1.0.0", signer: "a".repeat(64) };
         if (method === "pictureInPicture") state.pip = !options.close;
         if (method === "callSettings") state.target = options.target;
+        if (method === "checkDirect")
+          return state.directState === "online" ? {state:"ok", millis:56} : {state:"offline",millis:0};
+        if (method === "prepareDirect") return { destination: "8".repeat(64) };
+        if (method === "startDirect") {
+          state.directState = "online";
+          state.directCalls = options.calls;
+          state.directMessages = options.messages;
+          return {};
+        }
+        if (method === "stopDirect") { state.directState = "off"; return {}; }
         if (method === "disableCalls") {
           state.callsDisabled = true;
           state.disables = (state.disables ?? 0) + 1;
@@ -88,6 +102,9 @@ export async function installBridge(page, platform) {
         if (method === "available")
           return {
             push: !state.buildMissing,
+            directState: state.directState,
+            directCalls: state.directCalls,
+            directMessages: state.directMessages,
             callsDisabled: !!state.callsDisabled,
             callStage: state.callStage,
             callExpires: state.callExpires,

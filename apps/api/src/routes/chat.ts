@@ -14,6 +14,7 @@ import * as schema from "../db/schema";
 import { requireAuth, type AuthVars } from "../middleware/auth";
 import { openField } from "../services/field-crypto";
 import { areFriends, isConversationMember } from "../services/access-graph";
+import { directMessage } from "../services/direct";
 import { mintCallId } from "../services/call-push";
 import { enforceRateLimit } from "../services/rate-limit";
 import { channelRoutes, notifyConversation, subscriberEnvelope } from "./channels";
@@ -647,6 +648,12 @@ async function postMessage(
   }
   // Delivery is durable in D1. A notification failure must never cause a resend.
   notifyConversation(c, conversationId);
+  if (body.contentType === "msg" && c.env.CHAT_UPDATES)
+    c.executionCtx.waitUntil(
+      directMessage(c.env, conversationId, member.userId, createdAt).catch(() =>
+        console.warn("Direct message delivery unavailable"),
+      ),
+    );
   return c.json({ id, createdAt, expiresAt }, 201);
 }
 chatRoutes.get("/conversations/:id/messages", async (c) => {

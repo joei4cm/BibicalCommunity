@@ -1,14 +1,57 @@
+import type { Env } from "../env";
+import { directDevice, snapshot } from "../services/direct";
 import { randomToken } from "../services/crypto";
 
 // One hibernating room per conversation. Only the Worker can publish, after a
 // successful insert. Never relay client frames, identities, receipts or bodies.
 export class ChatUpdatesDO implements DurableObject {
   private tickets = new Map<string, { expiry: number; membership: string | null }>();
-  constructor(private state: DurableObjectState) {}
+  constructor(
+    private state: DurableObjectState,
+    private env?: Env,
+  ) {}
 
   async fetch(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname;
     const now = Date.now();
+    if (
+      path === "/direct" &&
+      this.env &&
+      req.headers.get("Upgrade")?.toLowerCase() === "websocket"
+    ) {
+      const key = req.headers.get("X-Direct");
+      if (!key) return new Response(null, { status: 403 });
+      for (const old of this.state.getWebSockets()) old.close(4001, "replaced");
+      const { 0: client, 1: server } = new WebSocketPair();
+      this.state.acceptWebSocket(server);
+      server.serializeAttachment({ direct: key });
+      // Attach before the snapshot. A new message cannot be lost in between.
+      this.state.waitUntil(
+        snapshot(this.env, key)
+          .then((events) => {
+            if (!events) return server.close(4003, "revoked");
+            for (const item of events) server.send(JSON.stringify(item));
+            server.send(JSON.stringify({ kind: "ready", probe: true }));
+          })
+          .catch(() => server.close(1011, "retry")),
+      );
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    if (path === "/direct-event" || path === "/direct-close") {
+      const body = path === "/direct-event" ? await req.text() : "";
+      for (const ws of this.state.getWebSockets()) {
+        try {
+          if (body) ws.send(body);
+          else {
+            ws.send(JSON.stringify({ kind: "revoked" }));
+            ws.close(4003, "revoked");
+          }
+        } catch {
+          /* a reconnect reads a fresh snapshot */
+        }
+      }
+      return new Response(null, { status: 204 });
+    }
     const membership = req.headers.get("X-Membership");
     if (path === "/ticket") {
       // Single-use, short-lived, deliberately not persisted. If the room
@@ -68,7 +111,27 @@ export class ChatUpdatesDO implements DurableObject {
       headers: { "Sec-WebSocket-Protocol": token },
     });
   }
-  async webSocketMessage(ws: WebSocket) {
+  async webSocketMessage(ws: WebSocket, message?: string | ArrayBuffer) {
+    // A single fixed control frame is allowed on registered direct listeners.
+    // Never reflect client data or turn chat subscriptions into a relay.
+    if (message === "probe" && this.env) {
+      const a = ws.deserializeAttachment();
+      if (a?.direct) {
+        const now = Date.now();
+        if (a.checked && now - a.checked < 3000) {
+          ws.send('{"kind":"busy"}');
+          return;
+        }
+        ws.serializeAttachment({ direct: a.direct, checked: now });
+        if (!(await directDevice(this.env, a.direct))) {
+          ws.send('{"kind":"revoked"}');
+          ws.close(4003, "revoked");
+          return;
+        }
+        ws.send('{"kind":"alive"}');
+        return;
+      }
+    }
     ws.close(1008, "receive only");
   }
   async webSocketClose(ws: WebSocket) {

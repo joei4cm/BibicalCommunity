@@ -8,11 +8,11 @@ import android.app.NotificationManager;
 import android.content.Intent;
 import android.service.notification.StatusBarNotification;
 
-import com.google.firebase.messaging.RemoteMessage;
+import java.util.Map;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.robolectric.Robolectric;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
@@ -21,9 +21,46 @@ import org.robolectric.annotation.Config;
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.LEGACY)
 @org.robolectric.annotation.SQLiteMode(org.robolectric.annotation.SQLiteMode.Mode.LEGACY)
 public class CallMessagingTest {
-    private final CallMessagingService service =
-            Robolectric.buildService(CallMessagingService.class).create().get();
+    private final android.content.Context service = RuntimeEnvironment.getApplication();
     private final NotificationManager manager = service.getSystemService(NotificationManager.class);
+
+    @Test public void directSetupFailsClosedAndOnlyStartsForThePendingDigest() throws Exception {
+        assertThrows(java.io.IOException.class, () -> DirectService.prepare(service, "http://example.invalid"));
+        String old = DirectService.prepare(service, "https://example.invalid");
+        String current = DirectService.prepare(service, "https://example.invalid");
+        assertNotEquals(old, current);
+        assertThrows(IllegalStateException.class, () -> DirectService.enable(service, old, true, false));
+        DirectService.enable(service, current, true, false);
+        assertThrows(IllegalStateException.class, () -> DirectService.enable(service, current, true, false));
+        assertTrue(DirectService.enabled(service));
+        DirectService.messagesOff(service);
+        assertFalse(DirectService.enabled(service));
+    }
+
+    @Test public void changingSettingsPreservesActiveListenerAndCannotUndoAnOptOut() throws Exception {
+        String base = "https://example.invalid";
+        String initial = DirectService.prepare(service, base);
+        DirectService.enable(service, initial, true, true);
+        assertEquals(initial, DirectService.prepare(service, base));
+        assertTrue(DirectService.enabled(service));
+        assertTrue(DirectService.wants(service, "messages"));
+        assertThrows(java.io.IOException.class, () -> DirectService.prepare(service, "https://other.invalid"));
+        DirectService.messagesOff(service);
+        assertThrows(IllegalStateException.class, () -> DirectService.enable(service, initial, true, true));
+        assertTrue(DirectService.enabled(service));
+        assertFalse(DirectService.wants(service, "messages"));
+        assertTrue(DirectService.wants(service, "calls"));
+        DirectService.stop(service);
+        assertFalse(DirectService.enabled(service));
+    }
+
+    @Test public void directRetrySpreadsBurstsAndCapsPowerCost() {
+        assertEquals(1600L, DirectService.backoff(0, 0));
+        assertEquals(4000L, DirectService.backoff(1, 0.5));
+        assertEquals(32000L, DirectService.backoff(4, 0.5));
+        assertEquals(96000L, DirectService.backoff(1000, 0));
+        assertEquals(144000L, DirectService.backoff(1000, 1));
+    }
 
     @Test public void progressRejectsLateAndDuplicateUpdatesAndClearsOnLogout() {
         var state = service.getSharedPreferences("call-progress", 0);
@@ -62,13 +99,10 @@ public class CallMessagingTest {
     }
 
     private void deliver(String kind, long expires) {
-        service.onMessageReceived(
-                new RemoteMessage.Builder("test")
-                        .setMessageId("message")
-                        .addData("kind", kind)
-                        .addData("conversationId", "room")
-                        .addData("expires", Long.toString(expires))
-                        .build());
+        CallAlerts.receive(service, Map.of(
+                "kind", kind,
+                "conversationId", "room",
+                "expires", Long.toString(expires)), "message");
     }
 
     @Test
@@ -96,14 +130,14 @@ public class CallMessagingTest {
 
     @Test
     public void keyguardOverridesAStillResumedWebView() {
-        CallMessagingService.resumed = true;
+        CallAlerts.resumed = true;
         try {
             shadowOf(service.getSystemService(android.app.KeyguardManager.class))
                     .setKeyguardLocked(true);
             deliver("incoming-call", System.currentTimeMillis() + 26000);
             assertEquals(1, manager.getActiveNotifications().length);
         } finally {
-            CallMessagingService.resumed = false;
+            CallAlerts.resumed = false;
         }
     }
 
@@ -121,15 +155,12 @@ public class CallMessagingTest {
         assertTrue(hash.matches("[a-f0-9]{64}"));
         assertEquals(hash, NativeCallService.configure(service, "https://example.invalid"));
         assertNull(NativeCallService.configure(service, "http://example.invalid"));
-        service.onMessageReceived(
-                new RemoteMessage.Builder("test")
-                        .setMessageId("message")
-                        .addData("systemCall", "1")
-                        .addData("video", "true")
-                        .addData("kind", "incoming-call")
-                        .addData("conversationId", "room")
-                        .addData("expires", Long.toString(deadline))
-                        .build());
+        CallAlerts.receive(service, Map.of(
+                "systemCall", "1",
+                "video", "true",
+                "kind", "incoming-call",
+                "conversationId", "room",
+                "expires", Long.toString(deadline)), "message");
         Notification call = manager.getActiveNotifications()[0].getNotification();
         Intent intent = shadowOf(call.contentIntent).getSavedIntent();
         assertEquals(IncomingCallActivity.class.getName(), intent.getComponent().getClassName());

@@ -11,7 +11,7 @@ export function nativePlatform() {
   return platform === "ios" || platform === "android" ? platform : null;
 }
 
-async function capabilities() {
+export async function capabilities() {
   const { callAudio } = await import("./call-output");
   const { plugin } = await callAudio();
   return plugin.available();
@@ -150,10 +150,10 @@ export async function enableAlerts(calls: boolean) {
   }
 }
 
-export async function disableCallAlerts() {
+export async function disableCallAlerts(keepMessages = false) {
   if (nativePlatform()) {
     const results = await Promise.allSettled([
-      stopDeviceCalls(),
+      stopDeviceCalls(keepMessages),
       api(path, { method: "DELETE", keepalive: true }),
     ]);
     if (results.some((result) => result.status === "rejected")) throw new Error("pushUnavailable");
@@ -175,9 +175,17 @@ export function onCallAlert(wake: (id: string) => void) {
   const message = (event: MessageEvent) => handle(event.data);
   navigator.serviceWorker?.addEventListener("message", message);
   const kind = nativePlatform();
+  const direct =
+    kind === "android"
+      ? import("./call-output")
+          .then(({ callAudio }) => callAudio())
+          .then(({ plugin }) => plugin.addListener("directRing", handle))
+          .catch(() => undefined)
+      : null;
   const listeners = kind
     ? import("@capacitor/push-notifications")
         .then(async ({ PushNotifications: p }) => {
+          if (kind === "android" && !(await capabilities()).push) return [];
           // Renew only an existing opt-in. A cold start can race the first
           // network connection, and token rotation can happen while offline.
           let updating = Promise.resolve();
@@ -319,6 +327,7 @@ export function onCallAlert(wake: (id: string) => void) {
   return () => {
     active = false;
     navigator.serviceWorker?.removeEventListener("message", message);
+    void direct?.then((sub) => sub?.remove()).catch(() => {});
     void listeners?.then((items) => items.forEach((item) => void item.remove()));
   };
 }
@@ -327,6 +336,7 @@ export function closeCallAlert(id: string) {
   if (nativePlatform()) {
     void import("@capacitor/push-notifications")
       .then(async ({ PushNotifications: p }) => {
+        if (nativePlatform() === "android" && !(await capabilities()).push) return;
         const { notifications } = await p.getDeliveredNotifications();
         const matching = notifications.filter(
           (n) =>

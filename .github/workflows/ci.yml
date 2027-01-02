@@ -134,7 +134,9 @@ jobs:
           WRANGLER_SEND_METRICS: "false"
         run: |
           # Local signaling only. This placeholder cannot sign an APNs request.
-          pnpm --filter @logoshome/api exec wrangler dev --local --port 8793 \
+          store="$RUNNER_TEMP/direct-d1"
+          pnpm --filter @logoshome/api exec wrangler d1 migrations apply logoshome --local --persist-to "$store"
+          pnpm --filter @logoshome/api exec wrangler dev --local --persist-to "$store" --port 8793 \
             --var 'TURN_URIS:["turn:127.0.0.1:3478"]' --var 'CALL_APNS_TEAM:local' \
             --var 'CALL_APNS_KEY_ID:local' --var 'CALL_APNS_KEY:-----BEGIN PRIVATE KEY-----' \
             > "$RUNNER_TEMP/native-worker.log" 2>&1 &
@@ -142,6 +144,7 @@ jobs:
           trap 'kill "$worker" || true' EXIT
           curl -fsS --retry 20 --retry-delay 2 --retry-all-errors http://127.0.0.1:8793/health
           node apps/api/scripts/check-native-answer.mjs
+          node apps/api/scripts/check-android-direct.mjs
       - name: Compile Expo Android and iOS Hermes bundles
         working-directory: apps/mobile
         env:

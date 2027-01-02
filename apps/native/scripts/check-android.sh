@@ -108,6 +108,7 @@ if [[ -f "$fixture" ]]; then
   adb shell input keyevent KEYCODE_SLEEP
   check_storage calls calls-verified
   adb shell locksettings clear --old "$pin" >/dev/null
+  echo "::notice::Android 15 direct foreground service, offline check, private lock-screen message, deduplication and stop verified"
   echo "::notice::Android 15 PIN keyguard remained locked through native answer and hangup"
   echo "::notice::Android 15 foreground WebView entered system picture-in-picture via the call plugin"
   adb shell appops set app.logoshome.shell USE_FULL_SCREEN_INTENT default

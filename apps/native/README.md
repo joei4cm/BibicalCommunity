@@ -61,7 +61,8 @@ For APK-only publication, run Package on main with `publish_android=true` and
 `release_tag=vX.Y.Z` matching the synchronized packages. Use a new tag and a
 higher version code than the previous release. This mode discloses missing
 Firebase support unless push is required, in which case publication fails.
-Full releases still require Firebase. Preserve the generated HTML comment
+Android 8+ builds without Firebase support user-enabled direct alerts.
+Set `REQUIRE_CALL_PUSH=true` only to mandate the optional provider. Preserve the generated HTML comment
 in the release notes. It carries the verified public certificate fingerprint
 and Android version code used by the update check. Redeploy Pages after a
 release to refresh the rate-limit fallback. Verify the public download with

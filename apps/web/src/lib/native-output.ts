@@ -8,6 +8,10 @@ export type NativeAudio = {
   route(options: { speaker: boolean; automatic: boolean; target?: Output }): Promise<Status>;
   current(): Promise<Status>;
   addListener(
+    name: "directRing" | "openChats",
+    cb: (event: Record<string, unknown>) => void,
+  ): Promise<{ remove(): Promise<void> }>;
+  addListener(
     name: "routeChanged",
     cb: (event: Status) => void,
   ): Promise<{ remove(): Promise<void> }>;
@@ -19,9 +23,22 @@ export type NativeAudio = {
   }): Promise<{ callKeyHash?: string; voipToken?: string; voipPending?: boolean }>;
   renewCallToken?(options: { expired: string }): Promise<void>;
   callSettings?(options: { target: "app" | "fullScreen" | "channel" }): Promise<void>;
-  disableCalls?(): Promise<void>;
+  disableCalls?(options?: { keepMessages: boolean }): Promise<void>;
+  prepareDirect?(options: { base: string }): Promise<{ destination: string }>;
+  startDirect?(options: { destination: string; messages: boolean; calls: boolean }): Promise<void>;
+  checkDirect?(): Promise<{
+    state: "ok" | "busy" | "failed" | "waiting" | "offline" | "unsupported";
+    millis: number;
+  }>;
+  stopDirect?(): Promise<void>;
+  directMessagesOff?(): Promise<void>;
   available(): Promise<{
     push: boolean;
+    directState?: "online" | "waiting" | "offline" | "off";
+    directMessages?: boolean;
+    directCalls?: boolean;
+    notifications?: boolean;
+    restricted?: boolean;
     callsDisabled?: boolean;
     firebaseProject?: string;
     callExpires?: number;

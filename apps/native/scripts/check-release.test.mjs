@@ -14,7 +14,7 @@ test("mobile credentials are optional for CI and desktop-only builds", () => {
   assert.deepEqual(config({ DESKTOP_ONLY: "true", RELEASE_TAG: "v0.1.27" }).errors, []);
   assert.ok(config({ DESKTOP_ONLY: "true", RELEASE_TAG: "v0.1.26" }).errors.length);
 });
-test("Android release requires signing, Firebase and an exact version", () => {
+test("Android release requires signing and an exact version", () => {
   const env = {
     FULL_RELEASE: "true",
     HAS_ANDROID_KEYSTORE_BASE64: "true",
@@ -24,13 +24,14 @@ test("Android release requires signing, Firebase and an exact version", () => {
     HAS_FCM_ANDROID_CONFIG: "true",
   };
   assert.deepEqual(config(env).errors, []);
+  assert.deepEqual(config({ ...env, HAS_FCM_ANDROID_CONFIG: "false" }).errors, []);
   assert.equal(config(env).tag, "v0.1.27");
   assert.match(
     config({ GITHUB_REF: "refs/tags/v0.1.27" }).errors.join(),
     /ANDROID_KEYSTORE_BASE64/,
   );
   assert.match(
-    config({ ...env, HAS_FCM_ANDROID_CONFIG: "false" }).errors.join(),
+    config({ ...env, HAS_FCM_ANDROID_CONFIG: "false", REQUIRE_CALL_PUSH: "true" }).errors.join(),
     /FCM_ANDROID_CONFIG/,
   );
   assert.ok(config({ ...env, RELEASE_TAG: "v0.1.27-hash" }).errors.length);
@@ -70,7 +71,7 @@ test("standalone Android publishing checks the pinned key, branch, tag and push 
     assert.ok(config({ ...env, ...entry }).errors.length);
 });
 
-test("signed Android device rehearsal requires main, persistent signing and Firebase without publishing", () => {
+test("signed Android device rehearsal requires main, persistent signing without publishing", () => {
   const preview = {
     GITHUB_EVENT_NAME: "workflow_dispatch",
     VERIFY_ANDROID: "true",
@@ -86,7 +87,7 @@ test("signed Android device rehearsal requires main, persistent signing and Fire
     { GITHUB_REF: "refs/heads/feature" },
     { GITHUB_EVENT_NAME: "pull_request" },
     { FULL_RELEASE: "true" },
-    { HAS_FCM_ANDROID_CONFIG: "false" },
+    { HAS_FCM_ANDROID_CONFIG: "false", REQUIRE_CALL_PUSH: "true" },
     { HAS_ANDROID_CERT_SHA256: "false" },
     { ANDROID_ONLY: "true", RELEASE_TAG: "v0.1.27" },
   ])

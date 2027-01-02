@@ -19,7 +19,7 @@ import java.lang.reflect.Method;
 import java.util.Map;
 
 // The PR-only instrumentation is signed alongside the app. Inject at the
-// decoded FCM boundary so the shipping manifest has no test entry point.
+// decoded direct socket boundary so the shipping manifest has no test entry point.
 final class CallNotificationCheck {
     private static Method method(Context c, String owner, String name, Class<?>... types)
             throws Exception {
@@ -48,8 +48,7 @@ final class CallNotificationCheck {
     private static void send(Method receive, Context c, String kind, long expires) throws Exception {
         Map<String, String> data = Map.of("kind", kind, "conversationId", "probe",
                 "expires", String.valueOf(expires), "systemCall", "1");
-        if (Boolean.TRUE.equals(receive.invoke(null, c, data, "pr-check")))
-            throw new AssertionError("Unexpected foreground delivery");
+        receive.invoke(null, c, new org.json.JSONObject(data));
     }
 
     private static TextView control(View view, String name) {
@@ -124,7 +123,22 @@ final class CallNotificationCheck {
         for (int i = 0; i < 50 && !c.getSystemService(KeyguardManager.class).isDeviceLocked(); i++)
             SystemClock.sleep(100);
         assertLocked(c);
-        Method receive = method(c, "CallMessagingService", "receive", Context.class, Map.class, String.class);
+        Method receive = method(c, "DirectService", "deliver", Context.class, org.json.JSONObject.class);
+        var message = new org.json.JSONObject().put("kind","message").put("at", 42);
+        receive.invoke(null,c,message);
+        boolean found = false;
+        for (int i = 0; i < 40 && !found; i++) {
+            SystemClock.sleep(100);
+            for (var n : manager.getActiveNotifications())
+                if (n.getId() == 72 && n.getNotification().visibility == Notification.VISIBILITY_PRIVATE)
+                    found = true;
+        }
+        if (!found) throw new AssertionError("Missing private message");
+        manager.cancel(72);
+        SystemClock.sleep(300);
+        receive.invoke(null,c,message);
+        for (var n : manager.getActiveNotifications())
+            if (n.getId() == 72) throw new AssertionError("Duplicate message");
         Method disable = method(c, "NativeCallService", "disable", Context.class);
         Method setup = method(c, "NativeCallService", "configure", Context.class, String.class);
         setup.invoke(null, c, "https://example.invalid");
@@ -152,6 +166,10 @@ final class CallNotificationCheck {
         send(receive, c, "incoming-call", expires + 2000);
         SystemClock.sleep(500);
         if (find(manager) != null) throw new AssertionError("Ring after local opt-out");
+        method(c, "DirectService", "stop", Context.class).invoke(null, c);
+        receive.invoke(null,c,message.put("at",43));
+        for (var item : manager.getActiveNotifications())
+            if (item.getId() == 72) throw new AssertionError("Message after stop");
         assertLocked(c);
     }
 }

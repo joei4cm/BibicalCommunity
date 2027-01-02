@@ -18,6 +18,7 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
 @CapacitorPlugin(name = "CallAudio", permissions = {
+    @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }),
     @Permission(alias = "microphone", strings = { Manifest.permission.RECORD_AUDIO })
 })
 public class CallAudio extends Plugin {
@@ -98,7 +99,7 @@ public class CallAudio extends Plugin {
     @PluginMethod public void prepareCalls(PluginCall call) {
         if (call.getBoolean("prompt", false)) NativeCallService.optIn(getContext());
         if (Build.VERSION.SDK_INT >= 26 && call.getBoolean("prompt", false))
-            CallMessagingService.ensureChannel(getContext().getSystemService(android.app.NotificationManager.class));
+            CallAlerts.ensureChannel(getContext().getSystemService(android.app.NotificationManager.class));
         // A locked device may require unlocking to grant a first-time permission.
         // Request it during explicit setup only, never on token refresh or resume.
         if (Build.VERSION.SDK_INT >= 26 && call.getBoolean("prompt", false) && !hasMicrophone()) {
@@ -126,7 +127,7 @@ public class CallAudio extends Plugin {
                 android.content.Intent settings = new android.content.Intent(
                         android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                         .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getContext().getPackageName())
-                        .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, CallMessagingService.CHANNEL);
+                        .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, CallAlerts.CHANNEL);
                 try {
                     getActivity().startActivity(settings);
                     call.resolve();
@@ -145,28 +146,68 @@ public class CallAudio extends Plugin {
     // Only replace a token after the server has confirmed this exact value
     // was unregistered by FCM. Capacitor unregister() resolves before deletion.
     @PluginMethod public void renewCallToken(PluginCall call) {
-        String expired = call.getString("expired", "");
-        if (expired.isEmpty() || NativeCallService.disabled(getContext())) {
-            call.reject("Call registration unavailable");
+        CallMessagingService.renew(getContext(),call);
+    }
+
+    @Override protected void handleOnNewIntent(android.content.Intent intent) {
+        if (DirectService.OPEN.equals(intent.getAction())) {
+            intent.setAction(null);
+            notifyListeners("openChats", new JSObject(), true);
+        }
+    }
+
+    @PluginMethod public void prepareDirect(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 33 && getContext().checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissionForAlias("notifications", call, "finishDirect");
+            return;
+        }
+        finishDirect(call);
+    }
+
+    @PermissionCallback private void finishDirect(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 26 || !getContext().getSystemService(
+                android.app.NotificationManager.class).areNotificationsEnabled()) {
+            call.reject("Notifications disabled");
             return;
         }
         try {
-            var messaging = com.google.firebase.messaging.FirebaseMessaging.getInstance();
-            messaging.getToken().addOnCompleteListener(current -> {
-                if (!current.isSuccessful() || NativeCallService.disabled(getContext())) {
-                    call.reject("Call registration unavailable");
-                    return;
-                }
-                if (!expired.equals(current.getResult())) { call.resolve(); return; }
-                messaging.deleteToken().addOnCompleteListener(deleted -> {
-                    if (deleted.isSuccessful()) call.resolve();
-                    else call.reject("Cannot renew call registration");
-                });
-            });
-        } catch (RuntimeException unavailable) { call.reject("Call registration unavailable"); }
+            JSObject result = new JSObject();
+            result.put("destination", DirectService.prepare(getContext(),call.getString("base","")));
+            call.resolve(result);
+        } catch (Exception error) { call.reject("Cannot prepare listener"); }
+    }
+
+    @PluginMethod public void startDirect(PluginCall call) {
+        try {
+            DirectService.enable(getContext(),call.getString("destination"),call.getBoolean("messages",false),call.getBoolean("calls",false));
+            call.resolve();
+        } catch (RuntimeException error) { call.reject("Cannot start listener"); }
+    }
+
+    @PluginMethod public void checkDirect(PluginCall call) {
+        DirectService.checkNow((state, millis) -> {
+            JSObject result = new JSObject();
+            result.put("state", state);
+            result.put("millis", millis);
+            call.resolve(result);
+        });
+    }
+
+    @PluginMethod public void stopDirect(PluginCall call) {
+        DirectService.stop(getContext());
+        call.resolve();
+    }
+
+    @PluginMethod public void directMessagesOff(PluginCall call) {
+        DirectService.messagesOff(getContext());
+        call.resolve();
     }
 
     @PluginMethod public void disableCalls(PluginCall call) {
+        if (call.getBoolean("keepMessages",false) && DirectService.wants(getContext(),"messages"))
+            DirectService.callsOff(getContext());
+        else DirectService.stop(getContext());
         NativeCallService.disable(getContext());
         call.resolve();
     }
@@ -179,8 +220,14 @@ public class CallAudio extends Plugin {
         result.put("callsDisabled", NativeCallService.disabled(getContext()));
         result.put("nativeCalls", Build.VERSION.SDK_INT >= 26);
         if (Build.VERSION.SDK_INT >= 26) {
+            result.put("directMessages", DirectService.wants(getContext(),"messages"));
+            result.put("directCalls", DirectService.wants(getContext(),"calls") && NativeCallService.configured(getContext()));
+            result.put("directState", DirectService.state(getContext()));
+            result.put("restricted", Build.VERSION.SDK_INT >= 28 &&
+                    getContext().getSystemService(android.app.ActivityManager.class).isBackgroundRestricted());
+            result.put("notifications", getContext().getSystemService(android.app.NotificationManager.class).areNotificationsEnabled());
             android.app.NotificationChannel channel = getContext().getSystemService(
-                android.app.NotificationManager.class).getNotificationChannel(CallMessagingService.CHANNEL);
+                android.app.NotificationManager.class).getNotificationChannel(CallAlerts.CHANNEL);
             if (channel != null) {
                 result.put("quietChannel", channel.getImportance() < android.app.NotificationManager.IMPORTANCE_HIGH
                         || channel.getSound() == null);
@@ -389,9 +436,24 @@ public class CallAudio extends Plugin {
         }
     }
 
-    @Override protected void handleOnResume() { changed(); }
+    // Only hand off to the active WebView. The authenticated signaling
+    // connection still has to confirm the invitation before displaying it.
+    private static java.lang.ref.WeakReference<CallAudio> active = new java.lang.ref.WeakReference<>(null);
+    static void directRing(java.util.Map<String, String> data) {
+        CallAudio plugin = active.get();
+        if (plugin == null) return;
+        JSObject event = new JSObject();
+        for (String key : new String[]{"kind", "conversationId", "expires"}) event.put(key, data.get(key));
+        plugin.notifyListeners("directRing", event, true);
+    }
+
+    @Override protected void handleOnResume() {
+        active = new java.lang.ref.WeakReference<>(this);
+        changed();
+    }
 
     @Override protected void handleOnDestroy() {
+        if (active.get() == this) active.clear();
         try { restore(); } catch (RuntimeException ignored) { /* Already detached. */ }
         super.handleOnDestroy();
     }

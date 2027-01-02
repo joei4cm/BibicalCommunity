@@ -184,6 +184,57 @@ try {
         window.dispatchEvent(new Event("focus"));
       });
       await status.filter({ hasText: /build has no push|安装包未启用/ }).waitFor();
+      if (platform === "android") {
+        const network = (state) => p.evaluate((value) => {
+          window.shell.directState = value;
+          window.dispatchEvent(new Event("focus"));
+        }, state);
+        await p.evaluate(() => { window.shell.noMic = true; });
+        await network("off");
+        await id("direct-start").click();
+        await id("direct-alerts").locator('[data-state="online"]').waitFor();
+        await id("direct-alerts").getByText(/Message alerts are on|已开启消息提醒/).waitFor();
+        assert.equal(await p.evaluate(() => window.shell.directCalls), false);
+        assert.equal(await p.evaluate(() => window.shell.directMessages), true);
+        await p.evaluate(() => { window.shell.noMic = false; });
+        await id("direct-start").click();
+        await p.waitForFunction(() => window.shell.directCalls === true);
+        assert.equal(await status.count(), 0);
+        // Dispatch twice through the actual provider. A revoked membership
+        // must fail closed without starting a retry loop in the background.
+        let attempts = 0;
+        const count = (req) => {
+          if (req.url().endsWith("/v1/chat/calls") && req.postDataJSON()?.conversationId === "older-room") attempts++;
+        };
+        p.on("request",count);
+        const denied = p.waitForResponse(r => r.url().endsWith("/v1/chat/calls") && r.status() === 403);
+        await p.evaluate(() => {
+          const ring = {kind:"incoming-call",conversationId:"older-room",expires:String(Date.now()+20000)};
+          window.shell.emit("directRing",ring);
+          window.shell.emit("directRing",ring);
+        });
+        await denied;
+        await id("direct-check").click();
+        await id("direct-result").filter({hasText:"56"}).waitFor();
+        await network("offline");
+        await id("direct-alerts").locator('[data-state="offline"]').waitFor();
+        await id("direct-check").click();
+        await id("direct-result").filter({hasText:/Waiting for a network|没有可用网络/}).waitFor();
+        await network("online");
+        await id("direct-alerts").locator('[data-state="online"]').waitFor();
+        await id("direct-check").click();
+        await id("direct-result").filter({hasText:"56"}).waitFor();
+        console.log("Direct message-only mode, microphone recovery and live status checks passed");
+        if (process.env.MEDIA_SHOTS)
+          await id("direct-alerts").screenshot({ path: process.env.MEDIA_SHOTS + "/direct-ui.png" });
+        await id("direct-stop").click();
+        await id("direct-alerts").locator('[data-state="off"]').waitFor();
+        await network(null);
+        p.off("request",count);
+        assert.equal(attempts,1);
+        await status.waitFor();
+        console.log("Android direct setup, offline/online status, stop and provider fallback passed");
+      }
       await p.evaluate(() => {
         window.shell.buildMissing = false;
         window.shell.noMic = true;

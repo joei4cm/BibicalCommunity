@@ -32,16 +32,32 @@ export function configureAndroid() {
   } else if (process.env.REQUIRE_CALL_PUSH === "true") {
     throw new Error("FCM_ANDROID_CONFIG is required for this build");
   } else {
-    console.warn("::warning::No Firebase configuration. Android background push disabled.");
+    console.log("Building Android with native direct alerts only.");
+    return false;
   }
+  return true;
 }
 
-export function callService(xml) {
+export function callService(xml, firebase = true) {
+  if (!xml.includes('android:name=".DirectService"'))
+    xml = xml.replace(
+      "</application>",
+      `
+        <service android:name=".DirectService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled ongoing connection for messaging and incoming call alerts without Google services" />
+        </service>
+    </application>`,
+    );
   if (!xml.includes('android:name=".OutboxJob"'))
-    xml = xml.replace("</application>",`
+    xml = xml.replace(
+      "</application>",
+      `
         <service android:name=".OutboxJob" android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
-    </application>`);
+    </application>`,
+    );
   if (!xml.includes('android:name=".IncomingCallActivity"'))
     xml = xml.replace(
       "</application>",
@@ -55,6 +71,14 @@ export function callService(xml) {
             android:foregroundServiceType="microphone" />
     </application>`,
     );
+  if (!firebase)
+    return xml
+      .replace(
+        /<service android:name="com\.capacitorjs\.plugins\.pushnotifications\.MessagingService"[^>]*\/>/,
+        "",
+      )
+      .replace(/<service android:name="\.CallMessagingService"[\s\S]*?<\/service>/, "")
+      .replace(/<meta-data android:name="com\.google\.firebase\.messaging[^>]*\/>/, "");
   if (xml.includes('android:name=".CallMessagingService"')) return xml;
   if (!xml.includes("</application>")) throw new Error("Missing Android application");
   if (!xml.includes("xmlns:tools="))

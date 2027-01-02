@@ -59,8 +59,8 @@ export function checkRelease(env, version) {
       ],
     ],
     [
-      "Android background calls",
-      full || preview || (android && env.REQUIRE_CALL_PUSH === "true"),
+      "Android Firebase alerts",
+      (full || preview || android) && env.REQUIRE_CALL_PUSH === "true",
       ["FCM_ANDROID_CONFIG"],
     ],
     [

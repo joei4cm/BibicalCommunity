@@ -74,16 +74,16 @@ public class CallAudioTest {
     @Test public void existingQuietChannelIsDetectedAndNotOverwritten() {
         android.app.NotificationManager manager = app.getSystemService(android.app.NotificationManager.class);
         android.app.NotificationChannel silent = new android.app.NotificationChannel(
-            CallMessagingService.CHANNEL, "Calls", android.app.NotificationManager.IMPORTANCE_LOW);
+            CallAlerts.CHANNEL, "Calls", android.app.NotificationManager.IMPORTANCE_LOW);
         silent.setSound(null, null);
         manager.createNotificationChannel(silent);
-        CallMessagingService.ensureChannel(manager);
+        CallAlerts.ensureChannel(manager);
         JSObject[] reply = {null};
         audio.available(new PluginCall(null, "CallAudio", "test", "available", new JSObject()) {
             @Override public void resolve(JSObject data) { reply[0] = data; }
         });
         assertTrue(reply[0].optBoolean("quietChannel"));
-        assertNull(manager.getNotificationChannel(CallMessagingService.CHANNEL).getSound());
+        assertNull(manager.getNotificationChannel(CallAlerts.CHANNEL).getSound());
     }
 
     @Test public void switchRefusalAndHangupRestoreSession() {
