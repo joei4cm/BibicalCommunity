@@ -49,6 +49,8 @@ export async function installBridge(page, platform) {
           "startDirect",
           "stopDirect",
           "checkDirect",
+          "setDirectRestore",
+          "dismissRing",
           "prepareCalls",
           "disableCalls",
           "renewCallToken",
@@ -77,16 +79,20 @@ export async function installBridge(page, platform) {
         if (method === "installed") return { code: 12, version: "1.0.0", signer: "a".repeat(64) };
         if (method === "pictureInPicture") state.pip = !options.close;
         if (method === "callSettings") state.target = options.target;
+        if (method === "setDirectRestore") { state.restore = options.enabled; return {}; }
         if (method === "checkDirect")
           return state.directState === "online" ? {state:"ok", millis:56} : {state:"offline",millis:0};
-        if (method === "prepareDirect") return { destination: "8".repeat(64) };
+        if (method === "prepareDirect") {
+          state.destination ??= (crypto.randomUUID()+crypto.randomUUID()).replaceAll("-", "");
+          return { destination: state.destination };
+        }
         if (method === "startDirect") {
           state.directState = "online";
           state.directCalls = options.calls;
           state.directMessages = options.messages;
           return {};
         }
-        if (method === "stopDirect") { state.directState = "off"; return {}; }
+        if (method === "stopDirect") { state.destination = null; state.directState = "off"; return {}; }
         if (method === "disableCalls") {
           state.callsDisabled = true;
           state.disables = (state.disables ?? 0) + 1;
@@ -103,6 +109,10 @@ export async function installBridge(page, platform) {
           return {
             push: !state.buildMissing,
             directState: state.directState,
+            directRestore: state.restore ?? true,
+            batteryExempt: false,
+            manufacturer: "Xiaomi",
+            powerSave: true,
             directCalls: state.directCalls,
             directMessages: state.directMessages,
             callsDisabled: !!state.callsDisabled,

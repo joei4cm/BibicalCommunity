@@ -78,6 +78,7 @@ public final class DirectService extends Service {
     }
 
     static synchronized void stop(Context c) {
+        if (wants(c, "calls")) CallAlerts.forget();
         prefs(c).edit().clear().apply();
         file(c).delete();
         status="waiting";
@@ -89,8 +90,15 @@ public final class DirectService extends Service {
     private String runningDigest = "";
     static final String OPEN = "app.logoshome.shell.OPEN_CHATS";
 
-    // A task killer may suppress START_STICKY. Only resume a previous opt-in
-    // from a visible activity, never a boot receiver or a repeating alarm.
+    static boolean restoreEnabled(Context c) {
+        return prefs(c).getBoolean("restore", true);
+    }
+
+    static synchronized void setRestore(Context c, boolean value) {
+        if (enabled(c)) prefs(c).edit().putBoolean("restore", value).apply();
+    }
+
+    // A visible launch is also a recovery opportunity if the OS denied background start.
     static void foreground(Context c) {
         DirectService live = instance;
         if (live != null && enabled(c)) live.main.post(() -> live.check(false, null));
@@ -127,7 +135,8 @@ public final class DirectService extends Service {
         return builder
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle("加利利 · 后台直连")
-            .setContentText("online".equals(status) ? "已连接" : "offline".equals(status) ? "等待网络" : "正在连接")
+            .setContentText("online".equals(status) ? "已连接" : "sleeping".equals(status)
+                ? "系统休眠中 · 网络恢复后补收" : "offline".equals(status) ? "等待网络" : "正在连接")
             .setContentIntent(app(this,false)).setOnlyAlertOnce(true).setOngoing(true)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel,"停止",stop).build();
     }
@@ -188,6 +197,51 @@ public final class DirectService extends Service {
     private final DirectHealth health = new DirectHealth();
     private boolean validated;
     private boolean blocked;
+    private boolean sleeping;
+    private boolean listening;
+    private final BroadcastReceiver powerEvents = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent event) {
+            if (closed || !enabled(c)) return;
+            if (Intent.ACTION_SCREEN_OFF.equals(event.getAction())) CallAlerts.background(c);
+            refreshPower();
+            if (Intent.ACTION_SCREEN_ON.equals(event.getAction())) check(false, null);
+        }
+    };
+
+    static boolean idleRestricted(Context context) {
+        PowerManager power = context.getSystemService(PowerManager.class);
+        return power.isDeviceIdleMode() && !power.isIgnoringBatteryOptimizations(context.getPackageName());
+    }
+
+    private void refreshPower() {
+        boolean next = idleRestricted(this);
+        if (next == sleeping) return;
+        sleeping = next;
+        reconcile();
+    }
+
+    private void listenForPower() {
+        IntentFilter filter = new IntentFilter(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(powerEvents, filter, RECEIVER_NOT_EXPORTED);
+        else registerReceiver(powerEvents, filter);
+        listening = true;
+        refreshPower();
+    }
+
+    // No timed wakeup. Once network use is suspended there must be no socket
+    // ping, handshake timeout, or retry timer left to fire in a maintenance window.
+    private void reconcile() {
+        clearSocket();
+        if (sleeping || blocked || current == null) {
+            update(sleeping ? "sleeping" : "offline");
+            return;
+        }
+        attempts = 0;
+        update("waiting");
+        main.postDelayed(retry, 400);
+    }
     private long lastRetry = -1;
     private final Handler main=new Handler(Looper.getMainLooper());
     private ConnectivityManager networks;
@@ -201,7 +255,7 @@ public final class DirectService extends Service {
     private final Runnable probeTimeout = () -> lost(socket, false);
 
     private void check(boolean recovered, DirectHealth.Result callback) {
-        if (closed || !enabled(this) || current == null || blocked) {
+        if (closed || !enabled(this) || current == null || blocked || sleeping) {
             if (callback != null) callback.complete("offline", 0);
             return;
         }
@@ -235,9 +289,7 @@ public final class DirectService extends Service {
         @Override public void onBlockedStatusChanged(Network network, boolean restricted) {
             if (!network.equals(current) || closed || blocked == restricted) return;
             blocked = restricted;
-            clearSocket();
-            update(blocked ? "offline" : "waiting");
-            if (!blocked) main.postDelayed(retry, 400);
+            reconcile();
         }
         @Override public void onLost(Network network) {
             if(network.equals(current)) switchNetwork(null);
@@ -262,24 +314,27 @@ public final class DirectService extends Service {
         if (closed || java.util.Objects.equals(current,next)) return;
         current=next;
         validated = blocked = false;
-        clearSocket();
-        attempts=0;
-        update(next==null?"offline":"waiting");
-        if (next!=null) main.postDelayed(retry,400);
+        reconcile();
     }
 
     static long backoff(int attempt,double jitter) {
         return (long)(Math.min(120000L,2000L << Math.min(6,attempt))*(0.8+0.4*jitter));
+    }
+    static long retryDelay(int attempts, double jitter, boolean powerSave) {
+        long base = backoff(attempts, jitter);
+        return powerSave && attempts >= 4 ? Math.min(300000L, base * 2) : base;
     }
     private void lost(WebSocket ws,boolean revoked) {
         if (closed || ws==null || ws!=socket) return;
         clearSocket();
         if(revoked) { stop(this); return; }
         update(current==null?"offline":"waiting");
-        if(current!=null) main.postDelayed(retry,backoff(attempts++,Math.random()));
+        if (current != null && !blocked && !sleeping)
+            main.postDelayed(retry, retryDelay(attempts++, Math.random(),
+                    getSystemService(PowerManager.class).isPowerSaveMode()));
     }
     private void connect() {
-        if(closed || blocked || socket!=null || current==null || !enabled(this)) return;
+        if(closed || blocked || sleeping || socket!=null || current==null || !enabled(this)) return;
         try {
             Request request = request(this).build();
             socket=http.newWebSocket(request,new WebSocketListener(){
@@ -313,8 +368,21 @@ public final class DirectService extends Service {
         } catch(Exception invalid) { stop(this); }
     }
 
+    // Privacy-safe Android diagnostics for adb dumpsys activity service.
+    @Override protected void dump(FileDescriptor fd, PrintWriter out, String[] args) {
+        out.println("direct=" + state(this) + " socket=" + (socket != null)
+                + " sleeping=" + sleeping + " blocked=" + blocked
+                + " attempts=" + attempts);
+    }
+
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
         if (intent!=null && STOP.equals(intent.getAction())) { stopFromNotification(this); return START_NOT_STICKY; }
+        boolean restoring = intent != null && (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())
+                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction()));
+        if (restoring && !restoreEnabled(this) && instance == null) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
         var manager=getSystemService(NotificationManager.class);
         if (!enabled(this) || !manager.areNotificationsEnabled()) { stop(this); return START_NOT_STICKY; }
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,"加利利 · 后台连接",NotificationManager.IMPORTANCE_LOW));
@@ -330,17 +398,24 @@ public final class DirectService extends Service {
             instance = this;
             if(networks==null) {
                 networks=getSystemService(ConnectivityManager.class);
-                networks.registerDefaultNetworkCallback(changes,main);
                 update("offline");
+                listenForPower();
+                networks.registerDefaultNetworkCallback(changes,main);
                 switchNetwork(networks.getActiveNetwork());
             }
             return START_STICKY;
-        } catch(RuntimeException denied) { stop(this); return START_NOT_STICKY; }
+        } catch(RuntimeException denied) {
+            // A vendor may deny startup after a system event. Preserve the
+            // credential so an explicit foreground launch can recover.
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
     }
     @Override public IBinder onBind(Intent intent) { return null; }
     @Override public void onDestroy() {
         if (instance == this) instance = null;
         closed=true;
+        if (listening) unregisterReceiver(powerEvents);
         clearSocket();
         if(networks!=null) try { networks.unregisterNetworkCallback(changes); } catch(RuntimeException ignored) {}
         status="waiting";

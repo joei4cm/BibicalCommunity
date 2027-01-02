@@ -13,12 +13,13 @@ import java.util.concurrent.TimeUnit;
 // Test-only instrumentation, always signed with the disposable PR key.
 // It is never compiled into the application or distributed with it.
 public final class UpgradeTest extends Instrumentation {
-    private boolean seed, calls, verify;
+    private boolean seed, calls, verify, handoff;
     private Activity activity;
 
     @Override public void onCreate(Bundle args) {
         verify = "verify".equals(args.getString("phase"));
         calls = "calls".equals(args.getString("phase"));
+        handoff = "handoff".equals(args.getString("phase"));
         seed = "seed".equals(args.getString("phase"));
         start();
     }
@@ -96,6 +97,12 @@ public final class UpgradeTest extends Instrumentation {
             String target = getTargetContext().getPackageName();
             activity = startActivitySync(new Intent().setClassName(target, target + ".MainActivity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            if (handoff) {
+                CallNotificationCheck.handoff(this, activity);
+                result.putString("upgrade", "handed-off");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             String script;
             try (java.io.InputStream stream = getContext().getAssets().open("storage.js")) {
                 script = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);

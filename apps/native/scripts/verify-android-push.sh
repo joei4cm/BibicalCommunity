@@ -6,7 +6,9 @@ aapt=${1:?aapt}
 apk=${2:?signed APK}
 resources=$("$aapt" dump resources "$apk")
 manifest=$("$aapt" dump xmltree "$apk" AndroidManifest.xml)
-for entry in .DirectService .IncomingCallActivity .NativeCallService \
+for entry in .DirectRecovery android.permission.RECEIVE_BOOT_COMPLETED \
+    android.intent.action.BOOT_COMPLETED android.intent.action.MY_PACKAGE_REPLACED \
+    .DirectService .IncomingCallActivity .NativeCallService \
     android.permission.FOREGROUND_SERVICE_SPECIAL_USE android.permission.USE_FULL_SCREEN_INTENT \
     android.permission.RECORD_AUDIO android.permission.FOREGROUND_SERVICE_MICROPHONE; do
   if ! grep -qF "$entry" <<<"$manifest"; then

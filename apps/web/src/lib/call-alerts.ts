@@ -16,7 +16,7 @@ export async function capabilities() {
   const { plugin } = await callAudio();
   return plugin.available();
 }
-export async function openCallSettings(target: "app" | "fullScreen" | "channel") {
+export async function openCallSettings(target: "app" | "fullScreen" | "channel" | "battery") {
   const { plugin } = await (await import("./call-output")).callAudio();
   await plugin.callSettings?.({ target });
 }
@@ -332,7 +332,14 @@ export function onCallAlert(wake: (id: string) => void) {
   };
 }
 
-export function closeCallAlert(id: string) {
+export function closeCallAlert(id: string, expires = 0) {
+  if (nativePlatform() === "android" && expires) {
+    // Match the original invitation, never cancel a newer ring for this room.
+    void import("./call-output")
+      .then(({ callAudio }) => callAudio())
+      .then(({ plugin }) => plugin.dismissRing?.({ room: id, expires: String(expires) }))
+      .catch(() => {});
+  }
   if (nativePlatform()) {
     void import("@capacitor/push-notifications")
       .then(async ({ PushNotifications: p }) => {
@@ -340,8 +347,9 @@ export function closeCallAlert(id: string) {
         const { notifications } = await p.getDeliveredNotifications();
         const matching = notifications.filter(
           (n) =>
-            (n.data?.conversationId === id && n.data.kind === "incoming-call") ||
-            (nativePlatform() === "android" && n.tag === "lh-call-" + id),
+            (!expires || !n.data?.expires || Number(n.data.expires) === expires) &&
+            ((n.data?.conversationId === id && n.data.kind === "incoming-call") ||
+              (nativePlatform() === "android" && n.tag === "lh-call-" + id)),
         );
         if (matching.length) await p.removeDeliveredNotifications({ notifications: matching });
       })

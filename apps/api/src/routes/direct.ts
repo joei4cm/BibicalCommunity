@@ -22,8 +22,11 @@ directRoutes.post("/", requireAuth, async (c) => {
   const old = await c.env.DB.prepare("SELECT destination FROM android_direct WHERE session_id=?")
     .bind(session)
     .first<{ destination: string }>();
-  await c.env.DB.prepare(
-    `INSERT INTO android_direct(session_id,destination,call_key,messages,since) VALUES (?,?,?,?,?)
+  const saved = await c.env.DB.prepare(
+    `INSERT INTO android_direct(session_id,destination,call_key,messages,since)
+    SELECT ?,?,?,?,? WHERE NOT EXISTS (
+      SELECT 1 FROM android_direct WHERE destination=? AND session_id<>?
+    )
     ON CONFLICT(session_id) DO UPDATE SET destination=excluded.destination,call_key=excluded.call_key,
     messages=excluded.messages,
     since=CASE WHEN destination=excluded.destination AND messages=1 THEN since ELSE excluded.since END,
@@ -31,8 +34,17 @@ directRoutes.post("/", requireAuth, async (c) => {
     deadline=CASE WHEN destination=excluded.destination AND call_key=excluded.call_key THEN deadline END,
     video=CASE WHEN destination=excluded.destination AND call_key=excluded.call_key THEN video END`,
   )
-    .bind(session, data.destination, data.callKeyHash ?? null, +data.messages, Date.now())
+    .bind(
+      session,
+      data.destination,
+      data.callKeyHash ?? null,
+      +data.messages,
+      Date.now(),
+      data.destination,
+      session,
+    )
     .run();
+  if (!saved.meta.changes) return c.json({ error: "direct_in_use" }, 409);
   if (old && old.destination !== data.destination)
     c.executionCtx.waitUntil(disconnect(c.env, old.destination));
   return c.json({ ok: true });

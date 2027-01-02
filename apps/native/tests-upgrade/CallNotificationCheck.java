@@ -111,6 +111,25 @@ final class CallNotificationCheck {
             throw new AssertionError("Expected a secure locked device");
     }
 
+    static void handoff(Instrumentation test, Activity activity) throws Exception {
+        Context c = test.getTargetContext();
+        NotificationManager manager = c.getSystemService(NotificationManager.class);
+        Method receive = method(c, "DirectService", "deliver", Context.class, org.json.JSONObject.class);
+        method(c, "NativeCallService", "configure", Context.class, String.class)
+                .invoke(null, c, "https://example.invalid");
+        test.waitForIdleSync();
+        long expires = System.currentTimeMillis() + 14000;
+        send(receive, c, "incoming-call", expires);
+        SystemClock.sleep(400);
+        if (find(manager) != null) throw new AssertionError("Duplicate foreground ring");
+        test.runOnMainSync(() -> activity.moveTaskToBack(true));
+        Notification n = await(manager, true);
+        if (n.visibility != Notification.VISIBILITY_PRIVATE || n.fullScreenIntent != null)
+            throw new AssertionError("Unsafe handoff");
+        send(receive, c, "call-ended", expires);
+        await(manager, false);
+    }
+
     static void run(Instrumentation test) throws Exception {
         Context c = test.getTargetContext();
         NotificationManager manager = c.getSystemService(NotificationManager.class);

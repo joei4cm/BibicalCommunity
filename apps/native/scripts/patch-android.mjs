@@ -99,6 +99,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override public void onPause() {
         CallAlerts.resumed = false;
+        if (android.os.Build.VERSION.SDK_INT >= 26) CallAlerts.background(this);
         super.onPause();
     }
 
@@ -140,6 +141,7 @@ for (const name of [
   "CallAlerts.java",
   "DirectHealth.java",
   "DirectService.java",
+  "DirectRecovery.java",
   "IncomingCallActivity.java",
   "NativeCallService.java",
   "NativePeer.java",

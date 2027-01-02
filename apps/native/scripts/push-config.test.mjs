@@ -40,6 +40,10 @@ test("one non-exported FCM handler replaces the Capacitor default", () => {
   assert.doesNotMatch(direct, /firebase|pushnotifications|CallMessagingService/);
   assert.match(direct, /DirectService" android:exported="false"/);
   assert.match(direct, /PROPERTY_SPECIAL_USE_FGS_SUBTYPE/);
+  assert.match(direct, /DirectRecovery" android:exported="false"/);
+  assert.equal(direct.match(/action.BOOT_COMPLETED/g).length, 1);
+  assert.match(direct, /action.MY_PACKAGE_REPLACED/);
+  assert.doesNotMatch(direct, /LOCKED_BOOT_COMPLETED|directBootAware/);
   assert.equal(callService(direct, false), direct);
   assert.equal(callService(direct, true).match(/MESSAGING_EVENT/g).length, 1);
 });
