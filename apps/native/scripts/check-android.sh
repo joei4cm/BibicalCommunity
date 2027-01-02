@@ -66,6 +66,80 @@ check_storage() {
   fi
   echo "::notice::Android 15 storage $1 passed ($2)"
 }
+# Only the PR's disposable, offline Android 15 emulator has this test fixture.
+# Exercise the signed service via system events without a test receiver in the APK.
+await_direct() {
+  local pattern=$1 report=""
+  for i in {1..40}; do
+    report=$(timeout 6 adb shell dumpsys activity service app.logoshome.shell/.DirectService 2>/dev/null | grep 'direct=' || true)
+    if grep -Eq "$pattern" <<<"$report"; then
+      echo "$report"
+      return
+    fi
+    sleep 1
+  done
+  echo "::error::Expected $pattern in direct listener state, observed $report"
+  exit 1
+}
+
+check_direct_recovery() {
+  local pkg=app.logoshome.shell before after boot
+  adb shell am start -W -n "$component" >/dev/null
+  await_direct 'direct=(offline|waiting)'
+  adb shell input keyevent KEYCODE_HOME
+  sleep 2
+  adb shell svc power stayon false
+  adb shell dumpsys battery unplug
+  adb shell input keyevent KEYCODE_SLEEP
+  adb shell dumpsys deviceidle force-idle deep
+  await_direct 'direct=sleeping socket=false sleeping=true'
+  adb shell dumpsys deviceidle unforce
+  adb shell dumpsys battery reset
+  wake_avd
+  await_direct 'sleeping=false'
+  echo "::notice::Android 15 forced deep idle paused the listener and left no socket, wake restored network monitoring"
+
+  # Only terminate our own application PID on the disposable userdebug image.
+  # Unlike am force-stop this simulates process loss and preserves START_STICKY.
+  before=$(adb shell pidof "$pkg" | tr -d '\r')
+  [[ $before =~ ^[1-9][0-9]*$ ]]
+  [[ "$ANDROID_SERIAL" == emulator-5554 ]]
+  [[ $(adb shell getprop ro.boot.qemu | tr -d '\r') == 1 || $(adb shell getprop ro.kernel.qemu | tr -d '\r') == 1 ]]
+  adb shell su 0 kill -9 "$before"
+  sleep 2
+  await_direct 'direct=(offline|waiting)'
+  after=$(adb shell pidof "$pkg" | tr -d '\r')
+  [[ -n "$after" && "$after" != "$before" ]]
+  echo "::notice::Android 15 sticky listener recovered after process loss without opening MainActivity"
+
+  adb install --no-streaming -r release/*.apk
+  await_direct 'direct=(offline|waiting)'
+  echo "::notice::Android 15 package replacement restored the opted-in listener"
+
+  boot=$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')
+  adb reboot
+  sleep 5
+  timeout 100 adb wait-for-device
+  for i in {1..120}; do
+    if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
+    sleep 1
+  done
+  [[ "$boot" != "$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')" ]]
+  wake_avd
+  await_direct 'direct=(offline|waiting)'
+  echo "::notice::Android 15 restarted the opted-in listener after reboot and unlock"
+  adb shell svc wifi disable
+  adb shell svc data disable
+  adb shell svc power stayon true
+  adb shell am force-stop "$pkg"
+  sleep 4
+  if adb shell pidof "$pkg" >/dev/null; then
+    echo "::error::Listener restarted after explicit force-stop"
+    exit 1
+  fi
+  echo "::notice::Android 15 respected user force-stop"
+}
+
 if [[ ${GITHUB_EVENT_NAME:-} == pull_request && $NATIVE_BUILD_NUMBER -gt 1 ]]; then
   test -s "$fixture"
 fi
@@ -100,6 +174,10 @@ if [[ -f "$fixture" ]]; then
   adb shell am force-stop app.logoshome.shell
   adb shell appops set app.logoshome.shell USE_FULL_SCREEN_INTENT deny
   adb shell pm grant app.logoshome.shell android.permission.RECORD_AUDIO
+  check_storage handoff handed-off
+  echo "::notice::Android 15 transferred a ringing foreground call to a private notification and dismissed it"
+  check_direct_recovery
+  adb shell appops set app.logoshome.shell USE_FULL_SCREEN_INTENT deny
   # Only this disposable emulator has a test PIN. Verify the device really
   # remains locked throughout answer, controls and hangup.
   pin=$((100000 + RANDOM))

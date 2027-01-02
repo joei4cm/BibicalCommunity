@@ -39,6 +39,18 @@ export function configureAndroid() {
 }
 
 export function callService(xml, firebase = true) {
+  if (!xml.includes('android:name=".DirectRecovery"'))
+    xml = xml.replace(
+      "</application>",
+      `
+        <receiver android:name=".DirectRecovery" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>`,
+    );
   if (!xml.includes('android:name=".DirectService"'))
     xml = xml.replace(
       "</application>",

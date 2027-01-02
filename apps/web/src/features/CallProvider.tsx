@@ -301,8 +301,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const clearCallUi = useCallback(() => {
+    if (metaRef.current.conversationId) closeCallAlert(metaRef.current.conversationId, expiresAt.current);
     expiresAt.current = 0;
-    if (metaRef.current.conversationId) closeCallAlert(metaRef.current.conversationId);
     attempt.current++;
     cameraSender.current = null;
     setCameraOn(false);
@@ -411,7 +411,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         endCall("peer-hangup");
         return;
       }
-      if (asAnswerer) closeCallAlert(conversationId);
+      if (asAnswerer) closeCallAlert(conversationId, expiresAt.current);
       const current = ++attempt.current;
       const active = () => current === attempt.current;
       answeringRef.current = true;

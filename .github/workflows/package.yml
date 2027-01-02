@@ -349,7 +349,7 @@ jobs:
   android-install:
     needs: mobile-android
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -366,7 +366,7 @@ jobs:
           distribution: temurin
           java-version: "21"
       - name: Install and launch APK on Android 15
-        timeout-minutes: 10
+        timeout-minutes: 14
         working-directory: apps/native
         run: bash scripts/check-android.sh
 

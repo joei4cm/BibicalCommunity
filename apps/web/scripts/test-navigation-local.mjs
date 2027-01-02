@@ -216,6 +216,21 @@ try {
         await denied;
         await id("direct-check").click();
         await id("direct-result").filter({hasText:"56"}).waitFor();
+        await network("sleeping");
+        await id("direct-alerts").locator('[data-state="sleeping"]').waitFor();
+        assert.ok(await id("direct-check").isDisabled());
+        await id("direct-restore").uncheck();
+        await p.waitForFunction(() => window.shell.restore === false);
+        await id("direct-restore").check();
+        await p.waitForFunction(() => window.shell.restore === true);
+        const guide = id("direct-alerts").locator("summary");
+        await guide.click();
+        await id("direct-alerts").getByText(/Xiaomi|小米/).waitFor();
+        await id("direct-power").click();
+        await p.waitForFunction(() => window.shell.target === "battery");
+        if (process.env.MEDIA_SHOTS)
+          await id("direct-alerts").screenshot({path:process.env.MEDIA_SHOTS+"/power-ui.png"});
+        await guide.click();
         await network("offline");
         await id("direct-alerts").locator('[data-state="offline"]').waitFor();
         await id("direct-check").click();

@@ -22,7 +22,7 @@ export type NativeAudio = {
     prompt: boolean;
   }): Promise<{ callKeyHash?: string; voipToken?: string; voipPending?: boolean }>;
   renewCallToken?(options: { expired: string }): Promise<void>;
-  callSettings?(options: { target: "app" | "fullScreen" | "channel" }): Promise<void>;
+  callSettings?(options: { target: "app" | "fullScreen" | "channel" | "battery" }): Promise<void>;
   disableCalls?(options?: { keepMessages: boolean }): Promise<void>;
   prepareDirect?(options: { base: string }): Promise<{ destination: string }>;
   startDirect?(options: { destination: string; messages: boolean; calls: boolean }): Promise<void>;
@@ -30,11 +30,17 @@ export type NativeAudio = {
     state: "ok" | "busy" | "failed" | "waiting" | "offline" | "unsupported";
     millis: number;
   }>;
+  dismissRing?(options: { room: string; expires: string }): Promise<void>;
+  setDirectRestore?(options: { enabled: boolean }): Promise<void>;
   stopDirect?(): Promise<void>;
   directMessagesOff?(): Promise<void>;
   available(): Promise<{
     push: boolean;
-    directState?: "online" | "waiting" | "offline" | "off";
+    manufacturer?: string;
+    batteryExempt?: boolean;
+    powerSave?: boolean;
+    directRestore?: boolean;
+    directState?: "sleeping" | "online" | "waiting" | "offline" | "off";
     directMessages?: boolean;
     directCalls?: boolean;
     notifications?: boolean;

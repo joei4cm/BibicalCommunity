@@ -189,4 +189,87 @@ public class CallMessagingTest {
         deliver("call-ended", now + 15000);
         assertEquals(1, manager.getActiveNotifications().length);
     }
+
+    private boolean ringWhileOpen(long deadline) {
+        return CallAlerts.receive(service, Map.of(
+                "systemCall", "1", "kind", "incoming-call", "conversationId", "room",
+                "expires", Long.toString(deadline)), "message");
+    }
+
+    @Test public void handoffRespectsLocalAnswerRemoteCancellationAndDisable() throws Exception {
+        NativeCallService.configure(service, "https://example.invalid");
+        long deadline = System.currentTimeMillis() + 22000;
+        shadowOf(service.getSystemService(android.app.KeyguardManager.class)).setKeyguardLocked(false);
+        shadowOf(service.getSystemService(android.os.PowerManager.class)).setIsInteractive(true);
+        CallAlerts.resumed = true;
+        try {
+            assertTrue(ringWhileOpen(deadline));
+            assertFalse(ringWhileOpen(deadline));
+            assertEquals(0, manager.getActiveNotifications().length);
+            CallAlerts.answeredInApp(service, "room", Long.toString(deadline));
+            CallAlerts.background(service);
+            assertEquals(0, manager.getActiveNotifications().length);
+            assertTrue(ringWhileOpen(++deadline));
+            deliver("call-ended", deadline);
+            CallAlerts.background(service);
+            assertEquals(0, manager.getActiveNotifications().length);
+            assertTrue(ringWhileOpen(++deadline));
+            deliver("call-ended", deadline - 1);
+            CallAlerts.background(service);
+            CallAlerts.background(service);
+            assertTrue(NativeCallService.canOpen(service, "room", deadline));
+            assertEquals(1, manager.getActiveNotifications().length);
+            deliver("call-ended", deadline);
+            assertTrue(ringWhileOpen(++deadline));
+            NativeCallService.disable(service);
+            CallAlerts.background(service);
+            assertEquals(0, manager.getActiveNotifications().length);
+        } finally {
+            CallAlerts.resumed = false;
+            CallAlerts.forget();
+        }
+    }
+
+    @Test public void restartRequiresOptInUnlockAndNotifications() throws Exception {
+        var boot = new Intent(Intent.ACTION_BOOT_COMPLETED);
+        var update = new Intent(Intent.ACTION_MY_PACKAGE_REPLACED);
+        var receiver = new DirectRecovery();
+        var starts = new java.util.ArrayList<String>();
+        var c = new android.content.ContextWrapper(service) {
+            @Override public android.content.ComponentName startForegroundService(Intent intent) {
+                starts.add(intent.getAction());
+                return intent.getComponent();
+            }
+        };
+        receiver.onReceive(c, boot);
+        assertTrue(starts.isEmpty());
+        String key = DirectService.prepare(service, "https://example.invalid");
+        DirectService.enable(service, key, true, false);
+        var user = shadowOf(service.getSystemService(android.os.UserManager.class));
+        user.setUserUnlocked(false);
+        receiver.onReceive(c, boot);
+        user.setUserUnlocked(true);
+        DirectService.setRestore(service, false);
+        receiver.onReceive(c, update);
+        DirectService.setRestore(service, true);
+        shadowOf(manager).setNotificationsEnabled(false);
+        receiver.onReceive(c, boot);
+        shadowOf(manager).setNotificationsEnabled(true);
+        receiver.onReceive(c, new Intent(Intent.ACTION_SCREEN_ON));
+        assertTrue(starts.isEmpty());
+        receiver.onReceive(c, boot);
+        receiver.onReceive(c, update);
+        assertEquals(2, starts.size());
+        DirectService.stop(service);
+        receiver.onReceive(c, boot);
+        assertEquals(2, starts.size());
+    }
+
+    @Test public void saverOnlySlowsPersistentFailures() {
+        assertEquals(2000, DirectService.retryDelay(0, .5, true));
+        assertEquals(16000, DirectService.retryDelay(3, .5, true));
+        assertEquals(64000, DirectService.retryDelay(4, .5, true));
+        assertEquals(240000, DirectService.retryDelay(18, .5, true));
+        assertEquals(120000, DirectService.retryDelay(18, .5, false));
+    }
 }

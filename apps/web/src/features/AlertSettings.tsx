@@ -24,6 +24,14 @@ type Settings = {
 };
 type Device = Awaited<ReturnType<typeof capabilities>>;
 
+function powerGuide(manufacturer = "") {
+  if (/xiaomi|redmi|poco/i.test(manufacturer)) return "directXiaomi";
+  if (/huawei|honor/i.test(manufacturer)) return "directHuawei";
+  if (/oppo|oneplus|realme/i.test(manufacturer)) return "directOppo";
+  if (/vivo|iqoo/i.test(manufacturer)) return "directVivo";
+  return "directGeneric";
+}
+
 export function AlertSettings(props: Settings) {
   const android = nativePlatform() === "android";
   const { t } = useTranslation();
@@ -82,6 +90,25 @@ export function AlertSettings(props: Settings) {
     }
   }
 
+  async function setRestore(enabled: boolean) {
+    const previous = device;
+    setDevice((info) => info && { ...info, directRestore: enabled });
+    setBusy(true);
+    setError("");
+    try {
+      const { plugin } = await audio();
+      await plugin.setDirectRestore?.({ enabled });
+      const updated = await plugin.available();
+      if (updated.directRestore !== enabled) throw Error();
+      setDevice(updated);
+    } catch {
+      setDevice(previous);
+      setError("directError");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function toggle(start: boolean) {
     generation.current++;
     setChecking(false);
@@ -105,7 +132,7 @@ export function AlertSettings(props: Settings) {
         return;
       }
       if (!matches() || !plugin.prepareDirect || !plugin.startDirect) throw Error();
-      const { destination } = await plugin.prepareDirect({ base });
+      let { destination } = await plugin.prepareDirect({ base });
       if (!matches()) return;
       const key = calls
         ? (await plugin.prepareCalls?.({ base, prompt: true }))?.callKeyHash
@@ -115,10 +142,24 @@ export function AlertSettings(props: Settings) {
         return;
       }
       if (!matches()) return;
-      await api(path, {
-        method: "POST",
-        body: JSON.stringify({ destination, callKeyHash: key, messages }),
-      });
+      const register = () =>
+        api(path, {
+          method: "POST",
+          body: JSON.stringify({ destination, callKeyHash: key, messages }),
+        });
+      try {
+        await register();
+      } catch (error) {
+        // A restored listener may still belong to a previous login. Rotate
+        // locally without removing the other session's registration.
+        if (!(error instanceof Error) || error.message !== "direct_in_use" || !matches())
+          throw error;
+        await plugin.stopDirect?.();
+        if (!matches()) return;
+        ({ destination } = await plugin.prepareDirect({ base }));
+        if (!matches()) return;
+        await register();
+      }
       if (!matches()) return;
       await plugin.startDirect({ destination, calls: !!key, messages });
     } catch {
@@ -170,12 +211,25 @@ export function AlertSettings(props: Settings) {
         {error && <p role="alert">{t("me." + error)}</p>}
         {issue && <p>{t("me." + issue)}</p>}
         {device.restricted && <p>{t("me.directRestricted")}</p>}
+        {state === "sleeping" && <p>{t("me.directSleepHelp")}</p>}
+        {enabled && device.directRestore !== undefined && (
+          <label className="check-row direct-restore">
+            <input
+              type="checkbox"
+              data-testid="direct-restore"
+              checked={device.directRestore}
+              disabled={busy}
+              onChange={(event) => void setRestore(event.target.checked)}
+            />
+            {t("me.directRestore")}
+          </label>
+        )}
         {enabled && (
           <div className="direct-health">
             <button
               type="button"
               data-testid="direct-check"
-              disabled={busy || checking}
+              disabled={busy || checking || state === "sleeping"}
               onClick={() => void check()}
             >
               <svg
@@ -231,7 +285,28 @@ export function AlertSettings(props: Settings) {
         </div>
         <details>
           <summary>{t("me.directGuide")}</summary>
-          <p>{t("me.directPower")}</p>
+          {device.batteryExempt === undefined ? (
+            <p>{t("me.directPower")}</p>
+          ) : (
+            <>
+              {device.powerSave && <p>{t("me.directSaver")}</p>}
+              <p>{t("me." + powerGuide(device.manufacturer))}</p>
+              <p>{t(device.batteryExempt ? "me.directExempt" : "me.directOptimized")}</p>
+              <p>{t("me.directForceStop")}</p>
+              {!device.batteryExempt && (
+                <button
+                  className="btn ghost"
+                  type="button"
+                  data-testid="direct-power"
+                  onClick={() =>
+                    void openCallSettings("battery").catch(() => setError("directError"))
+                  }
+                >
+                  {t("me.directBattery")}
+                </button>
+              )}
+            </>
+          )}
         </details>
       </section>
       {device.push && provider}

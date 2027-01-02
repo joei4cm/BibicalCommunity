@@ -12,6 +12,7 @@ import android.os.Build;
 import android.os.PowerManager;
 
 import java.util.Map;
+import java.util.HashMap;
 
 // Shared by both native transports, even when the WebView is suspended.
 final class CallAlerts {
@@ -35,22 +36,63 @@ final class CallAlerts {
         }
     }
 
+    // Only invitations deferred to the unlocked WebView live here. Do not
+    // persist them as already shown: after process loss the server can still
+    // replay a live invitation and the OS can present it on the lock screen.
+    private static final Map<String, Map<String, String>> pending = new HashMap<>();
+
+    static void forget() {
+        synchronized (NativeCallService.class) { pending.clear(); }
+    }
+
+    static void background(Context context) {
+        synchronized (NativeCallService.class) {
+            if (pending.isEmpty()) return;
+            Map<String, Map<String, String>> deferred = new HashMap<>(pending);
+            pending.clear();
+            if (!NativeCallService.configured(context)) return;
+            for (Map<String, String> data : deferred.values()) {
+                try { deliver(context, data, "handoff-" + data.get("expires"), true); }
+                catch (RuntimeException ignored) { /* notification access may have changed */ }
+            }
+        }
+    }
+
+    static void answeredInApp(Context context, String room, String expires) {
+        Map<String,String> data = new HashMap<>();
+        data.put("kind","call-ended");
+        data.put("conversationId",room);
+        data.put("expires",expires);
+        receive(context, data, "local");
+    }
+
     // Serialize notification delivery with local revocation, even without a WebView.
     // true means the active, unlocked WebView should handle the ring.
     static boolean receive(Context context, Map<String, String> data, String messageId) {
         synchronized (NativeCallService.class) {
             if (NativeCallService.disabled(context)) return false;
-            return deliver(context, data, messageId);
+            return deliver(context, data, messageId, false);
         }
     }
 
-    private static boolean deliver(Context context, Map<String, String> data, String messageId) {
-        String kind = data.get("kind");
+    private static boolean deliver(Context context, Map<String, String> data, String messageId, boolean handoff) {
         long now = System.currentTimeMillis();
         CallNotice call = CallNotice.parse(data, now);
         if (call == null) return false;
         SharedPreferences recent = context.getSharedPreferences("call-notices", Context.MODE_PRIVATE);
         if (!call.supersedes(Math.abs(recent.getLong(call.room, 0)))) return false;
+        pending.values().removeIf(item -> CallNotice.parse(item, now) == null);
+        Map<String, String> previous = pending.get(call.room);
+        if (previous != null && !call.supersedes(Long.parseLong(previous.get("expires")))) return false;
+        pending.remove(call.room);
+        boolean foreground = !handoff && resumed && !call.ended
+                && context.getSystemService(PowerManager.class).isInteractive()
+                && !context.getSystemService(KeyguardManager.class).isKeyguardLocked();
+        if (foreground && "1".equals(data.get("systemCall")) && NativeCallService.configured(context)) {
+            pending.put(call.room, new HashMap<>(data));
+            NativeCallService.progress(context, call.expires, 1);
+            return true;
+        }
         SharedPreferences.Editor editor = recent.edit();
         for (Map.Entry<String, ?> item : recent.getAll().entrySet()) {
             if (Math.abs((Long) item.getValue()) <= now) editor.remove(item.getKey());
@@ -64,11 +106,7 @@ final class CallAlerts {
             return false;
         }
         NativeCallService.progress(context, call.expires, 1);
-        if (resumed
-                && context.getSystemService(PowerManager.class).isInteractive()
-                && !context.getSystemService(KeyguardManager.class).isKeyguardLocked()) {
-            return true;
-        }
+        if (foreground) return true;
         if (!manager.areNotificationsEnabled()) return false;
         ensureChannel(manager);
         NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
@@ -79,7 +117,7 @@ final class CallAlerts {
                         .setAction(tag)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         .putExtra("google.message_id", messageId)
-                        .putExtra("kind", kind)
+                        .putExtra("kind", "incoming-call")
                         .putExtra("conversationId", call.room)
                         .putExtra("expires", Long.toString(call.expires));
         PendingIntent tap =
@@ -102,6 +140,7 @@ final class CallAlerts {
                         .setContentText(video ? "视频来电 · Video call" : "来电 · Incoming call")
                         .setVisibility(Notification.VISIBILITY_PRIVATE)
                         .setTimeoutAfter(Math.max(1, call.expires - System.currentTimeMillis()))
+                        .setOnlyAlertOnce(true)
                         .setAutoCancel(!system)
                         .setContentIntent(show);
         if (system) {

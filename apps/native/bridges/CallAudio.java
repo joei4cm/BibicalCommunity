@@ -121,8 +121,27 @@ public class CallAudio extends Plugin {
         } catch (Exception e) { call.reject("Cannot set up system calls", e); }
     }
 
+    @PluginMethod public void dismissRing(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 26) CallAlerts.answeredInApp(getContext(),
+                call.getString("room", ""), call.getString("expires", ""));
+        call.resolve();
+    }
+
+    @PluginMethod public void setDirectRestore(PluginCall call) {
+        DirectService.setRestore(getContext(), call.getBoolean("enabled", false));
+        call.resolve();
+    }
+
     @PluginMethod public void callSettings(PluginCall call) {
         try {
+            if ("battery".equals(call.getString("target"))) {
+                try {
+                    getActivity().startActivity(new android.content.Intent(
+                        android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                    call.resolve();
+                    return;
+                } catch (RuntimeException unavailable) { /* fallback to app details */ }
+            }
             if (Build.VERSION.SDK_INT >= 26 && "channel".equals(call.getString("target"))) {
                 android.content.Intent settings = new android.content.Intent(
                         android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
@@ -223,6 +242,11 @@ public class CallAudio extends Plugin {
             result.put("directMessages", DirectService.wants(getContext(),"messages"));
             result.put("directCalls", DirectService.wants(getContext(),"calls") && NativeCallService.configured(getContext()));
             result.put("directState", DirectService.state(getContext()));
+            result.put("directRestore", DirectService.restoreEnabled(getContext()));
+            android.os.PowerManager power = getContext().getSystemService(android.os.PowerManager.class);
+            result.put("powerSave", power.isPowerSaveMode());
+            result.put("batteryExempt", power.isIgnoringBatteryOptimizations(getContext().getPackageName()));
+            result.put("manufacturer", Build.MANUFACTURER);
             result.put("restricted", Build.VERSION.SDK_INT >= 28 &&
                     getContext().getSystemService(android.app.ActivityManager.class).isBackgroundRestricted());
             result.put("notifications", getContext().getSystemService(android.app.NotificationManager.class).areNotificationsEnabled());

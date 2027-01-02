@@ -6081,3 +6081,16 @@ body:has(.sheet-backdrop) .dadao-fab {
   color: var(--lh-ink-muted);
 }
 .direct-health [role="status"]:empty { display: none; }
+.direct-alerts .direct-restore {
+  margin-block: .35rem .6rem;
+  font-size: .88rem;
+  line-height: 1.45;
+}
+.direct-alerts [data-state="sleeping"] {
+  color: #654308;
+  background: #f9ebca;
+}
+.direct-health button:disabled {
+  opacity: .65;
+  cursor: default;
+}

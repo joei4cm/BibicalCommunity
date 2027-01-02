@@ -18,7 +18,7 @@ test("verify Firebase resources and call components after signing, without print
     const data =
       "string/google_app_id string/google_api_key hidden-value string/gcm_defaultSenderId string/project_id";
     const manifest =
-      ".DirectService android.permission.FOREGROUND_SERVICE_SPECIAL_USE .CallMessagingService .NativeCallService .IncomingCallActivity com.google.firebase.MESSAGING_EVENT android.permission.USE_FULL_SCREEN_INTENT android.permission.RECORD_AUDIO android.permission.FOREGROUND_SERVICE_MICROPHONE";
+      ".DirectRecovery android.permission.RECEIVE_BOOT_COMPLETED android.intent.action.BOOT_COMPLETED android.intent.action.MY_PACKAGE_REPLACED .DirectService android.permission.FOREGROUND_SERVICE_SPECIAL_USE .CallMessagingService .NativeCallService .IncomingCallActivity com.google.firebase.MESSAGING_EVENT android.permission.USE_FULL_SCREEN_INTENT android.permission.RECORD_AUDIO android.permission.FOREGROUND_SERVICE_MICROPHONE";
     function check(DATA, MANIFEST, required = true) {
       const result = spawnSync(
         "bash",
@@ -32,6 +32,7 @@ test("verify Firebase resources and call components after signing, without print
       return result.status === 0 ? result.stdout.trim() : "failed";
     }
     assert.equal(check(data, manifest), "true");
+    assert.equal(check("", manifest.replace(".DirectRecovery", ""), false), "failed");
     assert.equal(check("", manifest), "failed");
     assert.equal(check("", manifest.replace(".CallMessagingService", ""), false), "false");
     assert.equal(check("", manifest.replace(".DirectService", ""), false), "failed");

@@ -86,6 +86,7 @@ public final class NativeCallService extends Service {
     }
 
     static synchronized void disable(Context c) {
+        CallAlerts.forget();
         c.getSharedPreferences("call-consent", MODE_PRIVATE).edit().putBoolean("disabled", true).apply();
         SharedPreferences notices = c.getSharedPreferences("call-notices", MODE_PRIVATE);
         NotificationManager manager = c.getSystemService(NotificationManager.class);

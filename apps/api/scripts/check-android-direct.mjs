@@ -68,6 +68,11 @@ const register = () =>
   api("calls/direct", { destination: sha(key), callKeyHash: sha(secret), messages: true }, b);
 assert.equal((await status()).android, false);
 await register();
+await assert.rejects(
+  api("calls/direct", { destination: sha(key), messages: true }, a),
+  /409 .*direct_in_use/,
+);
+console.log("Another session cannot take over a direct credential");
 assert.equal((await status()).directCalls, true);
 const unauthorized = connect(path, secret, "Direct");
 await unauthorized.read("error");
